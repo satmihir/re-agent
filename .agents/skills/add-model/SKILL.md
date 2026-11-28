@@ -1,6 +1,6 @@
 ---
 name: add-model
-description: Add a model to re:agent's catalog, or change what a listed model accepts (reasoning efforts, default effort, context window, image viewing, Fast). Use when asked to add, offer, enable, re-verify or retire a model.
+description: Add a model to re:agent's catalog, or change what a listed model accepts (reasoning efforts, default effort, context window, Fast). Use when asked to add, offer, enable, re-verify or retire a model.
 ---
 
 # Add or change a catalog model
@@ -23,7 +23,7 @@ much larger change: stop and say so.
 | efforts accepted | `make probe-model MODEL=<id>`. It sends 8 small paid requests, so say so and get a yes first. |
 | default effort | The level the provider documents for a request that sets none. Use it as the row's effort, so the model behaves as it does elsewhere, unless the user asks for another. |
 | verbosity | OpenAI only. Copy the newest listed model of the same family; empty sends nothing. |
-| image viewing, Fast | Only what the provider documents or a live request has shown. |
+| Fast | Only what the provider documents or a live request has shown. |
 | note | A few words for the picker, in the style of the rows around it. |
 
 Whatever was not verified stays off, and the pull request says which facts those
@@ -33,8 +33,10 @@ are. Do not turn a capability on because a sibling model has it.
 
 - **A new model** goes at the end of `models()`. A row's position is its
   `/model N` number, which people type, so no existing row moves.
-- **Image viewing and Fast** are the name lists in `supports_images` and
-  `supports_fast`. Add the id only where verified.
+- **Fast** is listed in `supports_fast`. Add the id only where verified.
+- **Image viewing** needs no model-ID entry. Pixel delivery depends on the
+  adapter; it does not prove what a given model accepts. Leave the paid
+  `generate_image` defaults in `defaults_to_image_generation` alone unless asked.
 - **Leave the defaults alone** unless asked: the startup models in
   `provider::configure` and Auto's routes in `auto.rs`.
 - **Retiring a model** renumbers every row after it. Ask before removing a row.

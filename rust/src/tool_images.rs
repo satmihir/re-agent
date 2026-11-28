@@ -36,19 +36,10 @@ pub fn execute(
     if config["tool_free"] == true && !chat {
         return Err(fail("permission_denied", "This Session has no tools"));
     }
-    // Generation may be offered on any provider; only viewing needs a vision model.
-    let offered = if name == "generate_image" {
-        chat || crate::tools::generates_images(config)
-    } else {
-        crate::catalog::supports_images(config)
-    };
-    if !offered {
-        return Err(fail(
-            "tool_unavailable",
-            "Image tools require a supported OpenAI vision model",
-        ));
-    }
     if name == "generate_image" {
+        if !chat && !crate::tools::generates_images(config) {
+            return Err(fail("tool_unavailable", "Image generation is not enabled"));
+        }
         if config["read_only"] == true {
             return Err(fail(
                 "permission_denied",
@@ -70,6 +61,12 @@ pub fn execute(
     }
     if name == "view_image" {
         let path = string(args, "path")?;
+        if !crate::provider::delivers_image_pixels(config) {
+            return Err(fail(
+                "image_delivery_unsupported",
+                "The active adapter cannot deliver image pixels. No image was read.",
+            ));
+        }
         let prepared = snapshot(ws, path)?;
         let data = observation(&prepared, path)?;
         return Ok(workspace_outcome(ws, data, "none"));
@@ -652,7 +649,7 @@ mod tests {
                     assert_eq!(result["code"], code, "{key}: {result}");
                     assert_eq!(result["effect"], "none");
                     assert!(!root.path().join("output.png").exists());
-                    if matches!(key, "read_only" | "plan") {
+                    if key != "tool_free" {
                         let result = execute(
                             &mut ws,
                             &restricted,

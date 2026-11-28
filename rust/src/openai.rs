@@ -100,16 +100,10 @@ pub(crate) fn encode_live_request(req: &Value, proxied: bool) -> Result<Value, S
 }
 
 fn encode(req: &Value, proxied: bool, stream: bool) -> Result<Value, String> {
-    let model = s(req, "model");
     let preview_count: usize = array(req, "history")
         .iter()
         .map(|entry| crate::image_context::entry_references(entry).len())
         .sum();
-    if preview_count > 0
-        && !crate::catalog::supports_images(&json!({"provider":"openai","model":model}))
-    {
-        return Err(format!("model {model:?} does not have a known image-input capability; switch to a supported OpenAI model or use a metadata-only handoff"));
-    }
     if preview_count > crate::image_context::MAX_PREVIEWS {
         return Err(format!("request has {preview_count} active image previews, over the {} preview limit; retire older previews with context GC or start a new run", crate::image_context::MAX_PREVIEWS));
     }
@@ -774,17 +768,10 @@ mod tests {
     #[test]
     fn image_limits_fail_before_loading_or_allocating_data_urls() {
         let preview = missing_preview();
-        assert!(encode_request(
-            &json!({"model":"unknown-model","history":[image_tool("view_image", &preview)]}),
-            false
-        )
-        .unwrap_err()
-        .contains("image-input capability"));
-        assert!(encode_request(&json!({"model":"unknown-model","history":[]}), false).is_ok());
         let history =
             vec![image_tool("view_image", &preview); crate::image_context::MAX_PREVIEWS + 1];
         assert!(
-            encode_request(&json!({"model":"gpt-6.1-sol","history":history}), false)
+            encode_request(&json!({"model":"unknown-model","history":history}), false)
                 .unwrap_err()
                 .contains("preview limit")
         );

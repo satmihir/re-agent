@@ -656,9 +656,9 @@ fn uncached(value: &Value) -> Value {
 }
 
 #[test]
-fn a_resumed_claude_chat_resends_its_image_results_unchanged() {
+fn a_resumed_unlisted_claude_chat_resends_its_image_results_unchanged() {
     let Some(root) = isolated(
-        "a_resumed_claude_chat_resends_its_image_results_unchanged",
+        "a_resumed_unlisted_claude_chat_resends_its_image_results_unchanged",
         vec![
             Reply::Call("view_image", json!({"path":"boat.png"})),
             Reply::Text("A boat."),
@@ -671,9 +671,13 @@ fn a_resumed_claude_chat_resends_its_image_results_unchanged() {
     };
     std::fs::create_dir_all(root.join("work")).unwrap();
     std::fs::write(root.join("work/boat.png"), png()).unwrap();
-    let api = workspace_chat(&root, "claude-haiku-5-5");
+    let model = "claude-unlisted-image-fixture";
+    let api = workspace_chat(&root, model);
     let id = api.get_snapshot().unwrap().session.session_id;
-    assert_eq!(reply(&api, "one", "what is this?").reply, b"A boat.");
+    assert_eq!(reply(&api, "one", "look at boat.png").reply, b"A boat.");
+    let first = request(&root, "chat-0.json");
+    assert_eq!(first["model"], model);
+    assert!(tool_names(&first).iter().any(|name| name == "view_image"));
     api.close().unwrap();
 
     // Claude binds a thinking block to every byte before it, so a resumed Session must
@@ -683,7 +687,21 @@ fn a_resumed_claude_chat_resends_its_image_results_unchanged() {
     let before = request(&root, "chat-1.json");
     let after = request(&root, "chat-2.json");
     let viewed = tool_result(&after, "toolu_1");
-    assert_eq!(image_blocks(&viewed), 1, "{viewed}");
+    let image = viewed["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|part| part["type"] == "image")
+        .expect("view_image must send an Anthropic image block");
+    assert_eq!(image["source"]["type"], "base64");
+    assert_eq!(image["source"]["media_type"], "image/png");
+    let bytes = STANDARD
+        .decode(image["source"]["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(
+        image::load_from_memory(&bytes).unwrap().to_rgba8(),
+        image::load_from_memory(&png()).unwrap().to_rgba8()
+    );
     let earlier = before["messages"].as_array().unwrap();
     assert_eq!(
         uncached(&json!(

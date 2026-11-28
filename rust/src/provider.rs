@@ -249,6 +249,12 @@ pub fn configure(config: &mut Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Reports whether the adapter encodes pixels for delivery, not whether the upstream accepts them.
+pub(crate) fn delivers_image_pixels(config: &Value) -> bool {
+    matches!(s(config, "provider"), "openai" | "anthropic")
+}
+
+/// Builds the streaming request body for the configured provider.
 pub fn encode_request(config: &Value, request: &Value) -> Result<Value, String> {
     let mut body = if s(config, "provider") == "gemini" {
         crate::gemini::encode_request(request)?

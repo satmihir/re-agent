@@ -145,8 +145,8 @@ pub fn models() -> Value {
     }).collect())
 }
 
-/// Supports_images enables image tools only for the offered vision models.
-pub(crate) fn supports_images(config: &Value) -> bool {
+/// Defaults_to_image_generation preserves the catalog defaults for the paid Images API tool.
+pub(crate) fn defaults_to_image_generation(config: &Value) -> bool {
     matches!(
         (
             config["provider"].as_str().unwrap_or(""),
@@ -352,7 +352,7 @@ mod tests {
             assert_eq!(info["efforts"], json!(levels));
             let config = json!({"provider":"gemini", "model":model});
             assert_eq!(effective_context_window(&config), 1_048_576);
-            assert!(!supports_images(&config));
+            assert!(!defaults_to_image_generation(&config));
             assert!(!supports_fast(&config));
             assert!(select_effort(&info, "max").is_err());
         }
@@ -462,10 +462,10 @@ mod tests {
         for invalid in ["none", "minimal", "ultra", "0", "6"] {
             assert!(select_effort(&latest_astra, invalid).is_err());
         }
-        assert!(supports_images(
+        assert!(defaults_to_image_generation(
             &json!({"provider":"openai","model":"gpt-6.2-astra"})
         ));
-        assert!(!supports_images(
+        assert!(!defaults_to_image_generation(
             &json!({"provider":"anthropic","model":"gpt-6.2-astra"})
         ));
         let sol = select_model("3").unwrap();
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(sol["provider"], "openai");
         assert_eq!(sol["effort"], "high");
         assert_eq!(sol["verbosity"], "low");
-        assert!(supports_images(
+        assert!(defaults_to_image_generation(
             &json!({"provider":"openai","model":"gpt-6.2-sol"})
         ));
         assert!(!supports_fast(
