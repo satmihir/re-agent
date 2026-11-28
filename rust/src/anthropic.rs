@@ -19,12 +19,7 @@ fn flush(messages: &mut Vec<Value>, pending: &mut Vec<Value>) {
 }
 
 /// Images turns preview references into image blocks, or into text where pixels are missing.
-/// A model without known image input gets none, as before Claude could see images; its
-/// handoff text already says pixels are not supplied.
-fn images(references: Vec<Value>, vision: bool) -> Vec<Value> {
-    if !vision {
-        return Vec::new();
-    }
+fn images(references: Vec<Value>) -> Vec<Value> {
     references
         .iter()
         .map(|preview| match crate::image_context::pixels(preview) {
@@ -39,13 +34,11 @@ fn images(references: Vec<Value>, vision: bool) -> Vec<Value> {
 }
 
 pub fn encode_request(req: &Value) -> Result<Value, String> {
-    let vision =
-        crate::catalog::supports_images(&json!({"provider":"anthropic","model":s(req,"model")}));
     let preview_count: usize = array(req, "history")
         .iter()
         .map(|entry| crate::image_context::entry_references(entry).len())
         .sum();
-    if vision && preview_count > crate::image_context::MAX_PREVIEWS {
+    if preview_count > crate::image_context::MAX_PREVIEWS {
         return Err(format!("request has {preview_count} active image previews, over the {} preview limit; retire older previews with context GC or start a new run", crate::image_context::MAX_PREVIEWS));
     }
     let mut messages = Vec::new();
@@ -57,7 +50,7 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
                 let texts = crate::openai::entry_texts(entry)
                     .into_iter()
                     .map(|text| json!({"type":"text","text":text}));
-                let pictures = images(crate::image_context::entry_references(entry), vision);
+                let pictures = images(crate::image_context::entry_references(entry));
                 for block in texts.chain(pictures) {
                     if messages.last().is_some_and(|m| s(m, "role") == "user") {
                         messages.last_mut().unwrap()["content"]
@@ -83,7 +76,7 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
             "tool" => {
                 let tool = &entry["tool"];
                 let text = json_string(&tool["outcome"]);
-                let pictures = images(crate::image_context::tool_references(tool), vision);
+                let pictures = images(crate::image_context::tool_references(tool));
                 let content = if pictures.is_empty() {
                     json!(text)
                 } else {

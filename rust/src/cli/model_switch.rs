@@ -176,7 +176,7 @@ pub(crate) fn projected_user(config: &Value, handoff: &Value) -> Value {
         .is_some_and(|images| !images.is_empty())
     {
         user["images"] = handoff["images"].clone();
-        if !crate::catalog::supports_images(config) {
+        if !provider::delivers_image_pixels(config) {
             user["text"] = json!(format!(
                 "{}\nHistorical image metadata only; pixels are not supplied to this model.",
                 text(handoff, "text")
@@ -314,10 +314,13 @@ mod tests {
             vec![json!({"kind":"user","user":{"text":"historical image","images":[preview]}})];
         let admitted = handoff(&history).unwrap();
         assert_eq!(admitted["images"], json!([preview]));
-        let user = projected_user(&json!({"provider":"anthropic"}), &admitted);
+        let gemini = json!({"provider":"gemini","model":"gemini-4-hydrogen"});
+        let user = projected_user(&gemini, &admitted);
         assert!(text(&user, "text").contains("pixels are not supplied"));
         assert_eq!(user["images"], admitted["images"]);
-        let claude = json!({"provider":"anthropic","model":"claude-haiku-5-5"});
+        let retained = handoff(&[json!({"kind":"user","user":user})]).unwrap();
+        assert_eq!(retained["images"], admitted["images"]);
+        let claude = json!({"provider":"anthropic","model":"claude-future"});
         let user = projected_user(&claude, &admitted);
         assert!(!text(&user, "text").contains("pixels are not supplied"));
         let returned = handoff(&[json!({"kind":"user","user":user})]).unwrap();

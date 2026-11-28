@@ -4,7 +4,7 @@ use std::io::{Cursor, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 fn png(color: [u8; 4]) -> Vec<u8> {
@@ -61,7 +61,7 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     .unwrap();
 }
 
-fn model_reply(stream: &mut TcpStream, call: Option<(&str, &str, Value)>) {
+fn openai_reply(call: Option<(&str, &str, Value)>) -> String {
     let output = match call {
         Some((id, name, args)) => {
             json!([{"type":"function_call", "id":id, "call_id":id, "name":name, "arguments":args.to_string()}])
@@ -71,10 +71,14 @@ fn model_reply(stream: &mut TcpStream, call: Option<(&str, &str, Value)>) {
         }
     };
     let event = json!({"type":"response.completed", "response":{"id":"response-local", "status":"completed", "output":output}});
-    respond(stream, "200 OK", &format!("data: {event}\n\n"));
+    format!("data: {event}\n\n")
 }
 
-fn command(root: &Path, endpoint: &str, key: bool) -> Command {
+fn model_reply(stream: &mut TcpStream, call: Option<(&str, &str, Value)>) {
+    respond(stream, "200 OK", &openai_reply(call));
+}
+
+fn command(root: &Path, endpoint: &str, model: &str, key: bool) -> Command {
     let config = root.join(if cfg!(target_os = "macos") {
         "Library/Application Support"
     } else {
@@ -95,6 +99,7 @@ fn command(root: &Path, endpoint: &str, key: bool) -> Command {
         .env("REAGENT_OPENAI_BASE_URL", endpoint)
         .env("REAGENT_OPENAI_AUTH_ISSUER", endpoint)
         .env("REAGENT_ANTHROPIC_BASE_URL", endpoint)
+        .env("REAGENT_GEMINI_BASE_URL", endpoint)
         .env("REAGENT_JEV_BASE_URL", endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "2")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "2")
@@ -102,12 +107,11 @@ fn command(root: &Path, endpoint: &str, key: bool) -> Command {
         .args([
             "run",
             "--model",
-            "gpt-6.1-sol",
+            model,
             "--no-project-instructions",
             "--trace-file",
         ])
-        .arg(root.join("events.jsonl"))
-        .arg("Create an image, revise it, and inspect the result.");
+        .arg(root.join("events.jsonl"));
     if key {
         command.env("OPENAI_API_KEY", "local-image-key");
     }
@@ -204,14 +208,12 @@ fn generated_and_edited_artifacts_are_pixels_in_the_next_chatgpt_request() {
             model_reply(&mut stream, call);
         }
     });
-    let output = command(&root, &endpoint, true).output().unwrap();
+    let output = command(&root, &endpoint, "gpt-6.1-sol", true)
+        .arg("Create an image, revise it, and inspect the result.")
+        .output()
+        .unwrap();
     server.join().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.stdout, b"image workflow complete\n");
+    assert_workflow_complete(output);
     assert_eq!(std::fs::read(root.join("generated.png")).unwrap(), original);
     assert_eq!(std::fs::read(root.join("edited.png")).unwrap(), edited);
     let trace = std::fs::read_to_string(root.join("events.jsonl")).unwrap();
@@ -272,52 +274,29 @@ fn missing_image_key_is_actionable_without_interrupting_chatgpt_inference() {
             );
         }
     });
-    let output = command(&root, &endpoint, false).output().unwrap();
+    let output = command(&root, &endpoint, "gpt-6.1-sol", false)
+        .arg("Create an image.")
+        .output()
+        .unwrap();
     server.join().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_workflow_complete(output);
     assert!(!root.join("missing.png").exists());
 }
 
 #[test]
-fn image_tools_are_provider_scoped_and_generation_obeys_authority() {
+fn viewing_obeys_tool_free_scope_and_generation_obeys_authority() {
     let directory = tempfile::tempdir().unwrap();
-    for (provider, model, read_only, tool_free, agent, view, generate) in [
-        ("openai", "gpt-6.1-sol", false, false, false, true, true),
-        ("openai", "gpt-6.1-sol", true, false, false, true, false),
-        ("openai", "gpt-6.1-sol", false, true, false, false, false),
-        ("openai", "gpt-6.1-sol", false, false, true, true, true),
-        ("openai", "gpt-6.1-sol", true, false, true, true, false),
-        (
-            "openai",
-            "unverified-model",
-            false,
-            false,
-            false,
-            false,
-            false,
-        ),
-        (
-            "anthropic",
-            "claude-haiku-5-5",
-            false,
-            false,
-            false,
-            true,
-            true,
-        ),
-        (
-            "anthropic",
-            "claude-future",
-            false,
-            false,
-            false,
-            false,
-            false,
-        ),
+    for (provider, model, read_only, tool_free, agent, generate) in [
+        ("openai", "gpt-6.1-sol", false, false, false, true),
+        ("openai", "gpt-6.1-sol", true, false, false, false),
+        ("openai", "gpt-6.1-sol", false, true, false, false),
+        ("openai", "gpt-6.1-sol", false, false, true, true),
+        ("openai", "gpt-6.1-sol", true, false, true, false),
+        ("openai", "unverified-model", false, false, false, false),
+        ("anthropic", "claude-haiku-5-5", false, false, false, true),
+        ("anthropic", "claude-future", false, false, false, false),
+        ("gemini", "gemini-4-hydrogen", false, false, false, false),
+        ("scripted", "scripted", false, false, false, false),
     ] {
         let config = json!({"provider":provider,"model":model,"read_only":read_only,"tool_free":tool_free,"agent":agent,"workspace":directory.path()});
         let specs = reagent::tools::specs(&config);
@@ -327,7 +306,8 @@ fn image_tools_are_provider_scoped_and_generation_obeys_authority() {
             .iter()
             .map(|spec| spec["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names.contains(&"view_image"), view, "{config}");
+        assert_eq!(names.contains(&"view_image"), !tool_free, "{config}");
+        assert_eq!(names.contains(&"read_file"), !tool_free, "{config}");
         assert_eq!(names.contains(&"generate_image"), generate, "{config}");
         if !generate {
             let mut session = reagent::runtime::Session::new(config.clone()).unwrap();
@@ -355,4 +335,129 @@ fn image_tools_are_provider_scoped_and_generation_obeys_authority() {
     assert_eq!(outcome["ok"], false);
     assert_eq!(outcome["effect"], "none");
     assert!(!directory.path().join("denied.png").exists());
+}
+
+const SAMPLE_COLOR: [u8; 4] = [31, 120, 200, 255];
+
+fn assert_workflow_complete(output: Output) {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"image workflow complete\n");
+}
+
+fn view_image_exchange(model: &str, path: &'static str, replies: [String; 2]) -> Value {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    std::fs::write(root.join("sample.png"), png(SAMPLE_COLOR)).unwrap();
+    std::fs::write(root.join("note.txt"), "evidence from the text file").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        replies.map(|reply| {
+            let (mut stream, headers, bytes) = request(&listener);
+            assert!(headers.starts_with(path), "unexpected request: {headers}");
+            respond(&mut stream, "200 OK", &reply);
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        })
+    });
+    let output = command(&root, &endpoint, model, true)
+        .env("GEMINI_API_KEY", "local-gemini-key")
+        .arg("Inspect sample.png and read note.txt.")
+        .output()
+        .unwrap();
+    let [first, next] = server.join().unwrap();
+    assert_workflow_complete(output);
+    assert_eq!(first["model"], model);
+    let tools = first["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "view_image"));
+    assert!(tools.iter().any(|tool| tool["name"] == "read_file"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "generate_image"));
+    next
+}
+
+#[test]
+fn view_image_sends_pixels_in_responses_for_an_uncataloged_model() {
+    let body = view_image_exchange(
+        "unverified-model",
+        "post /responses ",
+        [
+            openai_reply(Some(("view", "view_image", json!({"path":"sample.png"})))),
+            openai_reply(None),
+        ],
+    );
+    let output = body["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call_output" && item["call_id"] == "view")
+        .unwrap();
+    let parts = output["output"].as_array().unwrap();
+    assert_eq!(parts[0]["type"], "input_text");
+    assert_eq!(parts[1]["type"], "input_image");
+    let encoded = parts[1]["image_url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("data:image/png;base64,")
+        .unwrap();
+    let outcome: Value = serde_json::from_str(parts[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(outcome["ok"], true, "{outcome}");
+    let bytes = STANDARD.decode(encoded).unwrap();
+    let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(decoded.dimensions(), (16, 12));
+    assert!(decoded.pixels().all(|pixel| pixel.0 == SAMPLE_COLOR));
+}
+
+#[test]
+fn gemini_view_image_returns_an_explicit_failure_without_pixels() {
+    let model = "gemini-4-hydrogen";
+    let reply = |steps, status| {
+        json!({"id":"interaction-local","model":model,"status":status,"steps":steps,"usage":{"total_input_tokens":10,"total_output_tokens":5}}).to_string()
+    };
+    let body = view_image_exchange(
+        model,
+        "post /interactions ",
+        [
+            reply(
+                json!([
+                    {"type":"function_call","id":"view","name":"view_image","arguments":{"path":"sample.png"}},
+                    {"type":"function_call","id":"read","name":"read_file","arguments":{"path":"note.txt"}}
+                ]),
+                "requires_action",
+            ),
+            reply(
+                json!([{"type":"model_output","content":[{"type":"text","text":"image workflow complete"}]}]),
+                "completed",
+            ),
+        ],
+    );
+    let input = body["input"].as_array().unwrap();
+    let result = |id: &str| {
+        input
+            .iter()
+            .find(|step| step["type"] == "function_result" && step["call_id"] == id)
+            .unwrap()
+    };
+    let view = result("view");
+    assert_eq!(view["is_error"], true);
+    let parts = view["result"].as_array().unwrap();
+    assert_eq!(parts.len(), 1, "no image or preview may be sent");
+    assert_eq!(parts[0]["type"], "text");
+    let outcome: Value = serde_json::from_str(parts[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(outcome["ok"], false);
+    assert_eq!(outcome["code"], "image_delivery_unsupported");
+    assert_eq!(outcome["effect"], "none");
+    assert!(outcome["data"]["preview"].is_null());
+    let message = outcome["message"].as_str().unwrap();
+    assert!(message.contains("cannot deliver image pixels"), "{message}");
+    let read = result("read");
+    assert_eq!(read["is_error"], false);
+    assert!(read["result"]
+        .to_string()
+        .contains("evidence from the text file"));
 }

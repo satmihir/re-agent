@@ -161,7 +161,6 @@ struct SpecConfig {
     read_only: bool,
     exec: bool,
     background_exec: bool,
-    view_images: bool,
     generate_images: bool,
     skills: bool,
 }
@@ -169,10 +168,9 @@ struct SpecConfig {
 static SPECS: LazyLock<Mutex<HashMap<SpecConfig, Arc<Value>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Generates_images reports whether a Session with tools offers generate_image: on an OpenAI
-/// vision model, or on any model when the host turned image generation on.
+/// Reports whether a Session with tools offers paid image generation by default or by host opt-in.
 pub(crate) fn generates_images(config: &Value) -> bool {
-    crate::catalog::supports_images(config) || config["image_generation"] == true
+    crate::catalog::defaults_to_image_generation(config) || config["image_generation"] == true
 }
 
 /// Chat_images reports whether a tool-free Session may create images: its one tool.
@@ -260,7 +258,6 @@ fn cached_specs(config: &Value) -> Arc<Value> {
         read_only: enabled("read_only"),
         exec: config["no_exec"] != true,
         background_exec: background_exec(config),
-        view_images: crate::catalog::supports_images(config),
         generate_images: generates_images(config),
         skills: lists_skills(config),
     };
@@ -300,11 +297,9 @@ fn build_specs(config: &Value) -> Value {
         exec["description"] = json!(format!("{} Set background:true to get a job ID instead of waiting; inspect or cancel with exec_job.", exec["description"].as_str().unwrap()));
         specs.push(json!({"name":"exec_job","description":"List this Session's background commands, inspect bounded output and status by ID, or request cancellation. Reading status does not consume completion notifications. Cancellation cannot undo effects.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/exec_job.json")).unwrap(),"effect":"read"}));
     }
-    if crate::catalog::supports_images(config) {
-        specs.push(json!({"name":"view_image","description":"View a local PNG, JPEG, or still WebP image as pixels. Returns an immutable, bounded preview and original file metadata; reports resizing. Paths stay inside the workspace. Viewing does not grant text-edit authorization.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/view_image.json")).unwrap(),"effect":"read"}));
-    }
+    specs.push(json!({"name":"view_image","description":"View a local PNG, JPEG, or still WebP image. Returns an immutable, bounded pixel preview and original file metadata, or an error if the adapter cannot deliver pixels. Reports resizing. Paths stay inside the workspace. Viewing does not grant text-edit authorization.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/view_image.json")).unwrap(),"effect":"read"}));
     if generates_images(config) {
-        specs.push(json!({"name":"generate_image","description":"Generate one PNG, or edit/compose from explicit local reference images. Saves a new output_path in an existing directory and returns a model-visible preview. Uses OPENAI_API_KEY with separate API billing, never ChatGPT plan credentials or the Responses proxy. If missing, politely ask the user to configure the launch environment and restart/resume; never request secrets in chat. Never automatically repeat a generation after uncertain effects or a failed save. Unavailable in read-only or plan mode.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/generate_image.json")).unwrap(),"effect":"write"}));
+        specs.push(json!({"name":"generate_image","description":"Generate one PNG, or edit/compose from explicit local reference images. Saves a new output_path in an existing directory and returns a preview that adapters with pixel delivery forward to the model. Uses OPENAI_API_KEY with separate API billing, never ChatGPT plan credentials or the Responses proxy. If missing, politely ask the user to configure the launch environment and restart/resume; never request secrets in chat. Never automatically repeat a generation after uncertain effects or a failed save. Unavailable in read-only or plan mode.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/generate_image.json")).unwrap(),"effect":"write"}));
     }
     if lists_skills(config) {
         specs.push(json!({"name":"load_skill","description":"Load the instructions of a skill named in the Skills list. Returns its SKILL.md body and folder; relative paths in the instructions start at that folder.","input_schema":{"type":"object","properties":{"name":{"type":"string","description":"Skill name exactly as listed."}},"required":["name"],"additionalProperties":false},"effect":"read"}));
@@ -1189,8 +1184,13 @@ mod tests {
                         child["agent"] = json!(true);
                         child["agents"] = json!(false);
                         let declarations = specs(&child);
-                        let mut expected =
-                            vec!["git_inspect", "list_files", "read_file", "search_text"];
+                        let mut expected = vec![
+                            "git_inspect",
+                            "list_files",
+                            "read_file",
+                            "search_text",
+                            "view_image",
+                        ];
                         if !read_only {
                             expected.extend(["delete_file", "edit_file", "exec", "write_file"]);
                         }

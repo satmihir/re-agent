@@ -32,14 +32,18 @@ Run cancellation flags. The model loop remains in `run_loop.rs`.
   `exec` nor `git_do`, refuses a call to either without running it, and its Runtime block
   says commands are unavailable; the file tools are unchanged. It is saved in the
   checkpoint, stays off across resume, and is reported by `SessionSnapshot.exec`.
+- A Session with tools offers `view_image` regardless of model ID. The OpenAI Responses and
+  Anthropic Messages adapters attach pixels to the next request; other adapters return
+  `image_delivery_unsupported` without reading the file. The workspace and read-only rules
+  for viewing are unchanged.
 - `SessionOptions.image_generation` lets a host offer image creation on any model; the
   `workspace` must exist. A Session with tools then offers the ordinary `generate_image`
-  even to a model without known image input; the offered OpenAI and Claude models have
-  `view_image` and `generate_image` regardless. A tool-free Session gets one tool,
-  `generate_image {prompt}`. re:agent names the file and saves a new PNG in the Session's
-  `workspace`, which must exist and is the only folder the Session may write. Every other
-  tool call still ends the Run with `protocol_error`. The tool is offered on both providers,
-  and an offered OpenAI or Claude model sees a preview of the image. `RunResult.effects` names each created file, and a `read_preview` page's
+  even to a model without known image input; selected OpenAI and Claude models have it by
+  default. A tool-free Session gets one tool, `generate_image {prompt}`. re:agent names the
+  file and saves a new PNG in the Session's `workspace`, which must exist and is the only
+  folder the Session may write. Every other tool call still ends the Run with `protocol_error`.
+  Adapters that forward pixels include a preview of the generated image on the next request.
+  `RunResult.effects` names each created file, and a `read_preview` page's
   `generating` is true while an image is being made. The setting is saved in the
   checkpoint and reported by `SessionSnapshot.image_generation`; BTW questions never get
   the tool.

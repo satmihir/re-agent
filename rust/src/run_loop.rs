@@ -329,7 +329,8 @@ impl Session {
                     Err(error) => return self.finish("limit_exceeded", &error, ""),
                 };
                 let window = crate::catalog::effective_context_window(&self.config) as usize;
-                if window == 0 || estimate.saturating_add(16000) > window {
+                // An unlisted model can have no known window; the preview and wire limits still apply.
+                if window > 0 && estimate.saturating_add(16000) > window {
                     return self.finish("limit_exceeded", "image context exceeds the estimated model window; compact or start fresh before continuing", "");
                 }
             }
@@ -1262,7 +1263,7 @@ pub(crate) fn admission_tokens(config: &Value, req: &Value, rate: f64) -> Result
         .flatten()
         .map(|entry| crate::image_context::entry_references(entry).len())
         .sum();
-    if crate::catalog::supports_images(config) && previews > crate::image_context::MAX_PREVIEWS {
+    if provider::delivers_image_pixels(config) && previews > crate::image_context::MAX_PREVIEWS {
         return Err(format!("request has {previews} active image previews, over the {} preview limit; no eligible older tool previews could be retired. Use /compact for a metadata-only summary or /reset to discard history", crate::image_context::MAX_PREVIEWS));
     }
     if !crate::image_context::has_images(req["history"].as_array().map_or(&[][..], Vec::as_slice)) {
