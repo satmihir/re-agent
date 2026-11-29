@@ -1,6 +1,6 @@
 use reagent::session_api::{
-    open_session, resume_session, CommandState, PlanMode, RunInfo, SessionApi, SessionChange,
-    SessionOptions,
+    open_session, resume_session, CommandState, MessageOptions, PlanMode, RunInfo, SessionApi,
+    SessionChange, SessionOptions,
 };
 use serde_json::{json, Value};
 use std::{
@@ -452,4 +452,69 @@ fn gemini_rejects_missing_own_credentials_and_unsupported_options_before_http() 
             "{option:?} reached HTTP before rejection"
         );
     }
+}
+
+#[test]
+fn gemini_stream_keeps_prose_and_thoughts_when_reply_annotations_are_invalid() {
+    let thought = json!({"type":"thought", "signature":"preserved-thought-signature"});
+    let prose = json!({"type":"model_output", "content":[{"type":"text", "text":"Normal prose."}]});
+    let hint = call("duplicate-hint", "suggest_reply", json!({"text":"Yes"}));
+    let bad_args = call("bad-args", "suggest_reply", json!([]));
+    let bad_delta = response(vec![thought.clone(), prose.clone(), bad_args.clone()], true)
+        .replace(r#""arguments":"[""#, r#""arguments":false"#);
+    assert!(bad_delta.contains(r#""arguments":false"#));
+    let Some(root) = isolated(
+        "gemini_stream_keeps_prose_and_thoughts_when_reply_annotations_are_invalid",
+        vec![
+            response(vec![thought.clone(), prose.clone(), hint.clone()], true),
+            response(vec![thought.clone(), prose.clone(), bad_args], true),
+            bad_delta,
+            response(vec![thought.clone(), prose, hint.clone(), hint], true),
+            text("Next turn."),
+        ],
+    ) else {
+        return;
+    };
+    let api = open(&root);
+    for (index, expected) in [Some("Yes"), None, None, None].into_iter().enumerate() {
+        let message = format!("message-{index}");
+        let target = api
+            .send_message_with_options(
+                &message,
+                message.as_bytes(),
+                MessageOptions {
+                    suggest_reply: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .run
+            .unwrap();
+        let result = api.wait_run(&target).unwrap().result.unwrap();
+        assert_eq!(
+            (result.status.as_str(), result.steps, result.tool_calls),
+            ("completed", 1, 0)
+        );
+        assert_eq!(result.reply, b"Normal prose.");
+        assert_eq!(result.suggested_reply.as_deref(), expected);
+        let wire = request(&root, index);
+        assert_eq!(
+            wire["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|tool| tool["name"] == "suggest_reply")
+                .count(),
+            1
+        );
+    }
+    assert_eq!(run(&api, "next").result.unwrap().reply, b"Next turn.");
+    let replay = request(&root, 4);
+    assert!(!replay.to_string().contains("suggest_reply"));
+    let input = replay["input"].as_array().unwrap();
+    assert_eq!(input.iter().filter(|step| **step == thought).count(), 4);
+    assert!(input.iter().all(|step| !matches!(
+        step["type"].as_str(),
+        Some("function_call" | "function_result")
+    )));
 }

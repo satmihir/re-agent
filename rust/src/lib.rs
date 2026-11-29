@@ -40,6 +40,7 @@ pub mod session_api;
 /// JSON lines over a Unix socket, so another process can use a served Session's API.
 pub mod session_socket;
 pub(crate) mod skills;
+mod suggest_reply;
 pub mod terminal;
 pub mod tool_exec;
 pub mod tool_files;

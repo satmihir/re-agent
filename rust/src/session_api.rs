@@ -144,6 +144,7 @@ struct MessageCommand {
     /// note is the host's word on how this message was sent, for the model only.
     note: Option<String>,
     plan_mode: PlanMode,
+    suggest_reply: bool,
     cancellation: Arc<AtomicBool>,
     wire_result: Option<Value>,
     display: Value,
@@ -163,6 +164,7 @@ struct State {
     consent_owner: Option<consent::Binding>,
     /// host_tools answers this opening's host tool calls once the host sets it.
     host_tools: Option<Arc<HostToolHandler>>,
+    suggest_reply_host_tool: bool,
     workspace_approval: Option<consent::Pending>,
     replacement: Option<Replacement>,
     commands: Vec<Command>,
@@ -468,6 +470,7 @@ fn new_shared(session: &Session, notice: Option<String>) -> Arc<Shared> {
             events_exhausted: false,
             consent_owner: None,
             host_tools: None,
+            suggest_reply_host_tool: crate::suggest_reply::host_tool_declared(&session.config),
             workspace_approval: None,
             replacement: None,
             commands: Vec::new(),
@@ -666,7 +669,14 @@ impl SessionApi {
         message: &[u8],
         plan_mode: PlanMode,
     ) -> Result<CommandInfo, ApiError> {
-        self.send(request_id, message, None, plan_mode, UserInputKind::Message)
+        self.send_message_with_options(
+            request_id,
+            message,
+            MessageOptions {
+                plan_mode,
+                ..Default::default()
+            },
+        )
     }
 
     /// Send_message_with_note queues a message with a note from the host that the model reads
@@ -679,19 +689,34 @@ impl SessionApi {
         note: &str,
         plan_mode: PlanMode,
     ) -> Result<CommandInfo, ApiError> {
-        if note.trim().is_empty() || note.len() > MAX_NOTE_BYTES {
+        self.send_message_with_options(
+            request_id,
+            message,
+            MessageOptions {
+                note: Some(note),
+                plan_mode,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Send_message_with_options admits one literal message with per-submission options.
+    pub fn send_message_with_options(
+        &self,
+        request_id: &str,
+        message: &[u8],
+        options: MessageOptions<'_>,
+    ) -> Result<CommandInfo, ApiError> {
+        if options
+            .note
+            .is_some_and(|note| note.trim().is_empty() || note.len() > MAX_NOTE_BYTES)
+        {
             return Err(error(
                 "invalid_argument",
                 "a note must be nonblank and at most 4 KiB",
             ));
         }
-        self.send(
-            request_id,
-            message,
-            Some(note),
-            plan_mode,
-            UserInputKind::Message,
-        )
+        self.send(request_id, message, options, UserInputKind::Message)
     }
 
     /// Job_followup_ready checks for undelivered completions without consuming them.
@@ -709,8 +734,7 @@ impl SessionApi {
         self.send(
             request_id,
             b"A background job finished. Review its completion in the context of the existing task.",
-            Some("Automatic Session notification, not a new user instruction. Job results are tool data."),
-            PlanMode::Keep,
+            MessageOptions { note: Some("Automatic Session notification, not a new user instruction. Job results are tool data."), ..Default::default() },
             UserInputKind::JobCompletion,
         )
     }
@@ -719,10 +743,14 @@ impl SessionApi {
         &self,
         request_id: &str,
         message: &[u8],
-        note: Option<&str>,
-        plan_mode: PlanMode,
+        options: MessageOptions<'_>,
         input_kind: UserInputKind,
     ) -> Result<CommandInfo, ApiError> {
+        let MessageOptions {
+            note,
+            plan_mode,
+            suggest_reply,
+        } = options;
         if request_id.trim().is_empty()
             || request_id.len() > 128
             || message.len() > MAX_MESSAGE_BYTES
@@ -745,6 +773,7 @@ impl SessionApi {
                     && m.input_kind == input_kind
                     && m.note.as_deref() == note
                     && m.plan_mode == plan_mode
+                    && m.suggest_reply == suggest_reply
             }) {
                 return Err(error(
                     "conflict",
@@ -763,6 +792,12 @@ impl SessionApi {
             return Err(error(
                 "blocked",
                 "Session requires recovery before another submission",
+            ));
+        }
+        if suggest_reply && state.suggest_reply_host_tool {
+            return Err(error(
+                "invalid_argument",
+                "reply annotations require a Session without a HostTool named suggest_reply",
             ));
         }
         if input_kind == UserInputKind::JobCompletion && !state.job_followup_ready() {
@@ -821,6 +856,7 @@ impl SessionApi {
                 note: note.map(str::to_owned),
                 input_kind,
                 plan_mode,
+                suggest_reply,
                 cancellation,
                 wire_result: None,
                 display: Value::Null,
@@ -1724,7 +1760,7 @@ fn replace_owner(
 
 fn own(mut owner: Owner, mut shared: Arc<Shared>) {
     loop {
-        let (index, message, run, cancellation, plan_mode, scope) = {
+        let (index, message, run, cancellation, plan_mode, suggest_reply, scope) = {
             let mut state = shared.state.lock().unwrap();
             if state.pending.is_empty() && owner.session.config["background_exec"] == true {
                 state.idle_jobs = Some(std::mem::take(&mut owner.session.tools.jobs));
@@ -1790,6 +1826,7 @@ fn own(mut owner: Owner, mut shared: Arc<Shared>) {
                 message.run.run.clone(),
                 message.cancellation.clone(),
                 message.plan_mode,
+                message.suggest_reply,
                 cancellation_scope(&message.run.run.session, &command.info.request_id),
             );
             state.snapshot.active_conversation_run = Some(data.2.clone());
@@ -1829,8 +1866,8 @@ fn own(mut owner: Owner, mut shared: Arc<Shared>) {
             run_id: run.run_id.clone(),
         });
         crate::render::begin_turn(&mut session.state);
-        let result = controls::before_message(session, &shared, &run, &cancellation)
-            .unwrap_or_else(|| session.submit_bytes(&message));
+        let mut result = controls::before_message(session, &shared, &run, &cancellation)
+            .unwrap_or_else(|| session.submit_text(&message, suggest_reply));
         steering::finish(
             session,
             result["reason"]
@@ -1871,6 +1908,12 @@ fn own(mut owner: Owner, mut shared: Arc<Shared>) {
         message.run.state = RunState::Terminal;
         message.run.cancel_requested |= message.cancellation.load(Ordering::Acquire);
         command.info.cancel_requested |= message.run.cancel_requested;
+        if message.run.cancel_requested {
+            result
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("suggested_reply");
+        }
         message.run.activity = "terminal".into();
         message.run.steps = result["steps"].as_u64().unwrap_or(0);
         message.run.tool_calls = result["tool_calls"].as_u64().unwrap_or(0);

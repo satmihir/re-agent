@@ -271,6 +271,7 @@ impl Transport {
         let provider = s(&self.config, "provider").to_owned();
         let proxied = self.config["proxied"].as_bool().unwrap_or(false);
         let chatgpt = provider == "openai" && s(&self.config, "auth_mode") == "chatgpt";
+        let reserve_annotation = crate::suggest_reply::reserves_name(request);
         let stream = body["stream"] == true || (provider == "openai" && (proxied || chatgpt));
         let reply_preview = self.reply_preview.clone();
         let bytes = crate::types::json_bytes(body);
@@ -444,7 +445,9 @@ impl Transport {
                             );
                             let mut error = error("provider_error", message);
                             if provider == "anthropic" {
-                                self.retain_stream_usage(&crate::anthropic::transient(&raw).1);
+                                self.retain_stream_usage(
+                                    &crate::anthropic::transient(&raw, reserve_annotation).1,
+                                );
                                 error.usage = self.retry_usage.clone();
                             } else if provider == "gemini" {
                                 self.retain_stream_usage(&stream::gemini_usage(&raw));
@@ -507,7 +510,8 @@ impl Transport {
                                         && crate::openai::stream_shaped(&raw)
                                     {
                                         self.retain_stream_usage(
-                                            &crate::anthropic::transient(&raw).1,
+                                            &crate::anthropic::transient(&raw, reserve_annotation)
+                                                .1,
                                         );
                                     }
                                     if provider == "gemini" {
@@ -544,7 +548,7 @@ impl Transport {
                 && stream
                 && (crate::openai::stream_shaped(&raw) || (status == 200 && raw.is_empty()));
             let (mut stream_reason, stream_usage) = if anthropic_stream {
-                crate::anthropic::transient(&raw)
+                crate::anthropic::transient(&raw, reserve_annotation)
             } else if status == 200 && stream && provider == "openai" && (overnight || chatgpt) {
                 crate::openai::transient(&raw, !overnight)
             } else {
@@ -561,7 +565,7 @@ impl Transport {
             // Never replay an incomplete Gemini function-call stream automatically.
             if provider == "gemini" && stream && (status == 200 || failure.is_some()) {
                 let invalid = (crate::openai::stream_shaped(&raw) || raw.is_empty())
-                    .then(|| crate::gemini::assemble(&raw).err())
+                    .then(|| crate::gemini::assemble_stream(&raw, reserve_annotation).err())
                     .flatten();
                 if let Some(mut error) = invalid.or_else(|| {
                     failure.as_ref().map(|message| {
@@ -577,7 +581,8 @@ impl Transport {
                 }
             }
             if anthropic_stream && failure.is_some() && stream_reason.is_empty() {
-                if let Err(mut error) = crate::anthropic::assemble(&raw) {
+                if let Err(mut error) = crate::anthropic::assemble_stream(&raw, reserve_annotation)
+                {
                     self.retain_stream_usage(&stream_usage);
                     error.usage = self.retry_usage.clone();
                     return Err(error);

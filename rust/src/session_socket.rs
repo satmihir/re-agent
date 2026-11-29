@@ -1,5 +1,5 @@
 use crate::session_api::{
-    ApiError, EntryCursor, EventCursor, PlanMode, PreviewCursor, RunRef, SessionApi,
+    ApiError, EntryCursor, EventCursor, MessageOptions, PreviewCursor, RunRef, SessionApi,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -26,11 +26,19 @@ extern "C" fn stop(_: libc::c_int) {
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum Request {
     GetSnapshot,
-    /// SendMessage admits a message; `note` is the host's word to the model about it.
+    /// SendMessage admits a message with an optional host note.
     SendMessage {
         request_id: String,
         text: String,
         note: Option<String>,
+    },
+    /// SendMessageWithOptions admits a message with optional reply annotation opt-in.
+    SendMessageWithOptions {
+        request_id: String,
+        text: String,
+        note: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        suggest_reply: bool,
     },
     Ask {
         request_id: String,
@@ -224,12 +232,28 @@ fn dispatch(api: &SessionApi, request: Request) -> Result<Value, ApiError> {
             request_id,
             text,
             note,
-        } => value(match note {
-            Some(note) => {
-                api.send_message_with_note(&request_id, text.as_bytes(), &note, PlanMode::Keep)
-            }
-            None => api.send_message(&request_id, text.as_bytes(), PlanMode::Keep),
-        }),
+        } => value(api.send_message_with_options(
+            &request_id,
+            text.as_bytes(),
+            MessageOptions {
+                note: note.as_deref(),
+                ..Default::default()
+            },
+        )),
+        Request::SendMessageWithOptions {
+            request_id,
+            text,
+            note,
+            suggest_reply,
+        } => value(api.send_message_with_options(
+            &request_id,
+            text.as_bytes(),
+            MessageOptions {
+                note: note.as_deref(),
+                suggest_reply,
+                ..Default::default()
+            },
+        )),
         Request::Ask {
             request_id,
             question,
