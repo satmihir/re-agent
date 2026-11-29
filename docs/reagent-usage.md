@@ -1,0 +1,199 @@
+# Using re:agent
+
+The commands, flags and settings of the `reagent` binary. For how the code
+works, see [the overview](reagent-overview.md). Related pages:
+[signing in with ChatGPT](reagent-chatgpt-sign-in.md),
+[tools and trust](reagent-tools-and-trust.md),
+[Auto routing](reagent-auto-routing.md) and
+[friction reports](reagent-friction.md).
+
+## Running it
+
+`./reagent chat --resume ID` continues a chat by the session ID its welcome
+shows. Resume needs the provider credential again. It restores recorded
+context but does **not** restart an interrupted model request or tool; an
+in-flight tool may have unknown effects. Recovery explains uncertainty on
+stderr and waits for a new message. It starts in the original launch
+workspace; other workspace approvals must be granted again. Only live chats
+have resumable IDs (not `--scripted`), and `/reset` or `/model NAME fresh`
+shows a new ID while preserving the old checkpoint. There is no automatic
+crash recovery. Resume accepts `--recap`, `--trace-dir` and `--openai-auth`,
+but not flags that replace saved settings.
+
+For an unattended task, `./reagent run --workspace ./your-repo --model-retry-window 12h "Your task"` keeps its current model request alive through temporary network errors, 429/5xx replies, and explicitly coded proxy overloads. It waits with backoff, reports retries on stderr and in the trace, and stops scheduling retries after the 12-hour window; a request already in flight may still complete. A failed attempt without reported usage is counted separately, so displayed token totals may be lower than the bill. The default (`0`) retains the short existing HTTP retry policy. It never retries a tool call: a lost model response may nevertheless have been generated and billed again on retry. This does not recover from the process exiting, machine sleep, an interrupted tool, or a permanent provider error. The flag also works with live chat and survives `chat --resume`, but resume itself does not restart an interrupted request.
+
+A `claude-` model name selects Anthropic and a `gemini-` name Gemini;
+`--provider` makes it explicit. Each submitted prompt in `run` or `chat`
+includes a dated workspace snapshot:
+local date and time zone, and, when available, Git branch, upstream, divergence
+from `origin/main` (or `origin/HEAD`), last fetch, and change counts. It is a
+local observation; re:agent never fetches automatically. The preview includes it.
+
+At launch, re:agent also loads the workspace root's `AGENTS.md` into its
+instructions, if it is valid UTF-8 and at most 32 KiB. A session's instructions
+never change mid-conversation: Anthropic binds thinking blocks to the exact
+system prompt, and every provider's cache depends on it. After a
+`switch_workspace`, the result names the new root and carries its `AGENTS.md`
+(or says to read it if it doesn't fit); the instructions pick up the new root
+only when no earlier model output is sent again, which is after `/reset`,
+compaction, or `/model`. Changing the effort leaves the text alone. An invalid or oversized
+file is skipped with a warning. Use `--no-project-instructions` on `run` or
+`chat` to leave it out, for example when comparing requests. Project text
+cannot grant tools beyond the chosen mode.
+
+Context GC is **on by default** for new run/chat sessions. Use
+`--context-gc=false` to disable it. Resume preserves the saved setting, including
+off in older sessions. GC's age/consolidation experiments remain off by default.
+
+## In chat
+
+| | |
+|---|---|
+| `/plan`, `/plan <text>` | Toggle plan mode, or start planning with a message. The model may read but cannot edit or run commands until you turn it off. |
+| `/model`, `/effort` | Pick a model or reasoning effort with the arrow keys; successful selection pins manual mode. |
+| `/fast [on\|off]` | Toggle faster service at higher token rates, on the models that support it. |
+| `/auto [on\|off]` | Report, enable or disable optional TypeSafe routing. |
+| `!command` | Run a shell command yourself; its output joins the conversation. |
+| `/context` | What the next request is made of, including project instructions and past workspace snapshots, byte by byte. |
+| `/compact [-v] [what to keep]` | Ask the current model for a handoff summary and replace the conversation with it. `-v` prints the summary; extra text gives the model a focus. Works in plan mode or when blocked, but not with `--scripted`. |
+| `/friction` | Ask the model to review rough edges in the harness. An ordinary turn, with or without `--report-friction`; run it at the end. |
+| `/review [low\|medium\|high\|max]` | Review the current branch against its default branch, plus uncommitted files. An ordinary turn; above `low` it uses parallel read-only agents. |
+| `/skills` | List the skills found in your home and workspace skill folders. `/NAME [arguments]` runs one. |
+| `/diff` | The full diff of what the file tools changed in the last turn. |
+| `/status`, `/trace` | Model, workspace, token totals, and the last run's trace. |
+| `/edit` | Write the next message in `$VISUAL` or `$EDITOR`. |
+| `/reset`, `/help`, `/exit` | Start over, list these commands, or leave. |
+
+`/model <number or name>` carries the conversation
+as one deterministic, JSON-escaped historical text block, with **no summary
+request and no network call during the switch**. It includes recorded user and
+assistant text, constraints, workspace/plan markers, tool arguments and exact
+outcomes, shell records, and any existing summaries. Original history stays in
+the session; new responses continue natively. Repeated switches rebuild from
+the original records, not nested handoffs. Provider-native state, including
+opaque reasoning, is retained locally but omitted from the handoff: this is
+not lossless native continuation and may change answer quality or cache costs.
+Tool and shell records are individually labelled `untrusted_tool_data`, including
+file contents and command output. They still travel inside user-role text:
+labels and JSON escaping are not a structural trust boundary or a guarantee
+against embedded instructions gaining influence.
+
+Normal switches keep session identity, permissions, workspace grants, blocking,
+seen-call IDs, and token totals; effort resets to the destination default.
+A failed or cancelled switch keeps the old model and usable state, never an
+empty fallback. Unresolved tool batches and uncertain effects refuse a handoff.
+`/model <number or name> fresh` explicitly discards the conversation and starts
+a new session; selecting the current model is still a no-op, even with `fresh`.
+
+Carried history must fit the destination encoding and its known catalog window.
+Admission uses the latest successful generation's reported input tokens divided
+by encoded body bytes **excluding native reasoning/thinking items**, which the
+handoff omits. The numerator still includes all reported input tokens, so large
+reasoning blobs cannot dilute the text rate. It applies a 1.5× margin and a
+0.25-token/byte minimum. Without a measurement, or across providers, it uses
+0.5 tokens per byte. All estimates add
+16,000 tokens of output headroom; they are not exact token counts or an OpenAI
+output cap. Different content/model tokenizers can invalidate the estimate;
+the provider remains authoritative. Unknown windows refuse a nonempty handoff.
+There is no truncation or automatic summary request: if it cannot fit, the
+switch offers `/compact` then retry `/model`, or `fresh` to discard explicitly.
+The next user message and later growth can still exceed limits. `/context` measures
+the outgoing view; `/trace` shows switch validation metadata until the next run.
+
+Writing `/plan` in a chat sentence also starts plan mode and keeps `/plan` in
+the sent message. Like other chat messages, surrounding whitespace is trimmed.
+On a styled terminal, the plan prompt and sent-message prefix are teal.
+
+When a planning reply contains a complete `<plan>` block, an interactive picker
+can implement it in this conversation, start fresh with only that plan, or keep
+planning. Only arrow keys and Enter can choose a handoff; typing a reply closes
+this picker without implementing anything. Without a terminal, `/plan` and an
+implementation request do the handoff.
+
+Ctrl-C cancels a running turn without ending the chat. If a model request
+fails, for example on a provider overload, the conversation is kept and your
+next message picks up where it stopped.
+
+## Configuration
+
+| Flag | Meaning |
+|---|---|
+| `--workspace` | Initial directory the tools may see. Defaults to the current one. |
+| `--allow-workspace PATH` | Preapprove an exact absolute workspace or prospective destination; repeatable. |
+| `--model`, `--provider` | Model to use. Falls back to `REAGENT_MODEL`, then the provider's default. |
+| `--reasoning-effort` | Effort from the model's own vocabulary; `auto` for the provider's default. |
+| `--auto` | Opt in to Jev routing; off by default. With no explicit target, fallback is Sol/medium. |
+| `--agents` | Concurrent agents are on by default for `run` and `chat`; disable with `--agents=false`. Scripted replay keeps them off and rejects explicit `--agents`. |
+| `--openai-auth auto\|key\|chatgpt` | Which OpenAI credential to use. Defaults to `REAGENT_OPENAI_AUTH`, then `auto`. |
+| `--continue`, `--resume [ID]` | Reopen this workspace's latest chat, or pick a saved one (or name it by ID). |
+| `--web-search` | Let the model use the provider's hosted web search; off by default. |
+| `--model-retry-window DURATION` | Keep retrying temporary model failures for this long, for example `12h`; `0` (the default) disables it. |
+| `--context-gc` | Stop resending superseded tool results, with `recall` to fetch one back. On by default; disable with `--context-gc=false`. |
+| `--agent-questions` | Let a child agent pause to ask its parent a question; off by default. |
+| `--read-only` | Withhold writing and execution. |
+| `--plan` | Start `run` or `chat` in plan mode; the model may only use read tools. |
+| `--no-project-instructions` | Do not load the workspace root's `AGENTS.md`. |
+| `--report-friction` | Opt in to trace-only harness reports on `run` or `chat`; off by default. |
+| `--git-do recipe\|jev\|off` | `git_do` carries out a routine git outcome with a fixed recipe and returns proof. Defaults to `recipe`: the model names the recipe, with no router key needed. `jev` has Jev pick it from English intent and needs `TYPESAFE_API_KEY`; `off` disables the tool. |
+| `--max-steps`, `--max-tool-calls` | Optional budgets per run or chat turn. Both default to `0` (unlimited); positive values set limits. |
+| `--in-run-compact` | Bounded summaries inside a long run are on by default for new `run` and `chat` sessions; disable with `--in-run-compact=false`. Resume preserves the saved setting. The 40% trigger uses a conservative 1.5× estimate, so it may fire at roughly 27% of measured usage. If skipped, ordinary requests proceed without a new limit. Unknown windows and an overflowing first request cannot be rescued. |
+| `--scripted FILE` | Replay recorded model responses instead of calling a provider. |
+
+To route OpenAI requests through a proxy that speaks the Responses API, set
+`API_PROXY_URL` to its full endpoint and `API_PROXY_PROVIDER=openai`. Exit
+codes are 0 for a completed run, 1 for one that did not complete, and 2 for a
+bad invocation.
+
+## Every run is on disk
+
+Each run writes an append-only JSONL trace with the exact bytes of every
+request and response, alongside what the harness made of them. It is saved
+under `~/Library/Caches/reagent/runs/` on macOS and `~/.cache/reagent/runs/`
+on Linux. `jq` is the viewer:
+
+```bash
+# What the model was given at step two.
+jq 'select(.type=="model.requested" and .step==2) | .data' events.jsonl
+
+# What each tool returned.
+jq -c 'select(.type=="tool.finished") | {name: .data.name, outcome: .data.outcome.code}' events.jsonl
+```
+
+Traces hold file contents and command output, so treat them like the
+workspace they came from. Every ordinary run records the build revision used
+by `reagent version`; unavailable build metadata is shown as `unknown` by readers.
+
+## Endpoints and transport timeouts
+
+Trusted gateways and offline fake servers can override these base URLs:
+
+| Variable | Default | Appended route |
+| --- | --- | --- |
+| `REAGENT_OPENAI_BASE_URL` | `https://api.openai.com/v1` | `/responses`, `/models` |
+| `REAGENT_ANTHROPIC_BASE_URL` | `https://api.anthropic.com/v1` | `/messages` |
+| `REAGENT_JEV_BASE_URL` | `https://api.typesafe.ai/v1` | `/systemone` |
+| `REAGENT_OPENAI_AUTH_ISSUER` | `https://auth.openai.com` | OAuth routes |
+
+Include the API prefix (normally `/v1`) in inference base URLs. Empty/unset
+values keep the defaults; trailing slashes are removed. Values must be full
+HTTP(S) URLs with a host and no query or fragment. Invalid values fail at startup without echoing the
+URL; displayed/traced endpoint passwords are masked. Treat overrides as trusted
+destinations: they receive their provider's credentials. Redirects are not
+followed.
+
+`API_PROXY_URL` remains a **full OpenAI endpoint**, not a base URL. Together
+with `API_PROXY_PROVIDER=openai`, it takes precedence over the OpenAI base URL,
+uses streaming, and receives no provider API key. It does not reroute Anthropic,
+Jev or OAuth traffic; ChatGPT auth cannot be combined with it.
+
+`REAGENT_RESPONSE_HEADER_TIMEOUT` and `REAGENT_RESPONSE_IDLE_TIMEOUT` accept
+whole integer seconds from **1 to 3600**, defaulting to **600** and **300**.
+Duration strings such as `5m`, fractions and out-of-range values fail at startup.
+The settings apply to all harness HTTP clients, including authentication;
+authentication's existing overall deadlines still apply.
+
+`REAGENT_WORKSPACE_GIT_TIMEOUT` bounds each Git probe in the workspace snapshot
+attached to a turn: whole seconds from **1 to 3600**, default **2**. A probe that
+runs out of time leaves the Git section out of that snapshot. Raise it on a
+heavily loaded machine so the snapshot doesn't depend on how busy the machine
+is.
