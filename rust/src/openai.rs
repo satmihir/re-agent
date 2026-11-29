@@ -337,6 +337,7 @@ pub(crate) fn normalize_response(
     let mut blocks = Vec::new();
     let mut native = Vec::new();
     let mut suggestion = crate::suggest_reply::Attempt::default();
+    let mut has_final_prose = !reserve_annotation;
     for raw_item in raw_tokens::array(raw_tokens::field(raw, "output").unwrap_or(b"[]")) {
         if reserve_annotation && suggestion.observe(raw_item, "function_call", "openai.responses") {
             continue;
@@ -365,13 +366,30 @@ pub(crate) fn normalize_response(
                 if failed_search { block["search"]["error"]=json!("failed"); }
                 blocks.push(block);
             }
-            "message"=>for content in array(item,"content") {match s(content,"type"){
-                "output_text"=>blocks.push(cite(text_block("text",s(content,"text")),array(content,"annotations").iter().filter(|a|s(a,"type")=="url_citation").map(|a|(s(a,"url"),s(a,"title"))))),
-                "refusal"=>blocks.push(text_block("refusal",s(content,"refusal"))),
-                kind=>return Err(error("protocol_error",&format!("unsupported message content type {}",kind)))
-            }},
+            "message" => {
+                for content in array(item, "content") {
+                    match s(content, "type") {
+                        "output_text" => {
+                            let text = s(content, "text");
+                            has_final_prose = has_final_prose
+                                || ((item["role"].is_null() || item["role"] == "assistant")
+                                    && (item["phase"].is_null() || item["phase"] == "final_answer")
+                                    && !text.trim().is_empty());
+                            blocks.push(cite(text_block("text", text), array(content, "annotations").iter()
+                                .filter(|a| s(a, "type") == "url_citation")
+                                .map(|a| (s(a, "url"), s(a, "title")))));
+                        }
+                        "refusal" => blocks.push(text_block("refusal", s(content, "refusal"))),
+                        kind => return Err(error("protocol_error", &format!("unsupported message content type {}", kind))),
+                    }
+                }
+            },
             kind=>return Err(error("protocol_error",&format!("unsupported output item type {}",kind)))
         }
+    }
+    // Keep progress prose in tool rounds, but don't let it satisfy terminal answer validation.
+    if !has_final_prose && !blocks.iter().any(|block| block["kind"] == "tool_call") {
+        blocks.retain(|block| block["kind"] != "text");
     }
     let mut response = json!({});
     if !s(&body, "id").is_empty() {

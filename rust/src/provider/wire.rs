@@ -60,6 +60,8 @@ pub(crate) const OPENAI_ITEM: Shape = Object(
     &[
         ("type", String),
         ("status", String),
+        ("role", Raw),
+        ("phase", Raw),
         ("content", Array(&CONTENT)),
         ("call_id", String),
         ("name", String),

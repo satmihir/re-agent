@@ -71,6 +71,11 @@ fn answer_annotation(mut stream: TcpStream, root: &Path, stop: &AtomicBool, body
     let tools = body["tools"].as_array().unwrap();
     let offered = tools.iter().any(|tool| tool["name"] == "suggest_reply");
     let text = |text| json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]});
+    let commentary = |prose| {
+        let mut item = text(prose);
+        item["phase"] = json!("commentary");
+        item
+    };
     let call = |name, id, arguments| json!({"type":"function_call","status":"completed","call_id":id,"name":name,"arguments":arguments});
     let hint = |id, arguments| call("suggest_reply", id, arguments);
     let thought =
@@ -82,9 +87,21 @@ fn answer_annotation(mut stream: TcpStream, root: &Path, stop: &AtomicBool, body
             text("One request is enough."),
             hint("one-hint", r#"{"text":"Yes"}"#),
         ]
+    } else if latest == "ANNOTATION_FIXTURE: phased" {
+        assert!(offered);
+        let mut final_answer = text("The checks passed.");
+        final_answer["phase"] = json!("final_answer");
+        vec![
+            commentary("I’ll check."),
+            final_answer,
+            hint("phased-hint", r#"{"text":"Thanks"}"#),
+        ]
     } else if latest == "ANNOTATION_FIXTURE: recovery" {
         if offered {
-            vec![hint("retry-hint", r#"{"text":"Yes"}"#)]
+            vec![
+                commentary("This discarded progress is not an answer."),
+                hint("retry-hint", r#"{"text":"Yes"}"#),
+            ]
         } else {
             assert_eq!(
                 input
@@ -94,11 +111,23 @@ fn answer_annotation(mut stream: TcpStream, root: &Path, stop: &AtomicBool, body
                 1
             );
             assert!(!body.to_string().contains("retry-hint"));
+            assert!(!body.to_string().contains("discarded progress"));
             vec![
                 text("Recovered without an annotation."),
                 hint("unoffered-hint", r#"{"text":"No"}"#),
             ]
         }
+    } else if latest == "ANNOTATION_FIXTURE: opt-out commentary" {
+        assert!(!offered);
+        vec![commentary("Legacy reply behavior.")]
+    } else if latest == "ANNOTATION_FIXTURE: repeated nonfinal" {
+        let mut item = commentary("Still not a final answer.");
+        if !offered {
+            // Explicit final phase still cannot make a nonassistant message eligible.
+            item["phase"] = json!("final_answer");
+            item["role"] = json!("developer");
+        }
+        vec![item, hint("repeated-hint", r#"{"text":"Yes"}"#)]
     } else if latest == "ANNOTATION_FIXTURE: mixed" {
         assert!(offered);
         vec![
@@ -392,6 +421,13 @@ fn a_socket_reply_annotation_never_becomes_checkpointed_input() {
         ("completed", 1, 0)
     );
     assert_eq!(one.suggested_reply.as_deref(), Some("Yes"));
+    let phased = finish(&id, &opted_in("phased"));
+    assert_eq!(
+        (phased.status.as_str(), phased.steps, phased.tool_calls),
+        ("completed", 1, 0)
+    );
+    assert!(phased.reply.ends_with(b"The checks passed."));
+    assert_eq!(phased.suggested_reply.as_deref(), Some("Thanks"));
     let recovered = finish(&id, &opted_in("recovery"));
     assert_eq!(
         (
@@ -423,8 +459,10 @@ fn a_socket_reply_annotation_never_becomes_checkpointed_input() {
     reagent::checkpoint::close(&id);
     let history = reagent::types::json_string(&checkpoint["history"]);
     assert!(!history.contains("suggest_reply"));
+    assert!(!history.contains("discarded progress"));
     for discarded in [
         "one-hint",
+        "phased-hint",
         "retry-hint",
         "unoffered-hint",
         "discarded-hint",
@@ -441,5 +479,23 @@ fn a_socket_reply_annotation_never_becomes_checkpointed_input() {
     assert_eq!(resumed.status, "completed");
     assert_eq!(resumed.reply, b"Resumed with the real tool pair intact.");
     assert!(resumed.suggested_reply.is_none());
+    let opt_out = finish(
+        &id,
+        &send(&id, "legacy", "ANNOTATION_FIXTURE: opt-out commentary"),
+    );
+    assert_eq!((opt_out.status.as_str(), opt_out.steps), ("completed", 1));
+    assert_eq!(opt_out.reply, b"Legacy reply behavior.");
+    assert!(opt_out.suggested_reply.is_none());
+    let repeated = finish(&id, &opted_in("repeated nonfinal"));
+    assert_eq!(
+        (
+            repeated.status.as_str(),
+            repeated.steps,
+            repeated.tool_calls
+        ),
+        ("protocol_error", 2, 0)
+    );
+    assert!(repeated.reply.is_empty());
+    assert!(repeated.suggested_reply.is_none());
     assert!(server.wait().unwrap().success());
 }
