@@ -162,15 +162,27 @@ pub struct UserAttribution {
 }
 
 /// PlanMode applies an explicit mode change when a queued message starts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanMode {
     /// Keep preserves the current mode without interpreting message text.
+    #[default]
     Keep,
     /// On enables plan mode for this and subsequent Runs.
     On,
     /// Off ends plan mode without expanding launch authority.
     Off,
+}
+
+/// MessageOptions applies to one explicit text submission, not the Session.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MessageOptions<'a> {
+    /// plan_mode controls the Run's plan mode when it starts.
+    pub plan_mode: PlanMode,
+    /// note is a short host-attributed note to the model, saved with the message.
+    pub note: Option<&'a str>,
+    /// suggest_reply asks for an optional hint on this Run's completed reply.
+    pub suggest_reply: bool,
 }
 
 /// ReasoningEffort selects an exact catalog effort or omits the provider parameter.
@@ -345,6 +357,9 @@ pub struct RunResult {
     pub reason: String,
     /// reply retains the public assistant reply bytes.
     pub reply: Vec<u8>,
+    /// suggested_reply is a display-only draft hint, never user input or consent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_reply: Option<String>,
     /// steps counts model requests consumed by this Run.
     pub steps: u64,
     /// tool_calls counts accepted ToolCalls.
@@ -390,6 +405,7 @@ impl RunResult {
             status: text(value, "status"),
             reason: text(value, "reason"),
             reply: bytes(&value["reply"]),
+            suggested_reply: value["suggested_reply"].as_str().map(str::to_owned),
             steps: value["steps"].as_u64().unwrap_or(0),
             tool_calls: value["tool_calls"].as_u64().unwrap_or(0),
             usage: Usage::from_value(&value["usage"]),

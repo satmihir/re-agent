@@ -45,7 +45,7 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
         }
     }
     let mut body = json!({"model":s(req,"model"),"system_instruction":s(req,"instructions"),"input":input,"store":false});
-    let tools: Vec<Value> = array(req, "tools").iter().map(|tool| json!({"type":"function","name":s(tool,"name"),"description":s(tool,"description"),"parameters":tool["input_schema"]})).collect();
+    let tools: Vec<Value> = crate::suggest_reply::wire_specs(req).map(|tool| json!({"type":"function","name":s(tool,"name"),"description":s(tool,"description"),"parameters":tool["input_schema"]})).collect();
     if !tools.is_empty() {
         body["tools"] = json!(tools);
     }
@@ -65,6 +65,14 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
 
 /// Normalize a completed Interaction while retaining its native steps for replay.
 pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
+    normalize_response(raw, false)
+}
+
+/// Normalize using the request's wire-name ownership.
+pub(crate) fn normalize_response(
+    raw: &[u8],
+    reserve_annotation: bool,
+) -> Result<Value, ModelError> {
     let body = crate::provider::decode_json(raw)
         .map_err(|_| error("protocol_error", "Interaction is not valid JSON"))?;
     let totals = usage(&body);
@@ -104,7 +112,17 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
     let raw_steps = raw_tokens::array(raw_tokens::field(raw, "steps").unwrap_or(b"[]"));
     let mut blocks = Vec::new();
     let mut calls = BTreeSet::new();
+    let mut native = Vec::new();
+    let mut suggestion = crate::suggest_reply::Attempt::default();
     for (index, step) in steps.iter().enumerate() {
+        if let Some(raw_step) = raw_steps.get(index) {
+            if reserve_annotation
+                && suggestion.observe(raw_step, "function_call", "gemini.interactions")
+            {
+                continue;
+            }
+            native.push(crate::raw::new(raw_step));
+        }
         match s(step, "type") {
             "model_output" => {
                 let content = step["content"]
@@ -145,19 +163,26 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
             _ => return Err(fail("protocol_error", "unsupported Interaction step type")),
         }
     }
-    if (s(&body, "status") == "requires_action") != !calls.is_empty() {
+    let requires_action = s(&body, "status") == "requires_action";
+    if !requires_action {
+        suggestion.invalidate();
+    }
+    if (requires_action && calls.is_empty() && !suggestion.present())
+        || (!requires_action && !calls.is_empty())
+    {
         return Err(fail(
             "protocol_error",
             "Interaction status does not match its function calls",
         ));
     }
-    if blocks.is_empty() {
+    if blocks.is_empty() && !suggestion.present() {
         return Err(fail(
             "protocol_error",
             "Interaction contains no visible output or function calls",
         ));
     }
-    let mut response = json!({"blocks":blocks,"native":{"provider":"gemini.interactions","items":raw_steps.into_iter().map(crate::raw::new).collect::<Vec<_>>()},"usage":totals});
+    let mut response = json!({"blocks":blocks,"native":{"provider":"gemini.interactions","items":native},"usage":totals});
+    suggestion.insert(&mut response);
     for (source, target) in [("id", "response_id"), ("model", "model")] {
         if !s(&body, source).is_empty() {
             response[target] = body[source].clone();
@@ -183,10 +208,17 @@ pub(crate) fn usage(body: &Value) -> Value {
 
 /// Assemble a complete Interactions stream without accepting partial tool calls.
 pub fn assemble(raw: &[u8]) -> Result<Value, ModelError> {
+    assemble_stream(raw, false)
+}
+
+/// Assemble an Interactions stream using the request's wire-name ownership.
+pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Value, ModelError> {
     let mut interaction = Value::Null;
     let mut steps = Vec::new();
     let mut open = BTreeSet::new();
-    let mut arguments = BTreeMap::<usize, String>::new();
+    let mut arguments = BTreeMap::<usize, Option<String>>::new();
+    let is_annotation =
+        |step: &Value| reserve_annotation && s(step, "name") == crate::suggest_reply::NAME;
     let mut completed = false;
     let malformed = || error("protocol_error", "invalid Interactions stream event");
     let result = (|| {
@@ -237,10 +269,18 @@ pub fn assemble(raw: &[u8]) -> Result<Value, ModelError> {
                     let delta = &event["delta"];
                     match (s(step, "type"), s(delta, "type")) {
                         ("function_call", "arguments_delta") => {
-                            arguments
+                            let pending = arguments
                                 .entry(index)
-                                .or_default()
-                                .push_str(delta["arguments"].as_str().ok_or_else(malformed)?);
+                                .or_insert_with(|| Some(String::new()));
+                            if let Some(fragment) = delta["arguments"].as_str() {
+                                if let Some(text) = pending {
+                                    text.push_str(fragment);
+                                }
+                            } else if is_annotation(step) {
+                                *pending = None;
+                            } else {
+                                return Err(malformed());
+                            }
                         }
                         ("model_output", "text") => {
                             append_text(
@@ -314,14 +354,19 @@ pub fn assemble(raw: &[u8]) -> Result<Value, ModelError> {
             ));
         }
         for (index, text) in arguments {
-            let parsed = crate::provider::decode_json(text.as_bytes()).map_err(|_| malformed())?;
-            if !parsed.is_object() {
+            let step = &mut steps[index];
+            if let Some(text) = text.filter(|text| {
+                crate::provider::decode_json(text.as_bytes()).is_ok_and(|parsed| parsed.is_object())
+            }) {
+                step["arguments"] = crate::raw::new(text.as_bytes());
+            } else if is_annotation(step) {
+                step["arguments"] = Value::Null;
+            } else {
                 return Err(malformed());
             }
-            steps[index]["arguments"] = crate::raw::new(text.as_bytes());
         }
         interaction["steps"] = json!(steps);
-        normalize(&json_bytes(&interaction))?;
+        normalize_response(&json_bytes(&interaction), reserve_annotation)?;
         Ok(())
     })();
     result.map_err(|mut failure| {

@@ -113,7 +113,7 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
     if req["fast"] == true {
         body["speed"] = json!("fast");
     }
-    let mut tools:Vec<Value>=array(req,"tools").iter().map(|t|json!({"name":s(t,"name"),"description":s(t,"description"),"input_schema":t["input_schema"]})).collect();
+    let mut tools:Vec<Value>=crate::suggest_reply::wire_specs(req).map(|t|json!({"name":s(t,"name"),"description":s(t,"description"),"input_schema":t["input_schema"]})).collect();
     if req["web_search"] == true {
         tools.push(json!({"type":"web_search_20250305","name":"web_search","max_uses":8}));
     }
@@ -137,7 +137,16 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
     Ok(body)
 }
 
+/// Normalize an ordinary Messages payload without reply annotations.
 pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
+    normalize_response(raw, false)
+}
+
+/// Normalize using the request's wire-name ownership.
+pub(crate) fn normalize_response(
+    raw: &[u8],
+    reserve_annotation: bool,
+) -> Result<Value, ModelError> {
     let body = crate::provider::wire::decode(raw, &crate::provider::wire::ANTHROPIC_BODY).map_err(
         |_| {
             let mut error = error("protocol_error", "response is not valid JSON");
@@ -153,7 +162,8 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
         message: msg,
         usage: usage.clone(),
     };
-    match s(&body, "stop_reason") {
+    let stop_reason = s(&body, "stop_reason");
+    match stop_reason {
         "end_turn" | "tool_use" | "stop_sequence" | "refusal" | "pause_turn" => {}
         "max_tokens" => {
             return Err(fail(
@@ -172,7 +182,14 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
     let raw_content = raw_tokens::array(raw_tokens::field(raw, "content").unwrap_or(b"[]"));
     let mut blocks = Vec::new();
     let mut previous_text = false;
-    for (i, raw_block) in raw_content.iter().enumerate() {
+    let mut native = Vec::new();
+    let mut suggestion = crate::suggest_reply::Attempt::default();
+    for raw_block in raw_content {
+        if reserve_annotation && suggestion.observe(raw_block, "tool_use", "anthropic.messages") {
+            previous_text = false;
+            continue;
+        }
+        native.push(crate::raw::new(raw_block));
         let b = crate::provider::wire::decode(raw_block, &crate::provider::wire::ANTHROPIC_BLOCK)
             .map_err(|_| fail("protocol_error", "content block is not valid JSON".into()))?;
         let b = &b;
@@ -206,9 +223,7 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
             }
             "thinking" | "redacted_thinking" => {}
             "server_tool_use" if s(b, "name") == "web_search" => {
-                let input = raw_content
-                    .get(i)
-                    .and_then(|raw| raw_tokens::field(raw, "input"))
+                let input = raw_tokens::field(raw_block, "input")
                     .and_then(|raw| crate::provider::decode_json(raw).ok())
                     .unwrap_or(Value::Null);
                 blocks.push(crate::openai::search_block(s(&input, "query")));
@@ -245,9 +260,7 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
                 }
             }
             "tool_use" => {
-                let arguments = raw_content
-                    .get(i)
-                    .and_then(|raw| raw_tokens::field(raw, "input"))
+                let arguments = raw_tokens::field(raw_block, "input")
                     .map(|raw| String::from_utf8_lossy(raw).into_owned())
                     .unwrap_or_default();
                 blocks.push(json!({"kind":"tool_call","call":{"call_id":s(b,"id"),"name":s(b,"name"),"arguments":arguments}}));
@@ -260,7 +273,21 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
             }
         }
     }
-    if s(&body, "stop_reason") == "refusal" {
+    if stop_reason != "tool_use" {
+        suggestion.invalidate();
+    }
+    if stop_reason == "pause_turn"
+        && suggestion.present()
+        && !blocks
+            .iter()
+            .any(|block| block["kind"] != "text" || !s(block, "text").trim().is_empty())
+    {
+        return Err(fail(
+            "protocol_error",
+            "paused response contains only a reply annotation".into(),
+        ));
+    }
+    if stop_reason == "refusal" {
         let reason = s(&body["stop_details"], "explanation");
         blocks.push(crate::openai::text_block(
             "refusal",
@@ -285,16 +312,14 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
     };
     response["native"] = json!({"provider":"anthropic.messages"});
     // The provider stopped a long search turn early; the loop continues it without new input.
-    if s(&body, "stop_reason") == "pause_turn" {
+    if stop_reason == "pause_turn" {
         response["paused"] = json!(true);
     }
-    if !array(&body, "content").is_empty() {
-        response["native"]["items"] = json!(raw_content
-            .into_iter()
-            .map(crate::raw::new)
-            .collect::<Vec<_>>());
+    if !native.is_empty() {
+        response["native"]["items"] = json!(native);
     }
     response["usage"] = usage;
+    suggestion.insert(&mut response);
     Ok(response)
 }
 
@@ -312,7 +337,13 @@ fn usage(body: &Value) -> Value {
 }
 
 /// Assemble validates a completed Messages stream before normalizing its reply.
+/// Assemble an ordinary Messages stream without reply annotations.
 pub fn assemble(raw: &[u8]) -> Result<Value, ModelError> {
+    assemble_stream(raw, false)
+}
+
+/// Assemble a Messages stream using the request's wire-name ownership.
+pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Value, ModelError> {
     let mut message = Value::Null;
     let mut blocks = Vec::new();
     let mut arguments = std::collections::BTreeMap::<usize, String>::new();
@@ -455,8 +486,17 @@ pub fn assemble(raw: &[u8]) -> Result<Value, ModelError> {
             ));
         }
         for (index, input) in arguments {
-            crate::provider::decode_json(input.as_bytes()).map_err(|_| malformed())?;
-            blocks[index]["input"] = crate::raw::new(input.as_bytes());
+            let block = &mut blocks[index];
+            if crate::provider::decode_json(input.as_bytes()).is_ok() {
+                block["input"] = crate::raw::new(input.as_bytes());
+            } else if reserve_annotation
+                && s(block, "type") == "tool_use"
+                && s(block, "name") == crate::suggest_reply::NAME
+            {
+                block["input"] = Value::Null;
+            } else {
+                return Err(malformed());
+            }
         }
         message["content"] = json!(blocks);
         Ok(())
@@ -471,8 +511,8 @@ pub fn assemble(raw: &[u8]) -> Result<Value, ModelError> {
 }
 
 /// Transient classifies retryable Messages failures without accepting partial replies.
-pub(crate) fn transient(raw: &[u8]) -> (String, Value) {
-    let failure = match assemble(raw) {
+pub(crate) fn transient(raw: &[u8], reserve_annotation: bool) -> (String, Value) {
+    let failure = match assemble_stream(raw, reserve_annotation) {
         Ok(body) => return (String::new(), usage(&body)),
         Err(failure) => failure,
     };

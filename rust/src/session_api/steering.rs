@@ -611,6 +611,7 @@ mod tests {
         if let Some(root) = std::env::var_os(ROOT) {
             let root = std::path::PathBuf::from(root);
             let after_replace = std::env::var_os("REAGENT_STEERING_AFTER_REPLACE").is_some();
+            let terminal = std::env::var_os("REAGENT_TERMINAL_SAVE_FAILURE").is_some();
             let outcome_case = std::env::var("REAGENT_STEERING_OUTCOME_CASE").ok();
             let api = open_session(SessionOptions {
                 workspace: root.clone(),
@@ -623,16 +624,20 @@ mod tests {
             let release = Arc::new(Barrier::new(2));
             if outcome_case.is_none() {
                 api.client.shared.state.lock().unwrap().completion_hook =
-                    Some((false, entered.clone(), release.clone()));
+                    Some((terminal, entered.clone(), release.clone()));
             }
             let target = api
-                .send_message(
+                .send_message_with_options(
                     "main",
                     b"original",
-                    if outcome_case.as_deref() == Some("denied") {
-                        PlanMode::On
-                    } else {
-                        PlanMode::Keep
+                    MessageOptions {
+                        plan_mode: if outcome_case.as_deref() == Some("denied") {
+                            PlanMode::On
+                        } else {
+                            PlanMode::Keep
+                        },
+                        suggest_reply: terminal,
+                        ..Default::default()
                     },
                 )
                 .unwrap()
@@ -646,6 +651,26 @@ mod tests {
                 }
             } else {
                 wait_for_hook(&entered);
+            }
+            if terminal {
+                assert!(api.get_run(&target).unwrap().result.is_none());
+                let path = crate::checkpoint::directory(&target.session.session_id)
+                    .unwrap()
+                    .join("checkpoint.json");
+                let backup = path.with_extension("saved");
+                std::fs::rename(&path, &backup).unwrap();
+                std::fs::create_dir(&path).unwrap();
+                release.wait();
+                let result = api.wait_run(&target).unwrap().result.unwrap();
+                assert_eq!(
+                    (result.status.as_str(), result.steps, result.tool_calls),
+                    ("persistence_error", 1, 0)
+                );
+                assert_eq!(result.reply, b"accepted response");
+                assert!(result.reason.contains("replace checkpoint"));
+                assert!(result.suggested_reply.is_none());
+                api.close().unwrap();
+                return;
             }
             api.steer("steer", &target, b"literal\xff\0").unwrap();
             if let Some(case) = &outcome_case {
@@ -765,12 +790,14 @@ mod tests {
         for case in [
             "before_replace",
             "after_replace",
+            "terminal",
             "unavailable",
             "denied",
             "not_executed",
         ] {
             let after_replace = case == "after_replace";
-            let outcome_case = !matches!(case, "before_replace" | "after_replace");
+            let terminal = case == "terminal";
+            let outcome_case = !matches!(case, "before_replace" | "after_replace" | "terminal");
             let root = tempfile::tempdir().unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
@@ -810,6 +837,9 @@ mod tests {
                                 .unwrap();
                             stream.read_exact(&mut vec![0; size]).unwrap();
                             let mut output = json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"accepted response"}]}]);
+                            if terminal {
+                                output.as_array_mut().unwrap().push(json!({"type":"function_call","call_id":"terminal-hint","name":"suggest_reply","arguments":r#"{"text":"Yes"}"#}));
+                            }
                             if outcome_case && request == 0 {
                                 std::fs::write(server_root.join("requested"), b"").unwrap();
                                 let end = Instant::now() + Duration::from_secs(10);
@@ -845,6 +875,9 @@ mod tests {
             child.args(["--exact","session_api::steering::tests::checkpoint_failures_before_and_after_replacement_preserve_accepted_history_and_never_replay_guidance","--nocapture"]).env_clear().env("PATH","/usr/bin:/bin").env("HOME",root.path()).env("XDG_CACHE_HOME",root.path().join("cache")).env("OPENAI_API_KEY","offline-steering-persist-fixture").env("REAGENT_OPENAI_BASE_URL",endpoint).env(ROOT,root.path()).stdout(Stdio::piped()).stderr(Stdio::piped());
             if after_replace {
                 child.env("REAGENT_STEERING_AFTER_REPLACE", "1");
+            }
+            if terminal {
+                child.env("REAGENT_TERMINAL_SAVE_FAILURE", "1");
             }
             if outcome_case {
                 child.env("REAGENT_STEERING_OUTCOME_CASE", case);

@@ -431,6 +431,7 @@ impl Provider {
         region: Option<&crate::terminal::RegionHandle>,
         summary_deadline: Option<std::time::Instant>,
     ) -> Result<Value, ModelError> {
+        let reserve_annotation = crate::suggest_reply::reserves_name(request);
         if self.name() == "scripted" {
             if self.next >= self.responses.len() {
                 return Err(error(
@@ -438,8 +439,12 @@ impl Provider {
                     &format!("script exhausted after {} responses", self.responses.len()),
                 ));
             }
-            let result = self.responses[self.next].clone();
+            let mut result = self.responses[self.next].clone();
             self.next += 1;
+            if reserve_annotation {
+                crate::suggest_reply::normalize_script(&mut result);
+                crate::suggest_reply::drop_if_disabled(request, &mut result);
+            }
             return Ok(result);
         }
         let body = encode_request(&self.config, request).map_err(|m| {
@@ -480,24 +485,39 @@ impl Provider {
             Err(crate::transport::provider_error(status, &raw))
         } else if s(&self.config, "provider") == "gemini" {
             if crate::openai::stream_shaped(&raw) {
-                crate::gemini::assemble(&raw)
-                    .and_then(|body| crate::gemini::normalize(&crate::types::json_bytes(&body)))
+                crate::gemini::assemble_stream(&raw, reserve_annotation).and_then(|body| {
+                    crate::gemini::normalize_response(
+                        &crate::types::json_bytes(&body),
+                        reserve_annotation,
+                    )
+                })
             } else {
-                crate::gemini::normalize(&raw)
+                crate::gemini::normalize_response(&raw, reserve_annotation)
             }
         } else if s(&self.config, "provider") == "anthropic" {
             if crate::openai::stream_shaped(&raw) {
-                crate::anthropic::assemble(&raw)
-                    .and_then(|body| crate::anthropic::normalize(&crate::types::json_bytes(&body)))
+                crate::anthropic::assemble_stream(&raw, reserve_annotation).and_then(|body| {
+                    crate::anthropic::normalize_response(
+                        &crate::types::json_bytes(&body),
+                        reserve_annotation,
+                    )
+                })
             } else {
-                crate::anthropic::normalize(&raw)
+                crate::anthropic::normalize_response(&raw, reserve_annotation)
             }
         } else if body["stream"] == true && crate::openai::stream_shaped(&raw) {
-            crate::openai::assemble(&raw)
-                .and_then(|b| crate::openai::normalize(&crate::types::json_bytes(&b)))
+            crate::openai::assemble(&raw).and_then(|body| {
+                crate::openai::normalize_response(
+                    &crate::types::json_bytes(&body),
+                    reserve_annotation,
+                )
+            })
         } else {
-            crate::openai::normalize(&raw)
+            crate::openai::normalize_response(&raw, reserve_annotation)
         };
+        if let Ok(response) = &mut result {
+            crate::suggest_reply::drop_if_disabled(request, response);
+        }
         if isolated {
             let usage = match &mut result {
                 Ok(response) => &mut response["usage"],

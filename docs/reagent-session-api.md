@@ -49,6 +49,24 @@ Run cancellation flags. The model loop remains in `run_loop.rs`.
   the tool.
 - `send_message_with_note` adds a host note to one message: at most 4 KiB, sent to the model after the message's date, labelled as coming from the
   application, and saved with the user Entry. Covalent uses it to say a message was spoken.
+- **Suggested replies.** For an explicit text submission, use `send_message_with_options`
+  with `MessageOptions { suggest_reply: true, ..Default::default() }`, or set
+  `params.suggest_reply: true` on the socket's `send_message`. The default is false,
+  and request-ID retries must use the same option. Read the optional UTF-8 string
+  `RunResult.suggested_reply` on the terminal Run with `status: completed`, alongside
+  the authoritative `reply`. Omission is normal. Display it only for the current reply;
+  Tab may insert it as an editable draft, but only a separate explicit send is input or
+  consent. A faithful read-back of an already requested action may suggest “Yes”; a new
+  decision or changed repository, model, effort, task, permission, or PR scope should not.
+  This is model guidance, not a runtime permission check.
+  The one-way `suggest_reply` declaration is available on opt-in across OpenAI Responses,
+  Anthropic Messages, and Gemini Interactions without a model allowlist, including tool-free
+  Sessions. If a Session already declares a HostTool named `suggest_reply`, opt-in is rejected
+  and opt-out keeps ordinary tool behavior. The annotation takes `{"text":"…"}`
+  (1–3 plain words, at most 48 characters); there is no dispatch, result, or follow-up to
+  acknowledge it. It never appears in previews, Entries, checkpoints, or provider replay.
+  A finished response containing only the annotation can get one recovery request without
+  the declaration, within the Step budget. Another annotation on recovery is discarded.
 - `read_preview(run, cursor, wait_ms, cancellation)` reads the visible text a conversation
   Run's model is writing, before the Run ends. It is speculative: each provider stream (a
   retried attempt or a later Step) starts over at offset zero, and a page with `restarted`

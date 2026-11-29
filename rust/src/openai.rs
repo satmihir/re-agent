@@ -48,7 +48,7 @@ pub fn cache_key(req: &Value) -> String {
     h.update([0]);
     h.update(s(req, "instructions"));
     h.update([0]);
-    for tool in array(req, "tools") {
+    for tool in crate::suggest_reply::wire_specs(req) {
         h.update(s(tool, "name"));
         h.update([0]);
         h.update(
@@ -149,7 +149,7 @@ fn encode(req: &Value, proxied: bool, stream: bool) -> Result<Value, String> {
             _ => {}
         }
     }
-    let mut tools:Vec<Value>=array(req,"tools").iter().map(|t|json!({"type":"function","name":s(t,"name"),"description":s(t,"description"),"parameters":t["input_schema"],"strict":false})).collect();
+    let mut tools:Vec<Value>=crate::suggest_reply::wire_specs(req).map(|t|json!({"type":"function","name":s(t,"name"),"description":s(t,"description"),"parameters":t["input_schema"],"strict":false})).collect();
     if req["web_search"] == true {
         tools.push(json!({"type":"web_search"}));
     }
@@ -292,7 +292,16 @@ pub fn text_block(kind: &str, text: &str) -> Value {
     b
 }
 
+/// Normalize an ordinary Responses payload without reply annotations.
 pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
+    normalize_response(raw, false)
+}
+
+/// Normalize using the request's wire-name ownership.
+pub(crate) fn normalize_response(
+    raw: &[u8],
+    reserve_annotation: bool,
+) -> Result<Value, ModelError> {
     let body = crate::provider::wire::decode(raw, &crate::provider::wire::OPENAI_BODY)
         .map_err(|_| error("protocol_error", "response is not valid JSON"))?;
     let u = usage(&body);
@@ -326,7 +335,13 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
         }
     }
     let mut blocks = Vec::new();
+    let mut native = Vec::new();
+    let mut suggestion = crate::suggest_reply::Attempt::default();
     for raw_item in raw_tokens::array(raw_tokens::field(raw, "output").unwrap_or(b"[]")) {
+        if reserve_annotation && suggestion.observe(raw_item, "function_call", "openai.responses") {
+            continue;
+        }
+        native.push(crate::raw::new(raw_item));
         let item = crate::provider::wire::decode(raw_item, &crate::provider::wire::OPENAI_ITEM)
             .map_err(|_| error("protocol_error", "output item is not valid JSON"))?;
         let item = &item;
@@ -371,15 +386,11 @@ pub fn normalize(raw: &[u8]) -> Result<Value, ModelError> {
         json!(blocks)
     };
     response["native"] = json!({"provider":"openai.responses"});
-    if !array(&body, "output").is_empty() {
-        response["native"]["items"] = json!(raw_tokens::array(
-            raw_tokens::field(raw, "output").unwrap_or(b"[]")
-        )
-        .into_iter()
-        .map(crate::raw::new)
-        .collect::<Vec<_>>());
+    if !native.is_empty() {
+        response["native"]["items"] = json!(native);
     }
     response["usage"] = u;
+    suggestion.insert(&mut response);
     Ok(response)
 }
 

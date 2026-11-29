@@ -116,7 +116,12 @@ impl Session {
 
     /// Submit_bytes executes a submission without repairing its original text bytes.
     pub fn submit_bytes(&mut self, text: &[u8]) -> Value {
-        let result = self.execute_submission(text);
+        self.submit_text(text, false)
+    }
+
+    /// Submit a text message with its Run-local reply annotation option.
+    pub(crate) fn submit_text(&mut self, text: &[u8], suggest_reply: bool) -> Value {
+        let result = self.execute_submission(text, suggest_reply);
         if flag(&self.state["current_run"]) {
             self.state["last_trace"] = json!(string(&result["trace_path"]));
         }
@@ -127,7 +132,9 @@ impl Session {
         result
     }
 
-    fn execute_submission(&mut self, text: &[u8]) -> Value {
+    fn execute_submission(&mut self, text: &[u8], suggest_reply: bool) -> Value {
+        // Keep ownership on recovery without advertising a function a second time.
+        let mut offer_suggestion = suggest_reply;
         if !string(&self.state["blocked"]).is_empty() {
             let status = string(&self.state["blocked"]);
             let trace = string(&self.state["last_trace"]);
@@ -316,6 +323,9 @@ impl Session {
                 &history,
                 tools::specs(&self.config),
             );
+            if suggest_reply {
+                req[crate::suggest_reply::NAME] = json!(offer_suggestion);
+            }
             // Hosted search belongs to the root conversation, not summaries, BTW or agents.
             if flag(&self.config["web_search"])
                 && !flag(&self.config["agent"])
@@ -368,7 +378,7 @@ impl Session {
                 crate::render::model_finished(self.region.as_ref());
             }
             self.agent_notices();
-            let resp = match response {
+            let mut resp = match response {
                 Ok(resp) => resp,
                 Err(error) => {
                     self.add_usage(&error.usage);
@@ -402,7 +412,28 @@ impl Session {
                     }
                 }
             }
+            let suggestion = resp
+                .as_object_mut()
+                .and_then(|fields| fields.shift_remove(crate::suggest_reply::ATTEMPT));
+            if suggest_reply && self.cancelled() {
+                return self.finish("cancelled", "cancelled during a model request", "");
+            }
             if let Err(reason) = validate_response(&resp, &self.state["seen_calls"]) {
+                let max_steps = number(&self.config["max_steps"]);
+                if offer_suggestion
+                    && suggestion.is_some()
+                    && reason == NO_VISIBLE_OUTPUT
+                    && (max_steps == 0 || step < max_steps)
+                {
+                    // Retry the same accepted history once, without advertising the annotation.
+                    offer_suggestion = false;
+                    self.trace.write(
+                        "model.failed",
+                        step as usize,
+                        json!({"error":reason,"recovery":"suggest_reply_disabled"}),
+                    );
+                    continue;
+                }
                 self.trace.write(
                     "model.failed",
                     step as usize,
@@ -488,7 +519,22 @@ impl Session {
                     return self.finish("refused", "the model refused the task", &refusal);
                 }
                 self.state["sources"] = cited_sources(&resp);
-                return self.finish("completed", "", &block_text(&resp, "text"));
+                let reply = block_text(&resp, "text");
+                // Finish can still downgrade completion at the terminal persistence barrier.
+                let mut result = self.finish("completed", "", &reply);
+                if result["status"] == "completed"
+                    && !self.cancelled()
+                    && !reply.is_empty()
+                    && !crate::provider::array(&resp, "blocks")
+                        .iter()
+                        .any(|block| block["kind"] == "refusal")
+                {
+                    if let Some(hint) = suggestion.filter(Value::is_string) {
+                        result["suggested_reply"] = hint;
+                        return ordered_run_result(result);
+                    }
+                }
+                return result;
             }
             let commentary = block_text(&resp, "text");
             if flag(&self.config["_display"]) && !commentary.is_empty() {
@@ -1155,6 +1201,7 @@ pub(crate) fn ordered_run_result(mut result: Value) -> Value {
         "status",
         "reason",
         "reply",
+        "suggested_reply",
         "steps",
         "tool_calls",
         "usage",
@@ -1322,6 +1369,8 @@ pub(crate) fn block_text(resp: &Value, kind: &str) -> String {
         })
         .unwrap_or_default()
 }
+const NO_VISIBLE_OUTPUT: &str = "response contains no visible text, refusal, or tool call";
+
 fn validate_response(resp: &Value, seen: &Value) -> Result<(), String> {
     let mut ids = HashSet::new();
     let (mut has_call, mut has_refusal, mut has_text) = (false, false, false);
@@ -1354,7 +1403,7 @@ fn validate_response(resp: &Value, seen: &Value) -> Result<(), String> {
         return Err("response contains both a refusal and tool calls".into());
     }
     if !has_call && !has_text && !has_refusal && resp["paused"] != true {
-        return Err("response contains no visible text, refusal, or tool call".into());
+        return Err(NO_VISIBLE_OUTPUT.into());
     }
     Ok(())
 }

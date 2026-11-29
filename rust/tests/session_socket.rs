@@ -45,6 +45,10 @@ fn answer(mut stream: TcpStream, root: &Path, stop: &AtomicBool) {
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
+    if body.contains("ANNOTATION_FIXTURE") {
+        answer_annotation(stream, root, stop, serde_json::from_str(&body).unwrap());
+        return;
+    }
     let text = if body.contains("ASK_ME") {
         "Still working on it."
     } else if body.contains("HOLD_ME") && !body.contains("FOLLOW_UP") {
@@ -60,6 +64,93 @@ fn answer(mut stream: TcpStream, root: &Path, stop: &AtomicBool) {
     let response = json!({"id":"fixture","status":"completed","model":"gpt-6.1-sol","output":output,"usage":{"input_tokens":11,"output_tokens":3}});
     let event = json!({"type":"response.completed","response":response});
     let _ = write!(stream, "event: response.completed\ndata: {event}\n\n");
+}
+
+fn answer_annotation(mut stream: TcpStream, root: &Path, stop: &AtomicBool, body: Value) {
+    let input = body["input"].as_array().unwrap();
+    let tools = body["tools"].as_array().unwrap();
+    let offered = tools.iter().any(|tool| tool["name"] == "suggest_reply");
+    let text = |text| json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]});
+    let call = |name, id, arguments| json!({"type":"function_call","status":"completed","call_id":id,"name":name,"arguments":arguments});
+    let hint = |id, arguments| call("suggest_reply", id, arguments);
+    let thought =
+        json!({"type":"reasoning","id":"kept-thought","encrypted_content":"opaque-test-signature"});
+    let latest = &input.last().unwrap()["content"][0]["text"];
+    let output = if latest == "ANNOTATION_FIXTURE: one shot" {
+        assert!(offered);
+        vec![
+            text("One request is enough."),
+            hint("one-hint", r#"{"text":"Yes"}"#),
+        ]
+    } else if latest == "ANNOTATION_FIXTURE: recovery" {
+        if offered {
+            vec![hint("retry-hint", r#"{"text":"Yes"}"#)]
+        } else {
+            assert_eq!(
+                input
+                    .iter()
+                    .filter(|item| item["role"] == "user" && item["content"][0]["text"] == *latest)
+                    .count(),
+                1
+            );
+            assert!(!body.to_string().contains("retry-hint"));
+            vec![
+                text("Recovered without an annotation."),
+                hint("unoffered-hint", r#"{"text":"No"}"#),
+            ]
+        }
+    } else if latest == "ANNOTATION_FIXTURE: mixed" {
+        assert!(offered);
+        vec![
+            thought.clone(),
+            hint("discarded-hint", r#"{"text":"Not yet"}"#),
+            call("read_file", "kept-call", r#"{"path":"fixture.txt"}"#),
+        ]
+    } else if latest == "ANNOTATION_FIXTURE: cancel" {
+        assert!(offered);
+        let item = hint("cancelled-hint", r#"{"text":"No"}"#);
+        let event = json!({"type":"response.output_item.done","output_index":0,"item":item});
+        write!(stream, "data: {event}\n\n").unwrap();
+        std::fs::write(root.join("partial-annotation"), b"").unwrap();
+        while !stop.load(Ordering::Acquire) && stream.write_all(b": held\n\n").is_ok() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        return;
+    } else {
+        let resumed = latest == "ANNOTATION_FIXTURE: resumed";
+        assert_eq!(offered, !resumed);
+        assert!(input.contains(&thought));
+        let paired = input
+            .windows(2)
+            .find(|items| items[0]["call_id"] == "kept-call")
+            .unwrap();
+        assert_eq!(paired[0]["type"], "function_call");
+        assert_eq!(paired[1]["type"], "function_call_output");
+        assert_eq!(paired[1]["call_id"], "kept-call");
+        assert!(paired[1]["output"]
+            .as_str()
+            .unwrap()
+            .contains("readable fixture"));
+        assert_eq!(
+            input
+                .iter()
+                .filter(|item| item["type"] == "function_call"
+                    || item["type"] == "function_call_output")
+                .count(),
+            2
+        );
+        assert!(!input.iter().any(|item| item["name"] == "suggest_reply"));
+        if resumed {
+            vec![text("Resumed with the real tool pair intact.")]
+        } else {
+            vec![
+                text("The file says readable fixture."),
+                hint("final-hint", r#"{"text":"Thanks"}"#),
+            ]
+        }
+    };
+    let event = json!({"type":"response.completed","response":{"status":"completed","output":output,"usage":{"input_tokens":11,"output_tokens":3}}});
+    write!(stream, "data: {event}\n\n").unwrap();
 }
 
 /// Isolated runs the calling test in a child process with its own HOME, against a loopback
@@ -129,7 +220,18 @@ fn ready(child: &mut Child) -> Value {
     BufReader::new(child.stdout.take().unwrap())
         .read_line(&mut line)
         .unwrap();
-    serde_json::from_str(&line).unwrap_or_else(|_| panic!("not a ready line: {line:?}"))
+    serde_json::from_str(&line).unwrap_or_else(|_| {
+        let mut stderr = String::new();
+        if child.try_wait().ok().flatten().is_some() || line.is_empty() {
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut stderr)
+                .unwrap();
+        }
+        panic!("not a ready line: {line:?}\n{stderr}")
+    })
 }
 
 fn eventually(what: &str, mut done: impl FnMut() -> bool) {
@@ -145,6 +247,7 @@ fn send(id: &str, request_id: &str, text: &str) -> RunRef {
         request_id: request_id.into(),
         text: text.into(),
         note: None,
+        suggest_reply: false,
     };
     call::<CommandInfo>(id, &request).unwrap().run.unwrap()
 }
@@ -246,4 +349,87 @@ fn a_served_session_answers_messages_questions_and_stops_over_its_socket() {
             .code,
         "unavailable"
     );
+}
+
+#[test]
+fn a_socket_reply_annotation_never_becomes_checkpointed_input() {
+    let Some(root) = isolated("a_socket_reply_annotation_never_becomes_checkpointed_input") else {
+        return;
+    };
+    let work = root.join("work");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::write(work.join("fixture.txt"), b"readable fixture").unwrap();
+    let mut server = serve(&[
+        "--workspace",
+        work.to_str().unwrap(),
+        "--model",
+        "gpt-6.1-sol",
+        "--agents=false",
+        "--idle-exit",
+        "2s",
+    ]);
+    let id = ready(&mut server)["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let opted_in = |phase: &str| {
+        let request: Request = serde_json::from_value(json!({"method":"send_message","params":{"request_id":phase,"text":format!("ANNOTATION_FIXTURE: {phase}"),"suggest_reply":true}})).unwrap();
+        call::<CommandInfo>(&id, &request).unwrap().run.unwrap()
+    };
+    let one = finish(&id, &opted_in("one shot"));
+    assert_eq!(
+        (one.status.as_str(), one.steps, one.tool_calls),
+        ("completed", 1, 0)
+    );
+    assert_eq!(one.suggested_reply.as_deref(), Some("Yes"));
+    let recovered = finish(&id, &opted_in("recovery"));
+    assert_eq!(
+        (
+            recovered.status.as_str(),
+            recovered.steps,
+            recovered.tool_calls
+        ),
+        ("completed", 2, 0)
+    );
+    assert_eq!(recovered.reply, b"Recovered without an annotation.");
+    assert!(recovered.suggested_reply.is_none());
+    let mixed = finish(&id, &opted_in("mixed"));
+    assert_eq!(
+        (mixed.status.as_str(), mixed.steps, mixed.tool_calls),
+        ("completed", 2, 1)
+    );
+    assert_eq!(mixed.suggested_reply.as_deref(), Some("Thanks"));
+    let held = opted_in("cancel");
+    eventually("the partial annotation", || {
+        root.join("partial-annotation").exists()
+    });
+    call::<RunInfo>(&id, &Request::CancelRun { run: held.clone() }).unwrap();
+    let cancelled = finish(&id, &held);
+    assert_eq!(cancelled.status, "cancelled");
+    assert!(cancelled.suggested_reply.is_none());
+    assert!(server.wait().unwrap().success());
+
+    let checkpoint = reagent::checkpoint::load(&id).unwrap();
+    reagent::checkpoint::close(&id);
+    let history = reagent::types::json_string(&checkpoint["history"]);
+    assert!(!history.contains("suggest_reply"));
+    for discarded in [
+        "one-hint",
+        "retry-hint",
+        "unoffered-hint",
+        "discarded-hint",
+        "final-hint",
+        "cancelled-hint",
+    ] {
+        assert!(!history.contains(discarded));
+    }
+    assert!(history.contains("opaque-test-signature"));
+
+    let mut server = serve(&["--resume", &id, "--idle-exit", "2s"]);
+    assert_eq!(ready(&mut server)["session_id"], id);
+    let resumed = finish(&id, &send(&id, "next", "ANNOTATION_FIXTURE: resumed"));
+    assert_eq!(resumed.status, "completed");
+    assert_eq!(resumed.reply, b"Resumed with the real tool pair intact.");
+    assert!(resumed.suggested_reply.is_none());
+    assert!(server.wait().unwrap().success());
 }

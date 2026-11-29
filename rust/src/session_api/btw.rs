@@ -168,6 +168,7 @@ impl SessionApi {
                 input_kind: UserInputKind::Message,
                 note: None,
                 plan_mode: PlanMode::Keep,
+                suggest_reply: false,
                 cancellation: cancellation.clone(),
                 wire_result: None,
                 display: Value::Null,

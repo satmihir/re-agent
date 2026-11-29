@@ -244,3 +244,83 @@ fn without_web_search_a_tool_free_request_declares_no_tools() {
     assert!(request(&root, 0)["tools"].is_null());
     api.close().unwrap();
 }
+
+#[test]
+fn anthropic_requires_tool_use_for_a_hint_and_rejects_an_annotation_only_pause() {
+    let prose = json!({"type":"text","text":"Normal prose."});
+    let hint =
+        json!({"type":"tool_use","id":"hint-id","name":"suggest_reply","input":{"text":"Yes"}});
+    let with_prose = json!([prose, hint]);
+    let Some(root) = isolated(
+        "anthropic_requires_tool_use_for_a_hint_and_rejects_an_annotation_only_pause",
+        vec![
+            message("end_turn", with_prose.clone()),
+            message("stop_sequence", with_prose.clone()),
+            message("tool_use", with_prose.clone()),
+            message("pause_turn", json!([hint])),
+            message("tool_use", with_prose),
+        ],
+    ) else {
+        return;
+    };
+    let api = open(&root, false);
+    let options = MessageOptions {
+        suggest_reply: true,
+        ..Default::default()
+    };
+    let opted_in = |id: &str| {
+        let handle = api
+            .send_message_with_options(id, id.as_bytes(), options)
+            .unwrap()
+            .run
+            .unwrap();
+        api.wait_run(&handle).unwrap().result.unwrap()
+    };
+    for (index, (id, expected)) in [("end", None), ("stop", None), ("call", Some("Yes"))]
+        .into_iter()
+        .enumerate()
+    {
+        let result = opted_in(id);
+        assert_eq!(
+            (result.status.as_str(), result.steps, result.tool_calls),
+            ("completed", 1, 0)
+        );
+        assert_eq!(result.reply, b"Normal prose.");
+        assert_eq!(result.suggested_reply.as_deref(), expected);
+        let wire = request(&root, index);
+        assert_eq!(wire["tools"][0]["name"], "suggest_reply");
+        assert!(!wire["messages"].to_string().contains("hint-id"));
+    }
+    let paused = opted_in("pause");
+    assert_eq!(
+        (paused.status.as_str(), paused.steps, paused.tool_calls),
+        ("protocol_error", 1, 0)
+    );
+    assert!(paused.reason.contains("paused response"));
+    assert!(paused.suggested_reply.is_none());
+    let id = api.get_snapshot().unwrap().session.session_id;
+    let saved = reagent::checkpoint::directory(&id)
+        .unwrap()
+        .join("checkpoint.json");
+    let entries = read_saved_entries(&id, None, 100).unwrap().entries;
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| matches!(&entry.content, EntryContent::Assistant { .. }))
+            .count(),
+        3
+    );
+    assert!(!std::fs::read_to_string(saved).unwrap().contains("hint-id"));
+    assert!(
+        !root.join("request-4.json").exists(),
+        "an annotation-only pause must not continue"
+    );
+    let api = open(&root, false);
+    let opt_out = run(&api, "opt-out", "ordinary message");
+    assert_eq!(
+        (opt_out.status.as_str(), opt_out.steps, opt_out.tool_calls),
+        ("protocol_error", 1, 0)
+    );
+    assert!(opt_out.reason.contains("tool-free"));
+    assert!(request(&root, 4)["tools"].is_null());
+}
