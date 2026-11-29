@@ -26,8 +26,14 @@ extern "C" fn stop(_: libc::c_int) {
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum Request {
     GetSnapshot,
-    /// SendMessage admits a message with an optional host note and reply annotation opt-in.
+    /// SendMessage admits a message with an optional host note.
     SendMessage {
+        request_id: String,
+        text: String,
+        note: Option<String>,
+    },
+    /// SendMessageWithOptions admits a message with optional reply annotation opt-in.
+    SendMessageWithOptions {
         request_id: String,
         text: String,
         note: Option<String>,
@@ -223,6 +229,18 @@ fn dispatch(api: &SessionApi, request: Request) -> Result<Value, ApiError> {
     match request {
         Request::GetSnapshot => value(api.get_snapshot()),
         Request::SendMessage {
+            request_id,
+            text,
+            note,
+        } => value(api.send_message_with_options(
+            &request_id,
+            text.as_bytes(),
+            MessageOptions {
+                note: note.as_deref(),
+                ..Default::default()
+            },
+        )),
+        Request::SendMessageWithOptions {
             request_id,
             text,
             note,

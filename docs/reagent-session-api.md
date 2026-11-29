@@ -51,8 +51,10 @@ Run cancellation flags. The model loop remains in `run_loop.rs`.
   application, and saved with the user Entry. Covalent uses it to say a message was spoken.
 - **Suggested replies.** For an explicit text submission, use `send_message_with_options`
   with `MessageOptions { suggest_reply: true, ..Default::default() }`, or set
-  `params.suggest_reply: true` on the socket's `send_message`. The default is false,
-  and request-ID retries must use the same option. Read the optional UTF-8 string
+  `params.suggest_reply: true` on the socket's `send_message_with_options` (which also takes
+  `request_id`, `text`, and an optional `note`). The original socket `send_message` is unchanged
+  and does not opt in. The default is false; request-ID retries must use the same option.
+  Read the optional UTF-8 string
   `RunResult.suggested_reply` on the terminal Run with `status: completed`, alongside
   the authoritative `reply`. Omission is normal. Display it only for the current reply;
   Tab may insert it as an editable draft, but only a separate explicit send is input or

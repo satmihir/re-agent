@@ -247,8 +247,11 @@ fn send(id: &str, request_id: &str, text: &str) -> RunRef {
         request_id: request_id.into(),
         text: text.into(),
         note: None,
-        suggest_reply: false,
     };
+    assert_eq!(
+        serde_json::to_value(&request).unwrap(),
+        json!({"method":"send_message","params":{"request_id":request_id,"text":text,"note":null}})
+    );
     call::<CommandInfo>(id, &request).unwrap().run.unwrap()
 }
 
@@ -373,7 +376,14 @@ fn a_socket_reply_annotation_never_becomes_checkpointed_input() {
         .unwrap()
         .to_owned();
     let opted_in = |phase: &str| {
-        let request: Request = serde_json::from_value(json!({"method":"send_message","params":{"request_id":phase,"text":format!("ANNOTATION_FIXTURE: {phase}"),"suggest_reply":true}})).unwrap();
+        let request: Request = serde_json::from_value(json!({"method":"send_message_with_options","params":{"request_id":phase,"text":format!("ANNOTATION_FIXTURE: {phase}"),"suggest_reply":true}})).unwrap();
+        assert!(matches!(
+            request,
+            Request::SendMessageWithOptions {
+                suggest_reply: true,
+                ..
+            }
+        ));
         call::<CommandInfo>(&id, &request).unwrap().run.unwrap()
     };
     let one = finish(&id, &opted_in("one shot"));
