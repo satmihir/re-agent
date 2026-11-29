@@ -5,103 +5,187 @@
   </picture>
 </h1>
 
-<p align="center"><b>A coding agent built from first principles, and largely built by itself.</b></p>
+<p align="center"><b>A coding agent that hides nothing, runs on the model you already pay for, and is largely built by itself.</b></p>
 
 <p align="center">
   <a href="https://github.com/satmihir/re-agent/actions/workflows/ci.yml"><img src="https://github.com/satmihir/re-agent/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
 </p>
 
-re:agent is a coding agent harness in Rust. It builds each model request, reads
-what the model asks for, runs only the tools you granted, feeds the results
-back, and repeats. The whole agent is one crate in [`rust/`](rust/), talking to
-providers over plain HTTP with no SDKs. It began as a Go program; the Rust
-implementation replaced it after an executable parity campaign. Every request
-it sends and every reply it gets is recorded on disk, so you can see exactly
-what happened and why.
+re:agent works on your code from the terminal. It reads the repository, edits
+files, runs commands, and tells you what it did. Bring a ChatGPT plan, or an
+OpenAI, Anthropic or Gemini API key. Everything it sends a model and
+everything it gets back is saved on your own disk, so when it does something
+odd you can see exactly why.
 
-## Built with itself
+## What you can do with it
 
-re:agent is developed mostly by re:agent. **50 of its 77 merged pull requests
-were opened by re:agent, working on its own code**, in the twelve days from
-the first PR (September 23 to October 4, 2026). Ten of the other 27 are the
-plans and docs it worked from.
+- **Work on a repository by talking to it.** `reagent` opens a chat in the
+  current folder, and `reagent run "…"` does one task and exits. In plan mode
+  it reads and proposes before it may change anything. `/review` reviews your
+  branch, and `/diff` shows what the last turn changed.
+- **Use the model you already pay for.** Sign in with a ChatGPT plan, or set
+  an API key for OpenAI, Anthropic or Gemini. Switch model or reasoning effort
+  in the middle of a conversation and the history comes along.
+- **Hand work to several agents at once.** It starts agents of its own for
+  parts of a task, each read-only unless its part needs to write, and keeps
+  named teammates around for follow-ups.
+- **Leave it working.** Have it run a long command in the background and keep
+  chatting; it picks the result up when the command ends.
+  `--model-retry-window 12h` carries an unattended task through provider
+  outages. Quit, and `reagent --continue` reopens the conversation later.
+- **Stay in one conversation for hours.** It stops resending file reads and
+  command output that later work has replaced, and summarizes when the
+  context fills. The full record stays on disk either way.
+- **Bring your setup.** It reads the `AGENTS.md` at your repository's root and
+  the skills in `.agents/skills` and `.claude/skills`, the same files Codex and
+  Claude Code use.
+- **Show it pictures and let it search.** It looks at images in your
+  repository, makes new ones with an OpenAI key, and with `--web-search`
+  searches the web and lists the pages it used.
+- **See exactly what happened.** Each run is one file holding every request
+  and response. `/context` shows what the next request is made of, and
+  `--show-context` prints a first request with no key and no network.
+- **Build on it.** The Session the terminal uses is also a
+  [Rust library API](docs/reagent-session-api.md), and `reagent serve` offers
+  it to another program over a Unix socket.
+  [Covalent](https://github.com/satmihir/covalent), a voice and chat app you
+  host yourself, is built this way: every chat is a re:agent Session, and it
+  starts coding sessions you steer by voice.
 
-| As of PR #89 | By re:agent | Share |
-| --- | --- | ---: |
-| Merged pull requests | 50 of 77 | 65% |
-| Lines added across merged PRs | 22,000 of 28,800 | 76% |
-| Agent code on `main` today (Go, excluding tests) | 8,100 of 13,100 lines | 62% |
-| Tests on `main` today | 10,600 of 16,100 lines | 66% |
+## Is it for you?
 
-Its PRs include most of the chat interface, plan mode, manual and automatic
-compaction, session resume, workspace switching, the experimental Auto model
-routing, the file tools (including multi-edit), and the framed chat input. The
-largest are Auto routing (#69, +2,640 lines), workspace switching (#63,
-+2,527), and the chat input region (#85, +1,631).
+re:agent is for someone at home in a terminal, on macOS or Linux, who wants to
+know what their agent is doing and to be able to change it. It is one Rust
+crate that talks to providers over plain HTTP, with no SDK or agent framework
+underneath, written to be read.
 
-PRs opened by each model: GPT-6 Sol (25), GPT-6.1 Sol (9), GPT-6 Luna (7),
-GPT-5.6 Terra (6), GPT-5.6 Luna (2), and Claude Sonnet 5.5 (1).
+It is one person's project, not a company's product. A few things are rougher
+than they will be. For now:
 
-PRs are counted by matching each merged PR against the `gh pr create` calls in
-re:agent's own traces, which also record the model. Code shares come from
-`git blame` on `main`. A line counts as re:agent's when it comes from a commit
-in one of its PRs. The roughly 3,300 lines of Go written before the PR
-workflow began count as not re:agent's.
-
-The loop:
-
-1. A milestone is written as a plan in [`docs/`](docs/).
-2. re:agent implements it, runs the checks, and opens the PR.
-3. The PR is reviewed, usually by another agent, and the findings are posted
-   as comments.
-4. re:agent reads the comments, fixes them, and pushes.
-5. A human merges.
-
-Its own session traces feed back into the plans.
-[`docs/reagent-usage-fixes-plan.md`](docs/reagent-usage-fixes-plan.md) came
-from reading 41 real sessions for the places the harness got in the model's
-way.
-[`docs/reagent-tool-fixes-plan.md`](docs/reagent-tool-fixes-plan.md) came from
-the places it worked around its own tools, such as editing files with Python
-scripts instead of `edit_file`.
+- You build it from source. There is no download to install yet.
+- There is no sandbox: commands run as you.
+- Gemini models work without image viewing, web search or Auto routing.
 
 ## Quick start
 
-`make build` builds `./reagent` from `rust/` and needs `rustup` (it uses
-toolchain 1.99.1, as CI does: `rustup toolchain install 1.99.1`).
+You need [rustup](https://rustup.rs) and a way to reach a model: a ChatGPT
+plan, or an OpenAI, Anthropic or Gemini API key.
 
 ```bash
+git clone https://github.com/satmihir/re-agent && cd re-agent
+rustup toolchain install 1.99.1
 make build
-./reagent login                   # use your ChatGPT Plus/Pro plan
-# Or: export OPENAI_API_KEY=sk-...  # or ANTHROPIC_API_KEY=sk-ant-...
-./reagent chat --workspace ./your-repo
 ```
 
-The welcome shows a session ID. To continue a live chat after exiting:
+Sign in to a ChatGPT plan, or skip this and set `OPENAI_API_KEY`,
+`ANTHROPIC_API_KEY` or `GEMINI_API_KEY` instead:
 
 ```bash
-./reagent chat --resume ID
+./reagent login
 ```
 
-Resume needs the provider credential again. It restores recorded context but does **not** restart an interrupted model request or tool; an in-flight tool may have unknown effects. Recovery explains uncertainty on stderr and waits for a new message. It starts in the original launch workspace; other workspace approvals must be granted again. Only live chats have resumable IDs (not `--scripted`), and `/reset` or `/model NAME fresh` shows a new ID while preserving the old checkpoint. There is no session list or automatic crash recovery. Resume accepts `--recap`, `--trace-dir` and `--openai-auth`, but not flags that replace saved settings.
-
-For a single task instead of a conversation:
+Start a chat in a repository of yours:
 
 ```bash
-./reagent run --workspace ./your-repo "Find why the timeout test fails and fix it."
+./reagent --workspace ../your-repo
 ```
 
-For an unattended task, `./reagent run --workspace ./your-repo --model-retry-window 12h "Your task"` keeps its current model request alive through temporary network errors, 429/5xx replies, and explicitly coded proxy overloads. It waits with backoff, reports retries on stderr and in the trace, and stops scheduling retries after the 12-hour window; a request already in flight may still complete. A failed attempt without reported usage is counted separately, so displayed token totals may be lower than the bill. The default (`0`) retains the short existing HTTP retry policy. It never retries a tool call: a lost model response may nevertheless have been generated and billed again on retry. This does not recover from the process exiting, machine sleep, an interrupted tool, or a permanent provider error. The flag also works with live chat and survives `chat --resume`, but resume itself does not restart an interrupted request.
+That is a working agent. From there:
 
-To see exactly what re:agent would send a model, with no key and no network:
+- One task instead of a conversation:
+  `./reagent run --workspace ../your-repo "Find why the timeout test fails and fix it."`
+- Come back later: `./reagent --continue` reopens this folder's latest
+  conversation, and `./reagent --resume` lets you pick one.
+- [In chat](#in-chat) lists the commands, and `./reagent help` the flags.
+- [Sign in with ChatGPT](#sign-in-with-chatgpt) covers plans, limits and SSH.
+
+To see what re:agent would send a model, without a key or a network:
 
 ```bash
 ./reagent run --workspace . --show-context "Where is the result budget defined?" | jq .
 ```
 
-OpenAI and Anthropic are both supported. A `claude-` model name selects
-Anthropic, and `--provider` makes it explicit. `./reagent help` lists commands
-and flags. Each submitted prompt in `run` or `chat` includes a dated workspace snapshot:
+## Before you point it at a repository
+
+- **Commands are not sandboxed.** A command re:agent runs has your files, your
+  network and your git credentials. `--read-only` withholds writing and
+  commands altogether, and plan mode refuses them until you turn it off.
+- **The file tools' limits are checks, not a barrier.** They stay inside the
+  workspace and refuse `.git`, `.env` and `.env.*`. A command is not bound by
+  any of that.
+- **Spending is not capped** unless you set `--max-steps` or
+  `--max-tool-calls`. Agents are on by default and spend tokens of their own.
+- **Traces hold your code.** They contain file contents and command output,
+  in files only you can read. Treat them like the workspace they came from.
+- **Two options send data somewhere new, and both are off by default.**
+  [Auto routing](#auto-routing) sends parts of the conversation to TypeSafe.
+  Web search lets a model that has read your files put them into a query.
+- **"Completed" means the model replied,** not that the task was done right.
+  Read the diff.
+
+## Largely built by itself
+
+re:agent is developed largely by re:agent, working on its own repository. The
+loop is one you can use on yours:
+
+1. A milestone is written as a plan in [`docs/`](docs/).
+2. re:agent implements it, runs the checks, and opens the pull request.
+3. Another agent reviews it, and the findings are posted as comments.
+4. re:agent reads the comments, fixes them, and pushes.
+5. A human merges.
+
+Its own traces feed the plans.
+[One plan](docs/reagent-usage-fixes-plan.md) came from reading 41 real
+sessions for the places the harness got in the model's way.
+[Another](docs/reagent-tool-fixes-plan.md) came from the places it worked
+around its own tools, such as editing files with Python scripts instead of
+`edit_file`.
+
+It began as a Go program. The Rust implementation replaced it after the two
+binaries were compared across about 4,100 cases; see
+[the parity campaign](docs/reagent-rust-parity.md).
+
+## How it's built
+
+Start at `Session::execute_submission` in
+[`rust/src/run_loop.rs`](rust/src/run_loop.rs). It is the whole agent loop in
+one function: build the request, get one response, validate it, run the tools
+it asked for, append the results, repeat. A few rules shape the rest:
+
+- **The model never runs anything.** It proposes calls; the loop decides what
+  executes. An accepted call is never run twice and never retried on its own.
+- **Requests are built by a pure function.** There are no clocks or file reads
+  inside it. Two requests differ only where the conversation does, which also
+  keeps the prompt cache warm.
+- **A model's own reasoning goes back to it untouched.** A switch to another
+  model carries the visible conversation as text instead.
+
+[docs/reagent-overview.md](docs/reagent-overview.md) describes how the code
+works today, and [`AGENTS.md`](AGENTS.md) holds the house rules for any agent
+working here, re:agent included.
+
+re:agent is licensed under the [MIT License](LICENSE).
+
+The rest of this page is the reference.
+
+## Running it
+
+`./reagent chat --resume ID` continues a chat by the session ID its welcome
+shows. Resume needs the provider credential again. It restores recorded
+context but does **not** restart an interrupted model request or tool; an
+in-flight tool may have unknown effects. Recovery explains uncertainty on
+stderr and waits for a new message. It starts in the original launch
+workspace; other workspace approvals must be granted again. Only live chats
+have resumable IDs (not `--scripted`), and `/reset` or `/model NAME fresh`
+shows a new ID while preserving the old checkpoint. There is no automatic
+crash recovery. Resume accepts `--recap`, `--trace-dir` and `--openai-auth`,
+but not flags that replace saved settings.
+
+For an unattended task, `./reagent run --workspace ./your-repo --model-retry-window 12h "Your task"` keeps its current model request alive through temporary network errors, 429/5xx replies, and explicitly coded proxy overloads. It waits with backoff, reports retries on stderr and in the trace, and stops scheduling retries after the 12-hour window; a request already in flight may still complete. A failed attempt without reported usage is counted separately, so displayed token totals may be lower than the bill. The default (`0`) retains the short existing HTTP retry policy. It never retries a tool call: a lost model response may nevertheless have been generated and billed again on retry. This does not recover from the process exiting, machine sleep, an interrupted tool, or a permanent provider error. The flag also works with live chat and survives `chat --resume`, but resume itself does not restart an interrupted request.
+
+A `claude-` model name selects Anthropic and a `gemini-` name Gemini;
+`--provider` makes it explicit. Each submitted prompt in `run` or `chat`
+includes a dated workspace snapshot:
 local date and time zone, and, when available, Git branch, upstream, divergence
 from `origin/main` (or `origin/HEAD`), last fetch, and change counts. It is a
 local observation; re:agent never fetches automatically. The preview includes it.
@@ -151,8 +235,10 @@ account switch.
   Credentials live in the user **config** directory as a private (0600),
   atomically written `reagent/chatgpt.json` file, not in the cache.
 
-Without a proxy, `OPENAI_API_KEY` wins in the default `auto` mode; otherwise a
-saved login with plan permission uses your ChatGPT plan, not API billing.
+Without a proxy, the default `auto` mode uses a saved login with plan
+permission, on your ChatGPT plan rather than API billing, and uses
+`OPENAI_API_KEY` only when there is no usable login. A plan request that fails
+does not switch to API-key billing.
 `--openai-auth auto|key|chatgpt` (or `REAGENT_OPENAI_AUTH`) selects the mode;
 the flag wins over the environment. The existing `API_PROXY_URL` /
 `API_PROXY_PROVIDER=openai` path remains keyless: both `auto` and `key` keep
@@ -217,16 +303,20 @@ is.
 |---|---|
 | `/plan`, `/plan <text>` | Toggle plan mode, or start planning with a message. The model may read but cannot edit or run commands until you turn it off. |
 | `/model`, `/effort` | Pick a model or reasoning effort with the arrow keys; successful selection pins manual mode. |
+| `/fast [on\|off]` | Toggle faster service at higher token rates, on the models that support it. |
 | `/auto [on\|off]` | Report, enable or disable optional TypeSafe routing. |
 | `!command` | Run a shell command yourself; its output joins the conversation. |
 | `/context` | What the next request is made of, including project instructions and past workspace snapshots, byte by byte. |
 | `/compact [-v] [what to keep]` | Ask the current model for a handoff summary and replace the conversation with it. `-v` prints the summary; extra text gives the model a focus. Works in plan mode or when blocked, but not with `--scripted`. |
 | `/friction` | Ask the model to review rough edges in the harness. An ordinary turn, with or without `--report-friction`; run it at the end. |
+| `/review [low\|medium\|high\|max]` | Review the current branch against its default branch, plus uncommitted files. An ordinary turn; above `low` it uses parallel read-only agents. |
+| `/skills` | List the skills found in your home and workspace skill folders. `/NAME [arguments]` runs one. |
+| `/diff` | The full diff of what the file tools changed in the last turn. |
 | `/status`, `/trace` | Model, workspace, token totals, and the last run's trace. |
-| `/edit` | Write the next message in `$EDITOR`. |
-| `/reset`, `/exit` | Start over, or leave. |
+| `/edit` | Write the next message in `$VISUAL` or `$EDITOR`. |
+| `/reset`, `/help`, `/exit` | Start over, list these commands, or leave. |
 
-On this experiment branch, `/model <number or name>` carries the conversation
+`/model <number or name>` carries the conversation
 as one deterministic, JSON-escaped historical text block, with **no summary
 request and no network call during the switch**. It includes recorded user and
 assistant text, constraints, workspace/plan markers, tool arguments and exact
@@ -284,18 +374,12 @@ invariants. These are routing heuristics, not measured capability rankings;
 Luna/high is not assumed to outrank Sol/low. The configured fallback is retained
 and deduplicated; a different configured model also contributes its high pair
 when supported (at most eight pairs). A sole candidate or missing TypeSafe key
-needs no router calls. The picker offers GPT-6 Luna and 6.1 Sol instead of GPT-6
-Sol; older models remain available via the `--model` flag. GPT-6 Luna defaults to
-medium, supports none, low, medium, high, xhigh and max, and has a 1,050,000-token
-context window.
+needs no router calls.
 Normal run/chat defaults are **`gpt-6.1-sol` at high effort**; explicit model,
 `REAGENT_MODEL` and effort selections still win. Selecting 6.1 Sol in the picker
 also defaults to high. Opt-in Auto keeps its separate fallback described above.
-`gpt-6.1-terra` is available as model **2** or by name with a **1,050,000-token**
-context window. `claude-haiku-5-5` (model **4**) has a **1,000,000-token** window.
-Both leave effort/verbosity to the provider because effort support remains
-unverified. Their known windows allow GC, Auto and nonempty model handoffs
-without a context-window override.
+The `/model` picker lists every catalog model with its number, efforts and
+context window; a model outside the catalog can still be named with `--model`.
 
 Context GC is **on by default** for new run/chat sessions. Use
 `--context-gc=false` to disable it. Resume preserves the saved setting, including
@@ -387,12 +471,13 @@ You grant tools at launch, and nothing the model says can widen that grant.
 
 | Mode | Tools |
 |---|---|
-| Default | `list_files`, `read_file`, `search_text`, `edit_file`, `write_file`, `delete_file`, `exec`, `request_workspace_access`, `switch_workspace` |
-| `--read-only` | `list_files`, `read_file`, `search_text`, `request_workspace_access`, `switch_workspace` |
+| Default | Reading (`list_files`, `read_file`, `search_text`, `git_inspect`, `view_image`), writing (`edit_file`, `write_file`, `delete_file`, and `generate_image` where it is offered), commands (`exec`, `git_do`), the agent tools, and the workspace tools (`request_workspace_access`, `switch_workspace`) |
+| `--read-only` | The same without writing and commands; agents it starts cannot write or run commands either |
 
-Plan mode (`chat --plan`, `run --plan`, or `/plan` in chat) narrows the launch
-mode: the harness refuses model calls to `edit_file`, `write_file`,
-`delete_file`, and `exec` with `plan_mode`, even though they remain declared.
+The [overview](docs/reagent-overview.md#tools) lists every tool and what turns
+it on. Plan mode (`chat --plan`, `run --plan`, or `/plan` in chat) narrows the
+launch mode: the harness refuses model calls that write or run commands with
+`plan_mode`, even though they remain declared.
 `--read-only` remains the ceiling. A user-run `!command` still works in chat;
 it is not a model tool call. Turn plan mode off with `/plan` to implement.
 
@@ -577,26 +662,6 @@ overlapping trace copies from separate machines. There is no durable outbox;
 keep traces until delivery succeeds. The uploader never changes Git, starts an
 agent, or applies fixes.
 
-## How it works
-
-Start at `Session::execute_submission` in [`rust/src/run_loop.rs`](rust/src/run_loop.rs).
-It is the whole agent loop in one function: build the request, get one
-response, validate it, run the tools it asked for, append the results, repeat.
-A few rules shape the rest:
-
-- **The model never runs anything.** It proposes calls; the loop decides what
-  executes.
-- **Requests are built by a pure function.** There are no clocks or file reads
-  inside it. Two requests differ only where the conversation does, which also
-  keeps the prompt cache warm. OpenAI catalog requests include `text.verbosity: "low"`; unknown models and Anthropic omit it.
-- **Native continuation goes back verbatim within a model segment.** Reasoning
-  and thinking items return exactly as received. A model switch projects visible
-  evidence into text instead; foreign or old-segment native items are never replayed.
-- **History is append-only except for `/reset`, `/model ... fresh`, and `/compact`.** Compaction replaces the entire history at once with one model-written summary; it does not edit earlier entries in place. Failed attempts keep the history. In chat, a turn that follows a request using at least 80% of a known context window is preceded by an automatic compaction.
-
-[docs/reagent-overview.md](docs/reagent-overview.md) describes how the code
-works today. Older design documents are kept for history only.
-
 ## Configuration
 
 | Flag | Meaning |
@@ -607,6 +672,12 @@ works today. Older design documents are kept for history only.
 | `--reasoning-effort` | Effort from the model's own vocabulary; `auto` for the provider's default. |
 | `--auto` | Opt in to Jev routing; off by default. With no explicit target, fallback is Sol/medium. |
 | `--agents` | Concurrent agents are on by default for `run` and `chat`; disable with `--agents=false`. Scripted replay keeps them off and rejects explicit `--agents`. |
+| `--openai-auth auto\|key\|chatgpt` | Which OpenAI credential to use. Defaults to `REAGENT_OPENAI_AUTH`, then `auto`. |
+| `--continue`, `--resume [ID]` | Reopen this workspace's latest chat, or pick a saved one (or name it by ID). |
+| `--web-search` | Let the model use the provider's hosted web search; off by default. |
+| `--model-retry-window DURATION` | Keep retrying temporary model failures for this long, for example `12h`; `0` (the default) disables it. |
+| `--context-gc` | Stop resending superseded tool results, with `recall` to fetch one back. On by default; disable with `--context-gc=false`. |
+| `--agent-questions` | Let a child agent pause to ask its parent a question; off by default. |
 | `--read-only` | Withhold writing and execution. |
 | `--plan` | Start `run` or `chat` in plan mode; the model may only use read tools. |
 | `--no-project-instructions` | Do not load the workspace root's `AGENTS.md`. |
@@ -639,11 +710,7 @@ and [tests-first review workflow](docs/reagent-task-workflow.md). Neither runs
 untrusted candidate code. [`AGENTS.md`](AGENTS.md) holds the
 house rules for any agent working here, re:agent included.
 
-**Not yet:** retrieval and a sandbox. Fresh child runs and within-run continuation are opt-in.
+**Not yet:** retrieval and a sandbox.
 A completed run means the model gave a final answer, not that the task was
 done right. See the [autonomous tasks plan](docs/reagent-autonomous-tasks-plan.md)
 for proposed longer-task capabilities.
-
-## License
-
-[MIT](LICENSE).
