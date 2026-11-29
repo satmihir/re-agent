@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-<p align="center"><b>A coding agent that hides nothing, runs on the model you already pay for, and is largely built by itself.</b></p>
+<p align="center"><b>A coding agent built from first principles, and largely built by itself.</b></p>
 
 <p align="center">
   <a href="https://github.com/satmihir/re-agent/actions/workflows/ci.yml"><img src="https://github.com/satmihir/re-agent/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
@@ -13,9 +13,12 @@
 
 re:agent works on your code from the terminal. It reads the repository, edits
 files, runs commands, and tells you what it did. Bring a ChatGPT plan, or an
-OpenAI, Anthropic or Gemini API key. It is one Rust crate that talks to
-providers over plain HTTP, with no SDK or agent framework underneath, and
-everything it sends a model and gets back is saved on your own disk.
+OpenAI, Anthropic or Gemini API key. Everything it sends a model and gets
+back is saved on your own disk.
+
+It is also a Rust library. The agent is one crate that talks to providers over
+plain HTTP, with no SDK or agent framework underneath, and the Session the
+terminal drives is a public API you can [embed in your own program](#embed-it).
 
 ## What you can do with it
 
@@ -41,10 +44,8 @@ everything it sends a model and gets back is saved on your own disk.
 - **See exactly what happened.** Each run is one file holding every request
   and response, and `--show-context` prints a first request with no key and
   no network.
-- **Build on it.** The Session the terminal uses is also a
-  [Rust library API](docs/reagent-session-api.md), and `reagent serve` offers
-  it over a Unix socket. [Covalent](https://github.com/satmihir/covalent), a
-  voice and chat app you host yourself, is built this way.
+- **Put it inside your own program.** [Embed it](#embed-it) as a Rust library,
+  or drive it from any language over a Unix socket.
 
 ## Quick start
 
@@ -68,6 +69,51 @@ Start a chat in a repository of yours:
 ```bash
 ./reagent --workspace ../your-repo
 ```
+
+## Embed it
+
+The terminal chat is built on the Session API, and your program can use the
+same one. Add the crate:
+
+```toml
+[dependencies]
+reagent = { git = "https://github.com/satmihir/re-agent" }
+```
+
+Open a Session, send it a message, and wait for the reply:
+
+```rust
+use reagent::session_api::{open_session, PlanMode, SessionOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let session = open_session(SessionOptions {
+        workspace: "./your-repo".into(),
+        ..SessionOptions::default()
+    })?;
+    let sent = session.send_message(
+        "request-1",
+        b"Find why the timeout test fails and fix it.",
+        PlanMode::Keep,
+    )?;
+    let run = session.wait_run(&sent.run.expect("a message starts a Run"))?;
+    if let Some(result) = run.result {
+        println!("{}", String::from_utf8_lossy(&result.reply));
+    }
+    session.close()?;
+    Ok(())
+}
+```
+
+From there a host can give the model tools of its own, replace the
+instructions, open a Session with no tools at all for plain conversation, show
+a reply as it is written, read history while a Run is going, cancel a Run, and
+resume a saved Session. `reagent serve` offers the same API as JSON lines on a
+Unix socket, for a program in another language or another process.
+
+[Covalent](https://github.com/satmihir/covalent), a voice and chat app you
+host yourself, is built this way: every chat is a re:agent Session, and its
+coding sessions are `reagent serve` processes. See
+[the Session API](docs/reagent-session-api.md) for the full surface.
 
 ## Largely built by itself
 
