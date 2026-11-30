@@ -20,6 +20,11 @@ It is also a Rust library. The agent is one crate that talks to providers over
 plain HTTP, with no SDK or agent framework underneath, and the Session the
 terminal drives is a public API you can [embed in your own program](#embed-it).
 
+https://github.com/user-attachments/assets/b07fedbf-e1bb-458b-8a22-b34eae0b954f
+
+One prompt, four agents, fifteen minutes: re:agent on GPT-6.2 Astra builds a
+volcanic island in an empty folder, with the build sped up 47×.
+
 ## What you can do with it
 
 - **Work on a repository by talking to it.** `reagent` opens a chat in the
