@@ -125,9 +125,14 @@ paragraphs describe them.
 - `saved_sessions()` and `read_saved_entries()` read checkpoint files only. Entry views from a
   saved Session carry no Run, Step or live opening (`instance_id` is empty).
 - `session_socket::{serve, call, Request, socket_path}`: one thread per connection, blocking
-  `std` sockets, no new dependency. A waiting call holds its connection; clients open one per
-  call. Error codes are mapped back to the API's static vocabulary, unknown ones to
-  `unavailable`.
+  `std` sockets, no new dependency. A waiting call holds its connection; `call` opens one per
+  call and `Connection` holds one across calls. Error codes are mapped back to the API's static
+  vocabulary, unknown ones to `unavailable`.
+- Workspace consent over the socket: `register_workspace_consent {timeout_ms}` keeps a
+  `WorkspaceConsentApi` guard for that connection only; `get_pending_workspace_access` and
+  `resolve_workspace_access {request_id, approval, decision}` work only on that connection
+  (`permission_denied` elsewhere), and the connection closing drops the guard, which is the
+  ordinary owner-loss path. No owner is registered by `serve` itself.
 
 ## Implemented isolated BTW questions
 

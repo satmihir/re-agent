@@ -1,5 +1,6 @@
 use crate::session_api::{
     ApiError, EntryCursor, EventCursor, MessageOptions, PreviewCursor, RunRef, SessionApi,
+    WorkspaceApprovalRef, WorkspaceConsentApi, WorkspaceDecision,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -72,6 +73,19 @@ pub enum Request {
         cursor: Option<PreviewCursor>,
         wait_ms: u64,
     },
+    /// RegisterWorkspaceConsent makes this connection the opening's human consent owner until
+    /// the connection closes.
+    RegisterWorkspaceConsent {
+        timeout_ms: u64,
+    },
+    /// GetPendingWorkspaceAccess reads the pending request, only on the owner's connection.
+    GetPendingWorkspaceAccess,
+    /// ResolveWorkspaceAccess answers one exact pending request, only on the owner's connection.
+    ResolveWorkspaceAccess {
+        request_id: String,
+        approval: WorkspaceApprovalRef,
+        decision: WorkspaceDecision,
+    },
 }
 
 /// Socket_path is where a served Session listens: `socket` in its private folder.
@@ -84,44 +98,70 @@ pub fn socket_path(session_id: &str) -> Result<PathBuf, ApiError> {
 /// Call sends one request to a served Session and returns its result. Each call has its own
 /// connection, so a call that waits never holds up another.
 pub fn call<T: DeserializeOwned>(session_id: &str, request: &Request) -> Result<T, ApiError> {
-    let path = socket_path(session_id)?;
-    let unavailable = |what: &str, e: std::io::Error| {
-        api_error(
-            "unavailable",
-            format!(
-                "{what} Session {session_id}'s socket: {}",
-                crate::errors::stable_io(&e)
-            ),
-        )
-    };
-    let mut stream = UnixStream::connect(&path).map_err(|e| unavailable("connect to", e))?;
-    let mut line = serde_json::to_vec(request).unwrap();
-    line.push(b'\n');
-    stream
-        .write_all(&line)
-        .map_err(|e| unavailable("write to", e))?;
-    let mut reply = String::new();
-    BufReader::new(stream)
-        .read_line(&mut reply)
-        .map_err(|e| unavailable("read from", e))?;
-    let reply: Value = serde_json::from_str(&reply).map_err(|_| {
-        api_error(
-            "unavailable",
-            format!("Session {session_id} closed its socket without answering"),
-        )
-    })?;
-    if let Some(error) = reply.get("error") {
-        return Err(api_error(
-            code(error["code"].as_str().unwrap_or("")),
-            error["message"].as_str().unwrap_or("").to_owned(),
-        ));
+    Connection::open(session_id)?.call(request)
+}
+
+/// Connection is one connection to a served Session, held open across calls and answered in
+/// order. A consent owner registered on it lasts until it is dropped.
+pub struct Connection {
+    session_id: String,
+    stream: BufReader<UnixStream>,
+}
+
+impl Connection {
+    /// Open connects to a served Session's socket.
+    pub fn open(session_id: &str) -> Result<Self, ApiError> {
+        let path = socket_path(session_id)?;
+        let stream =
+            UnixStream::connect(&path).map_err(|e| unavailable(session_id, "connect to", e))?;
+        Ok(Self {
+            session_id: session_id.to_owned(),
+            stream: BufReader::new(stream),
+        })
     }
-    serde_json::from_value(reply["ok"].clone()).map_err(|e| {
-        api_error(
-            "unavailable",
-            format!("Session {session_id} answered in an unexpected shape: {e}"),
-        )
-    })
+
+    /// Call sends one request on this connection and waits for its result.
+    pub fn call<T: DeserializeOwned>(&mut self, request: &Request) -> Result<T, ApiError> {
+        let session_id = &self.session_id;
+        let mut line = serde_json::to_vec(request).unwrap();
+        line.push(b'\n');
+        self.stream
+            .get_mut()
+            .write_all(&line)
+            .map_err(|e| unavailable(session_id, "write to", e))?;
+        let mut reply = String::new();
+        self.stream
+            .read_line(&mut reply)
+            .map_err(|e| unavailable(session_id, "read from", e))?;
+        let reply: Value = serde_json::from_str(&reply).map_err(|_| {
+            api_error(
+                "unavailable",
+                format!("Session {session_id} closed its socket without answering"),
+            )
+        })?;
+        if let Some(error) = reply.get("error") {
+            return Err(api_error(
+                code(error["code"].as_str().unwrap_or("")),
+                error["message"].as_str().unwrap_or("").to_owned(),
+            ));
+        }
+        serde_json::from_value(reply["ok"].clone()).map_err(|e| {
+            api_error(
+                "unavailable",
+                format!("Session {session_id} answered in an unexpected shape: {e}"),
+            )
+        })
+    }
+}
+
+fn unavailable(session_id: &str, what: &str, e: std::io::Error) -> ApiError {
+    api_error(
+        "unavailable",
+        format!(
+            "{what} Session {session_id}'s socket: {}",
+            crate::errors::stable_io(&e)
+        ),
+    )
 }
 
 /// Serve answers requests for `api` on its socket until the Session has had no Run, control or
@@ -189,8 +229,11 @@ pub fn serve(api: SessionApi, idle: Duration) -> Result<(), String> {
 }
 
 /// Answer serves one connection, a request and its result per line, until the client leaves.
+/// A consent owner registered on the connection is dropped with it, which withdraws its
+/// pending request.
 fn answer(stream: UnixStream, api: &SessionApi, busy: &AtomicUsize, last: &Mutex<Instant>) {
     let _ = stream.set_nonblocking(false);
+    let mut owner = None;
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -203,7 +246,7 @@ fn answer(stream: UnixStream, api: &SessionApi, busy: &AtomicUsize, last: &Mutex
         }
         busy.fetch_add(1, Ordering::AcqRel);
         let reply = match serde_json::from_str::<Request>(&line) {
-            Ok(request) => match dispatch(api, request) {
+            Ok(request) => match dispatch(api, &mut owner, request) {
                 Ok(value) => json!({"ok": value}),
                 Err(e) => json!({"error": {"code": e.code, "message": e.message}}),
             },
@@ -225,7 +268,19 @@ fn value<T: Serialize>(result: Result<T, ApiError>) -> Result<Value, ApiError> {
     result.map(|v| serde_json::to_value(v).unwrap())
 }
 
-fn dispatch(api: &SessionApi, request: Request) -> Result<Value, ApiError> {
+fn dispatch(
+    api: &SessionApi,
+    owner: &mut Option<WorkspaceConsentApi>,
+    request: Request,
+) -> Result<Value, ApiError> {
+    let owned = |owner: &Option<WorkspaceConsentApi>| {
+        owner.clone().ok_or_else(|| {
+            api_error(
+                "permission_denied",
+                "only the connection that registered as workspace consent owner reads or answers workspace requests",
+            )
+        })
+    };
     match request {
         Request::GetSnapshot => value(api.get_snapshot()),
         Request::SendMessage {
@@ -277,6 +332,16 @@ fn dispatch(api: &SessionApi, request: Request) -> Result<Value, ApiError> {
             cursor,
             wait_ms,
         } => value(api.read_preview(&run, cursor, wait_ms, None)),
+        Request::RegisterWorkspaceConsent { timeout_ms } => {
+            *owner = Some(api.register_workspace_consent(timeout_ms)?);
+            Ok(Value::Null)
+        }
+        Request::GetPendingWorkspaceAccess => value(owned(owner)?.get_pending_workspace_access()),
+        Request::ResolveWorkspaceAccess {
+            request_id,
+            approval,
+            decision,
+        } => value(owned(owner)?.resolve_workspace_access(&request_id, &approval, decision)),
     }
 }
 
@@ -305,6 +370,7 @@ fn code(name: &str) -> &'static str {
         "persistence_failure",
         "resource_exhausted",
         "permission_required",
+        "permission_denied",
     ];
     CODES
         .iter()

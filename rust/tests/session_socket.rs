@@ -1,12 +1,12 @@
 use reagent::session_api::*;
-use reagent::session_socket::{call, socket_path, Request};
+use reagent::session_socket::{call, socket_path, Connection, Request};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
 const ROOT: &str = "REAGENT_SESSION_SOCKET_TEST_ROOT";
@@ -37,7 +37,8 @@ fn read_request(stream: &mut TcpStream) -> String {
 
 /// Answer plays the model for one request: a body naming HOLD_ME is held open until the
 /// client goes away, after writing `held` in the root; one whose latest words name ASK_ME is
-/// a question; anything else gets "Done.".
+/// a question; one whose latest words are `CONSENT_FIXTURE NAME` asks for the folder NAME in
+/// the root; anything else gets "Done.".
 fn answer(mut stream: TcpStream, root: &Path, stop: &AtomicBool) {
     let body = read_request(&mut stream);
     write!(
@@ -47,6 +48,18 @@ fn answer(mut stream: TcpStream, root: &Path, stop: &AtomicBool) {
     .unwrap();
     if body.contains("ANNOTATION_FIXTURE") {
         answer_annotation(stream, root, stop, serde_json::from_str(&body).unwrap());
+        return;
+    }
+    let request: Value = serde_json::from_str(&body).unwrap();
+    let latest = request["input"].as_array().unwrap().last().unwrap();
+    if let Some(folder) = latest["content"][0]["text"]
+        .as_str()
+        .and_then(|text| text.strip_prefix("CONSENT_FIXTURE "))
+    {
+        let arguments = json!({"path": root.join(folder)}).to_string();
+        let call = json!({"type":"function_call","status":"completed","call_id":format!("access-{folder}"),"name":"request_workspace_access","arguments":arguments});
+        let event = json!({"type":"response.completed","response":{"status":"completed","output":[call],"usage":{"input_tokens":11,"output_tokens":3}}});
+        let _ = write!(stream, "data: {event}\n\n");
         return;
     }
     let text = if body.contains("ASK_ME") {
@@ -498,4 +511,214 @@ fn a_socket_reply_annotation_never_becomes_checkpointed_input() {
     assert!(repeated.reply.is_empty());
     assert!(repeated.suggested_reply.is_none());
     assert!(server.wait().unwrap().success());
+}
+
+/// Consent sends a message whose model asks for the folder `name` in the test's root.
+fn consent(id: &str, root: &Path, name: &str) -> RunRef {
+    std::fs::create_dir_all(root.join(name)).unwrap();
+    send(id, name, &format!("CONSENT_FIXTURE {name}"))
+}
+
+/// Access is the outcome of the workspace request a Run's tool made.
+fn access(id: &str, run: &RunRef) -> ToolOutcomeView {
+    assert_eq!(finish(id, run).status, "completed");
+    let mut cursor = None;
+    loop {
+        let read = Request::ReadEntries { cursor, limit: 100 };
+        let page = call::<EntryPage>(id, &read).unwrap();
+        let found = page
+            .entries
+            .into_iter()
+            .find_map(|entry| match entry.content {
+                EntryContent::Tool { outcome, .. } if entry.run.as_ref() == Some(run) => {
+                    Some(outcome)
+                }
+                _ => None,
+            });
+        if let Some(outcome) = found {
+            return outcome;
+        }
+        assert!(page.has_more, "the Run made no workspace request");
+        cursor = Some(page.next_cursor);
+    }
+}
+
+fn code(outcome: &ToolOutcomeView) -> &str {
+    std::str::from_utf8(&outcome.code.bytes).unwrap()
+}
+
+fn pending(owner: &Mutex<Connection>) -> WorkspaceConsentRequest {
+    let mut found = None;
+    eventually("a pending workspace request", || {
+        found = owner
+            .lock()
+            .unwrap()
+            .call::<Option<WorkspaceConsentRequest>>(&Request::GetPendingWorkspaceAccess)
+            .unwrap();
+        found.is_some()
+    });
+    found.unwrap()
+}
+
+fn resolve(
+    owner: &Mutex<Connection>,
+    request_id: &str,
+    approval: &WorkspaceApprovalRef,
+    decision: WorkspaceDecision,
+) -> Result<Value, ApiError> {
+    owner
+        .lock()
+        .unwrap()
+        .call::<Value>(&Request::ResolveWorkspaceAccess {
+            request_id: request_id.into(),
+            approval: approval.clone(),
+            decision,
+        })
+}
+
+fn register(id: &str, timeout_ms: u64) -> Result<Mutex<Connection>, ApiError> {
+    let mut connection = Connection::open(id)?;
+    connection.call::<Value>(&Request::RegisterWorkspaceConsent { timeout_ms })?;
+    Ok(Mutex::new(connection))
+}
+
+#[test]
+fn workspace_consent_is_answered_only_on_the_connection_that_registered_for_it() {
+    let Some(root) =
+        isolated("workspace_consent_is_answered_only_on_the_connection_that_registered_for_it")
+    else {
+        return;
+    };
+    let work = root.join("work");
+    std::fs::create_dir(&work).unwrap();
+    let mut server = serve(&[
+        "--workspace",
+        work.to_str().unwrap(),
+        "--model",
+        "gpt-6.1-sol",
+        "--agents=false",
+        "--idle-exit",
+        "2s",
+    ]);
+    let id = ready(&mut server)["session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let unowned = access(&id, &consent(&id, &root, "unowned"));
+    assert_eq!(code(&unowned), "permission_required");
+
+    let stranger = Mutex::new(Connection::open(&id).unwrap());
+    let invented = WorkspaceApprovalRef {
+        approval_id: "invented".into(),
+        run: RunRef {
+            session: call::<SessionSnapshot>(&id, &Request::GetSnapshot)
+                .unwrap()
+                .session,
+            run_id: "invented".into(),
+        },
+        deadline_at_ms: u64::MAX,
+    };
+    let refused = stranger
+        .lock()
+        .unwrap()
+        .call::<Value>(&Request::GetPendingWorkspaceAccess)
+        .unwrap_err();
+    assert_eq!(refused.code, "permission_denied");
+    let refused = resolve(&stranger, "s", &invented, WorkspaceDecision::Allow).unwrap_err();
+    assert_eq!(refused.code, "permission_denied");
+
+    let owner = register(&id, 300_000).unwrap();
+    assert_eq!(register(&id, 300_000).err().unwrap().code, "busy");
+
+    let allowed = consent(&id, &root, "allowed");
+    let request = pending(&owner);
+    assert_eq!(request.approval.run, allowed);
+    assert_eq!(
+        request.path,
+        root.join("allowed")
+            .canonicalize()
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes()
+    );
+    assert!(!request.missing && !request.plan && !request.read_only);
+    let receipt = resolve(&owner, "allow", &request.approval, WorkspaceDecision::Allow).unwrap();
+    let retried = resolve(&owner, "allow", &request.approval, WorkspaceDecision::Allow).unwrap();
+    assert_eq!(receipt, retried);
+    assert!(access(&id, &allowed).ok);
+
+    let raced = consent(&id, &root, "raced");
+    let request = pending(&owner);
+    let owner = Arc::new(owner);
+    let start = Arc::new(Barrier::new(2));
+    let decisions = [WorkspaceDecision::Allow, WorkspaceDecision::Deny].map(|decision| {
+        let (owner, start, approval) = (owner.clone(), start.clone(), request.approval.clone());
+        std::thread::spawn(move || {
+            start.wait();
+            let request_id = format!("{decision:?}");
+            (decision, resolve(&owner, &request_id, &approval, decision))
+        })
+    });
+    let decisions = decisions.map(|thread| thread.join().unwrap());
+    let winners: Vec<_> = decisions.iter().filter(|(_, r)| r.is_ok()).collect();
+    let [(winner, _)] = winners.as_slice() else {
+        panic!("expected exactly one winner: {decisions:?}");
+    };
+    let loser = decisions
+        .iter()
+        .find_map(|(_, r)| r.as_ref().err())
+        .unwrap();
+    assert!(matches!(loser.code, "conflict" | "not_found"), "{loser:?}");
+    assert_eq!(access(&id, &raced).ok, *winner == WorkspaceDecision::Allow);
+
+    let denied = consent(&id, &root, "denied");
+    let newer = pending(&owner);
+    let stale = resolve(&owner, "stale", &request.approval, WorkspaceDecision::Allow);
+    assert_eq!(stale.unwrap_err().code, "conflict");
+    resolve(&owner, "deny", &newer.approval, WorkspaceDecision::Deny).unwrap();
+    let outcome = access(&id, &denied);
+    assert_eq!(code(&outcome), "permission_denied");
+
+    let withdrawn = consent(&id, &root, "withdrawn");
+    pending(&owner);
+    drop(Arc::into_inner(owner).unwrap());
+    let outcome = access(&id, &withdrawn);
+    assert_eq!(code(&outcome), "permission_denied");
+    let after = access(&id, &consent(&id, &root, "after"));
+    assert_eq!(code(&after), "permission_required");
+
+    let brief = register(&id, 200).unwrap();
+    let cursor = call::<SessionSnapshot>(&id, &Request::GetSnapshot)
+        .unwrap()
+        .event_cursor;
+    let expired = consent(&id, &root, "expired");
+    assert_eq!(code(&access(&id, &expired)), "permission_denied");
+    let events = call::<EventPage>(
+        &id,
+        &Request::ReadEvents {
+            cursor,
+            limit: 100,
+            wait_ms: 0,
+        },
+    )
+    .unwrap();
+    let timed_out = events
+        .events
+        .iter()
+        .find_map(|event| match &event.change {
+            EventKind::WorkspaceConsentChanged {
+                approval,
+                state: WorkspaceConsentState::TimedOut,
+            } if approval.run == expired => Some(approval.clone()),
+            _ => None,
+        })
+        .unwrap();
+    // Once the waiting tool has seen the deadline pass, the request is gone, not merely expired.
+    let late = resolve(&brief, "late", &timed_out, WorkspaceDecision::Allow).unwrap_err();
+    assert!(matches!(late.code, "expired" | "not_found"), "{late:?}");
+
+    // A registered but idle owner connection does not keep the process from idling out.
+    assert!(server.wait().unwrap().success());
+    drop(brief);
 }
