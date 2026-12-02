@@ -308,3 +308,44 @@ fn corrupt_checksum_resume_fails_without_replay_or_rewrite() {
     assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
     assert_eq!(std::fs::read(&path).unwrap(), corrupt.as_bytes());
 }
+
+#[test]
+fn resume_and_continue_accept_explicit_workspace_grants_that_are_never_restored() {
+    let directory = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = elsewhere.path().canonicalize().unwrap();
+    let other = other.to_str().unwrap();
+    let root = directory.path().to_str().unwrap();
+    let path = checkpoint(directory.path());
+    let id = path
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let listed = format!("approved   {other} (until chat exits)");
+    let status = |arguments: &[&str]| {
+        let output = chat(directory.path(), arguments, b"/status\n/exit\n");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr)
+    };
+    assert!(status(&["--resume", id, "--allow-workspace", other]).contains(&listed));
+    assert!(!status(&["--resume", id]).contains(other));
+    let continued = status(&[
+        "--continue",
+        "--workspace",
+        root,
+        "--allow-workspace",
+        other,
+    ]);
+    assert!(continued.contains(&listed), "{continued}");
+    let refused = launch(
+        directory.path(),
+        "http://127.0.0.1:1",
+        &["--resume", id, "--allow-workspace", "relative"],
+        b"/exit\n",
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--allow-workspace:"));
+}

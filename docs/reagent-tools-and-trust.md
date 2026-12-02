@@ -85,3 +85,61 @@ workspace attribution. The handoff prompt also includes workspace guidance.
 Per-result attribution is intentionally retained before the first switch for
 unambiguous history and trace replay; it counts toward the existing result limit.
 See the 2026-09-30 request-compatibility note in `docs/archive/reagent-v0-design-2026-10-02.md` §6.
+
+## Working in several repositories at once
+
+A Session keeps one active root, but any root it has approved can be used for
+a single call without switching. The file tools, `search_text`, `view_image`,
+`git_inspect`, `git_do` and `exec` (including `background: true`) take an
+optional `workspace`: the exact absolute path of an approved root. Paths and
+`cwd` are then resolved inside that root. The root is never inferred from a
+path argument. Omitting `workspace`, or naming the active root, behaves as
+before. The active root, its `AGENTS.md` (selected roots' files are not loaded
+automatically), `load_skill` and `generate_image` do not change.
+
+Start with several roots by preapproving them:
+
+```bash
+reagent chat --workspace /repos/app \
+  --allow-workspace /repos/lib --allow-workspace /repos/docs
+```
+
+A host does the same with `SessionOptions { workspace, allow_workspaces, .. }`.
+Each path must be an exact absolute directory, or a prospective destination
+whose immediate parent exists. The Session snapshot's `approved_workspaces`
+lists the approved roots other than `workspace`, and `workspace` remains the
+active root.
+
+To add a root while a Session is running, the model calls
+`request_workspace_access` with its exact path. The human approves it as
+described above, and the root can then be used through `workspace` in the
+same turn, with no switch or restart. Selecting a root that is not approved
+returns `permission_required` and never opens a consent prompt. Consent
+comes only from `request_workspace_access`.
+
+Grants last as long as the Session opening: they survive `/reset`, `/model` and
+compaction, and end when chat exits or the host closes the Session. They are
+never saved in the checkpoint, so a resumed Session starts with only its launch
+root. To approve other roots again, pass them explicitly on that launch:
+
+```bash
+reagent chat --resume ID --allow-workspace /repos/lib
+reagent chat --continue --allow-workspace /repos/lib
+```
+
+or have the model ask again. The Session API's `resume_session` restores no
+grants either. Child agents never inherit grants.
+
+Each root keeps its own state. Read evidence and digests from one root never
+authorize an edit in another, even at the same relative path. Results,
+effects, file previews and context-GC records name the root a call used, as
+do recovery notes for calls a resume found interrupted.
+
+Routing is a tool-level policy, not isolation. It guarantees that the file,
+search, image and Git tools stay inside an approved, identity-checked root;
+that `.git`, `.env` and `.env.*` stay withheld there; and that `exec` *starts*
+in that root. It does not confine what a command does afterwards: `exec`
+runs as you, with your whole filesystem and network, exactly as it does in a
+single root. Read-only and plan mode apply to every root alike. Confining
+commands would need operating-system isolation, such as Landlock or a
+macOS sandbox profile, which re:agent does not provide.

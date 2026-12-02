@@ -469,7 +469,13 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
             .filter(|name| {
                 !matches!(
                     name.as_str(),
-                    "resume" | "continue" | "recap" | "trace-dir" | "openai-auth" | "idle-exit"
+                    "resume"
+                        | "continue"
+                        | "recap"
+                        | "trace-dir"
+                        | "openai-auth"
+                        | "idle-exit"
+                        | "allow-workspace"
                 ) && !(continuing && name.as_str() == "workspace")
             })
             .last()
@@ -505,6 +511,8 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
                     "openai_auth",
                     "git_do",
                     "idle_exit",
+                    // Grants are never saved; only this launch's explicit flags approve other roots.
+                    "allow_workspaces",
                 ] {
                     cfg[k] = local[k].clone();
                 }

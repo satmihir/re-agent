@@ -119,7 +119,7 @@ next message picks up where it stopped.
 | Flag | Meaning |
 |---|---|
 | `--workspace` | Initial directory the tools may see. Defaults to the current one. |
-| `--allow-workspace PATH` | Preapprove an exact absolute workspace or prospective destination; repeatable. |
+| `--allow-workspace PATH` | Preapprove an exact absolute workspace or prospective destination; repeatable. Approved roots can be used per tool call through `workspace`. Grants are not saved, so pass the flag again with `--resume` or `--continue` to re-grant. |
 | `--model`, `--provider` | Model to use. Falls back to `REAGENT_MODEL`, then the provider's default. |
 | `--reasoning-effort` | Effort from the model's own vocabulary; `auto` for the provider's default. |
 | `--auto` | Opt in to Jev routing; off by default. With no explicit target, fallback is Sol/medium. |
