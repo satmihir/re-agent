@@ -3,7 +3,8 @@
   "properties": {
     "path": {"type": "string", "description": "Workspace-relative UTF-8 text file to create or replace."},
     "content": {"type": "string", "description": "Complete new UTF-8 text for the file."},
-    "expected_sha256": {"type": "string", "description": "Optional. Omit it to use the version you last read or wrote; pass a digest only to name a specific version."}
+    "expected_sha256": {"type": "string", "description": "Optional. Omit it to use the version you last read or wrote; pass a digest only to name a specific version."},
+    "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
   "required": ["path", "content"],
   "additionalProperties": false

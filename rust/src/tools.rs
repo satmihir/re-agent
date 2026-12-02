@@ -43,6 +43,7 @@ pub struct ToolState {
     /// Background commands live with this opening, independently of individual Runs.
     pub(crate) jobs: crate::jobs::Jobs,
     pub state: Value,
+    // Opened roots other than the active one: those switched away from and those a call selected.
     handles: HashMap<PathBuf, Workspace>,
     approved: Vec<WorkspaceDestination>,
     /// workspace_consent is an owner-installed human adapter, never checkpointed or model-configured.
@@ -65,6 +66,22 @@ impl ToolState {
         for workspace in self.handles.values_mut() {
             workspace.publish_mu = parent.workspace.publish_mu.clone();
         }
+    }
+
+    /// take_file_previews collects the last call's publication snapshots from whichever root it used.
+    pub(crate) fn take_file_previews(&mut self) -> Vec<Value> {
+        let mut previews = std::mem::take(&mut self.workspace.file_previews);
+        for workspace in self.handles.values_mut() {
+            previews.append(&mut workspace.file_previews);
+        }
+        previews
+    }
+
+    /// containing returns an opened root holding an absolute path, preferring the active one.
+    pub(crate) fn containing(&self, path: &Path) -> Option<&Workspace> {
+        std::iter::once(&self.workspace)
+            .chain(self.handles.values())
+            .find(|workspace| path.starts_with(&workspace.root))
     }
 
     /// approved_paths returns the canonical grants in the reference's trace order.
@@ -148,6 +165,20 @@ pub fn outcome(ok: bool, code: &str, message: &str, data: Value, effect: &str) -
 pub fn fail(code: &str, message: &str) -> Value {
     outcome(false, code, message, Value::Null, "none")
 }
+
+/// Tools bound to one workspace root that accept a `workspace` argument naming an approved root.
+const SELECTABLE: [&str; 10] = [
+    "read_file",
+    "list_files",
+    "search_text",
+    "edit_file",
+    "write_file",
+    "delete_file",
+    "view_image",
+    "exec",
+    "git_inspect",
+    "git_do",
+];
 
 #[derive(Hash, PartialEq, Eq)]
 struct SpecConfig {
@@ -373,6 +404,12 @@ fn build_specs(config: &Value) -> Value {
                 _ => {}
             }
             specs.push(spec);
+        }
+    }
+    // The raw schemas carry the selector; this adds it to the specs written inline or in tool_specs.json.
+    for spec in &mut specs {
+        if SELECTABLE.contains(&spec["name"].as_str().unwrap_or("")) {
+            spec["input_schema"]["properties"]["workspace"] = workspace_selector();
         }
     }
     if config["read_only"].as_bool().unwrap_or(false) {
@@ -682,7 +719,15 @@ pub fn execute_in_region(
         return Ok(fail("plan_mode",&format!("{name} is refused in plan mode, which only the user can end. Put the change in the plan; to see a command's output, ask the user to run it with !.")));
     }
     if name == "git_inspect" {
-        return crate::tool_git::inspect_raw(&mut state.workspace, config, arguments);
+        // Only a parsed object can select a root; anything else keeps git_inspect's fixed diagnostics.
+        let selecting = (arguments.len() <= crate::tool_exec::LIMIT)
+            .then(|| serde_json::from_str::<Value>(arguments).ok())
+            .flatten()
+            .filter(|args| args.get("workspace").is_some());
+        return match selecting {
+            Some(args) => in_selected_workspace(state, config, name, args, region),
+            None => crate::tool_git::inspect_raw(&mut state.workspace, config, arguments),
+        };
     }
     // Both git_do modes decode the same Go struct; only Jev advertises intent.
     let schema = if name == "git_do" {
@@ -693,31 +738,21 @@ pub fn execute_in_region(
     } else {
         spec.unwrap()["input_schema"].clone()
     };
-    let mut args = match decode_arguments(arguments, &schema) {
+    let args = match decode_arguments(arguments, &schema) {
         Ok(args) => args,
         Err(bad) => return Ok(bad),
     };
+    if SELECTABLE.contains(&name) {
+        return in_selected_workspace(state, config, name, args, region);
+    }
     match name {
-        "view_image" | "generate_image" => {
+        "generate_image" => {
             Ok(
                 crate::tool_images::execute(&mut state.workspace, config, name, &args)
                     .unwrap_or_else(|bad| bad),
             )
         }
-        "exec" => {
-            let background = match optional_bool(&args, "background") {
-                Ok(value) => value,
-                Err(bad) => return Ok(bad),
-            };
-            args.as_object_mut().unwrap().remove("background");
-            if background {
-                return state.jobs.start(&mut state.workspace, config, &args);
-            }
-            crate::tool_exec::execute_in_region(&mut state.workspace, config, &args, region)
-        }
         "exec_job" => Ok(state.jobs.inspect(&args)),
-        "git_inspect" => crate::tool_git::inspect(&mut state.workspace, config, &args),
-        "git_do" => crate::tool_git::git_do(&mut state.workspace, config, &args),
         "request_workspace_access" | "switch_workspace" => {
             Ok(workspace_tool(state, config, name, &args).unwrap_or_else(|bad| bad))
         }
@@ -747,6 +782,110 @@ pub fn execute_in_region(
                 .unwrap_or_else(|bad| bad),
         ),
     }
+}
+
+/// workspace_selector declares the optional `workspace` argument of the SELECTABLE tools.
+pub(crate) fn workspace_selector() -> Value {
+    static SELECTOR: LazyLock<Value> = LazyLock::new(|| {
+        let schema: Value = serde_json::from_str(include_str!("schemas/read_file.json")).unwrap();
+        schema["properties"]["workspace"].clone()
+    });
+    SELECTOR.clone()
+}
+
+/// in_selected_workspace runs a workspace-bound tool in the active root, or in the approved root
+/// its `workspace` argument names, leaving the active root unchanged.
+fn in_selected_workspace(
+    state: &mut ToolState,
+    config: &Value,
+    name: &str,
+    mut args: Value,
+    region: Option<&crate::terminal::RegionHandle>,
+) -> Result<Value, String> {
+    let root = match select(state, &mut args) {
+        Ok(root) => root,
+        Err(bad) => return Ok(bad),
+    };
+    let workspace = match &root {
+        Some(root) => state.handles.get_mut(root).unwrap(),
+        None => &mut state.workspace,
+    };
+    let outcome =
+        match name {
+            "view_image" => Ok(crate::tool_images::execute(workspace, config, name, &args)
+                .unwrap_or_else(|bad| bad)),
+            "exec" => {
+                let background = match optional_bool(&args, "background") {
+                    Ok(value) => value,
+                    Err(bad) => return Ok(bad),
+                };
+                args.as_object_mut().unwrap().remove("background");
+                if background {
+                    state.jobs.start(workspace, config, &args)
+                } else {
+                    crate::tool_exec::execute_in_region(workspace, config, &args, region)
+                }
+            }
+            "git_inspect" => crate::tool_git::inspect(workspace, config, &args),
+            "git_do" => crate::tool_git::git_do(workspace, config, &args),
+            _ => Ok(crate::tool_files::execute(workspace, config, name, &args)
+                .unwrap_or_else(|bad| bad)),
+        }?;
+    // Refusals carry no root of their own; without one the Run would attribute them to the active root.
+    Ok(match root {
+        Some(root) if outcome.get("workspace").is_none() => {
+            crate::tool_exec::attributed(outcome, &root)
+        }
+        _ => outcome,
+    })
+}
+
+/// select removes a call's `workspace` argument and returns the opened root it names, or None for
+/// the active root. It checks existing grants and never asks for consent.
+fn select(state: &mut ToolState, args: &mut Value) -> Result<Option<PathBuf>, Value> {
+    let Some(selector) = args
+        .as_object_mut()
+        .and_then(|args| args.remove("workspace"))
+    else {
+        return Ok(None);
+    };
+    let path = selector.as_str().filter(|path| !path.trim().is_empty()).ok_or_else(|| {
+        fail(
+            "invalid_arguments",
+            "workspace must be an exact absolute workspace root; omit it to use the active workspace",
+        )
+    })?;
+    let destination = workspace_destination(path, false).map_err(|mut bad| {
+        if bad["code"] == "not_found" {
+            bad["message"] = json!("the selected workspace does not exist");
+        }
+        bad
+    })?;
+    let identity = destination.identity.ok_or_else(|| {
+        fail(
+            "workspace_validation_failed",
+            "the selected workspace disappeared",
+        )
+    })?;
+    if destination.path == state.workspace.root {
+        state
+            .workspace
+            .check_destination(&destination.path, identity)?;
+        return Ok(None);
+    }
+    if !permitted(state, &destination)? {
+        return Err(fail("permission_required", "the selected workspace is not approved for this conversation; call request_workspace_access with its exact path, then select it again"));
+    }
+    if let Some(cached) = state.handles.get(&destination.path) {
+        cached.check_destination(&destination.path, identity)?;
+        return Ok(Some(destination.path));
+    }
+    let mut opened =
+        Workspace::open(&destination.path.to_string_lossy()).map_err(|e| fail("io_error", &e))?;
+    opened.check_destination(&destination.path, identity)?;
+    opened.publish_mu = state.workspace.publish_mu.clone();
+    state.handles.insert(destination.path.clone(), opened);
+    Ok(Some(destination.path))
 }
 
 pub(crate) fn destination(path: &str, prospective: bool) -> Result<(PathBuf, bool), Value> {
@@ -3059,5 +3198,318 @@ mod tests {
                 assert!(!root.path().join("tripwire").exists(), "{name}");
             }
         }
+    }
+
+    /// two_roots makes a launch root and another root under a canonical temporary directory, each
+    /// holding x.txt that names its root.
+    fn two_roots(dir: &Path) -> (PathBuf, PathBuf) {
+        let root = dir.canonicalize().unwrap();
+        let (launch, other) = (root.join("launch"), root.join("other"));
+        for (path, text) in [(&launch, "launch\n"), (&other, "other\n")] {
+            fs::create_dir(path).unwrap();
+            fs::write(path.join("x.txt"), text).unwrap();
+        }
+        (launch, other)
+    }
+
+    fn init_repo(path: &Path) {
+        let commit = [
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            "base",
+        ];
+        for args in [&["init", "--quiet", "-b", "main"][..], &commit[..]] {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .current_dir(path)
+                .status()
+                .unwrap()
+                .success());
+        }
+    }
+
+    fn selecting(root: &Path, mut arguments: Value) -> String {
+        arguments["workspace"] = json!(root);
+        arguments.to_string()
+    }
+
+    #[test]
+    fn workspace_argument_routes_each_bound_tool_to_an_approved_root_without_switching() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launch, other) = two_roots(dir.path());
+        init_repo(&other);
+        let mut image = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut image, image::ImageFormat::Png)
+            .unwrap();
+        fs::write(other.join("pixel.png"), image.into_inner()).unwrap();
+        // view_image delivers pixels only on adapters that forward them.
+        let config = json!({"workspace":launch,"allow_workspaces":[other],"git_do":"recipe","background_exec":true,"provider":"openai"});
+        let mut state = ToolState::new(&config).unwrap();
+        let grants = state.approved_paths();
+        for (name, arguments) in [
+            ("read_file", json!({"path":"x.txt"})),
+            ("list_files", json!({"path":"."})),
+            ("search_text", json!({"path":".","query":"other"})),
+            ("view_image", json!({"path":"pixel.png"})),
+            ("write_file", json!({"path":"new.txt","content":"new\n"})),
+            ("exec", json!({"argv":["cat","x.txt"],"cwd":"."})),
+            ("exec", json!({"argv":["true"],"cwd":".","background":true})),
+            ("git_inspect", json!({"operation":"status"})),
+            ("git_do", json!({"recipe":"status"})),
+        ] {
+            let result = execute(&mut state, &config, name, &selecting(&other, arguments)).unwrap();
+            assert_eq!(result["ok"], true, "{name}: {result}");
+            assert_eq!(result["workspace"], json!(other), "{name}");
+            match name {
+                "read_file" => assert_eq!(result["data"]["lines"][0]["text"], "other"),
+                "search_text" => assert_eq!(result["data"]["matches"][0]["path"], "x.txt"),
+                "exec" if result["data"]["id"].is_null() => {
+                    assert_eq!(result["data"]["stdout"], "other\n")
+                }
+                "exec" => assert_eq!(result["data"]["workspace"], json!(other)),
+                _ => {}
+            }
+        }
+        assert!(other.join("new.txt").exists());
+        assert!(!launch.join("new.txt").exists());
+        assert_eq!(state.workspace.root, launch);
+        assert_eq!(state.approved_paths(), grants);
+        let read = execute(&mut state, &config, "read_file", r#"{"path":"x.txt"}"#).unwrap();
+        assert_eq!(read["data"]["lines"][0]["text"], "launch");
+    }
+
+    #[test]
+    fn naming_the_active_root_matches_omitting_the_workspace_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launch, _) = two_roots(dir.path());
+        let config = json!({"workspace":launch});
+        for (name, arguments) in [
+            ("read_file", json!({"path":"x.txt"})),
+            ("list_files", json!({"path":"."})),
+            ("search_text", json!({"path":".","query":"launch"})),
+            ("exec", json!({"argv":["cat","x.txt"],"cwd":"."})),
+        ] {
+            let mut state = ToolState::new(&config).unwrap();
+            let mut omitted = execute(&mut state, &config, name, &arguments.to_string()).unwrap();
+            let mut named =
+                execute(&mut state, &config, name, &selecting(&launch, arguments)).unwrap();
+            for result in [&mut omitted, &mut named] {
+                result["data"]["duration_ms"] = Value::Null;
+            }
+            assert_eq!(named, omitted, "{name}");
+        }
+    }
+
+    #[test]
+    fn workspace_argument_refuses_unapproved_missing_and_malformed_roots_without_consent() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (launch, other) = two_roots(dir.path());
+        let outside = other.parent().unwrap().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::create_dir(launch.join(".git")).unwrap();
+        symlink(&outside, launch.join("link")).unwrap();
+        let config = json!({"workspace":launch,"session_id":crate::types::new_id()});
+        let mut state = ToolState::new(&config).unwrap();
+        let asked = Arc::new(Mutex::new(0));
+        let count = asked.clone();
+        state.workspace_consent = Some(Box::new(move |_, _| {
+            *count.lock().unwrap() += 1;
+            Ok(true)
+        }));
+        let grants = state.approved_paths();
+        for (selector, code) in [
+            (json!(other), "permission_required"),
+            (json!(launch.join("link")), "permission_required"),
+            (json!(other.join("missing")), "not_found"),
+            (json!("other"), "invalid_path"),
+            (json!(launch.join(".git")), "invalid_path"),
+            (json!(""), "invalid_arguments"),
+            (Value::Null, "invalid_arguments"),
+        ] {
+            for name in ["read_file", "write_file", "exec", "git_inspect", "git_do"] {
+                let arguments = match name {
+                    "write_file" => json!({"path":"x.txt","content":"changed\n"}),
+                    "exec" => json!({"argv":["touch","tripwire"],"cwd":"."}),
+                    "git_inspect" => json!({"operation":"status"}),
+                    "git_do" => json!({"recipe":"status"}),
+                    _ => json!({"path":"x.txt"}),
+                };
+                let mut arguments = arguments;
+                arguments["workspace"] = selector.clone();
+                let config = if name == "git_do" {
+                    json!({"workspace":launch,"git_do":"recipe"})
+                } else {
+                    config.clone()
+                };
+                let result = execute(&mut state, &config, name, &arguments.to_string()).unwrap();
+                assert_eq!(result["code"], code, "{name} {selector}: {result}");
+            }
+        }
+        assert_eq!(*asked.lock().unwrap(), 0);
+        assert_eq!(state.workspace.root, launch);
+        assert_eq!(state.approved_paths(), grants);
+        assert!(state.handles.is_empty());
+        assert_eq!(fs::read_to_string(other.join("x.txt")).unwrap(), "other\n");
+        assert!(!other.join("tripwire").exists() && !outside.join("tripwire").exists());
+    }
+
+    #[test]
+    fn selected_roots_keep_path_defenses_and_mode_restrictions() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (launch, other) = two_roots(dir.path());
+        fs::write(other.join(".env"), "SECRET=1\n").unwrap();
+        symlink(launch.join("x.txt"), other.join("escape")).unwrap();
+        let config = json!({"workspace":launch,"allow_workspaces":[other]});
+        let mut state = ToolState::new(&config).unwrap();
+        for path in [".env", "escape", "../launch/x.txt", "/etc/hostname"] {
+            let result = execute(
+                &mut state,
+                &config,
+                "read_file",
+                &selecting(&other, json!({"path":path})),
+            )
+            .unwrap();
+            assert_eq!(result["code"], "invalid_path", "{path}: {result}");
+        }
+        let write = selecting(&other, json!({"path":"x.txt","content":"changed\n"}));
+        let mut plan = config.clone();
+        plan["plan"] = json!(true);
+        assert_eq!(
+            execute(&mut state, &plan, "write_file", &write).unwrap()["code"],
+            "plan_mode"
+        );
+        let mut read_only = config.clone();
+        read_only["read_only"] = json!(true);
+        let exec = selecting(&other, json!({"argv":["touch","tripwire"],"cwd":"."}));
+        assert_eq!(
+            execute(&mut state, &read_only, "exec", &exec).unwrap()["code"],
+            "permission_denied"
+        );
+        assert_eq!(fs::read_to_string(other.join("x.txt")).unwrap(), "other\n");
+        assert!(!other.join("tripwire").exists());
+    }
+
+    #[test]
+    fn a_dynamic_grant_is_selectable_at_once_and_a_denial_stays_refused() {
+        for approve in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (launch, other) = two_roots(dir.path());
+            let config = json!({"workspace":launch,"session_id":crate::types::new_id()});
+            let mut state = ToolState::new(&config).unwrap();
+            let asked = Arc::new(Mutex::new(0));
+            let count = asked.clone();
+            state.workspace_consent = Some(Box::new(move |_, _| {
+                *count.lock().unwrap() += 1;
+                Ok(approve)
+            }));
+            let read = selecting(&other, json!({"path":"x.txt"}));
+            assert_eq!(
+                execute(&mut state, &config, "read_file", &read).unwrap()["code"],
+                "permission_required"
+            );
+            let request = json!({"path":other}).to_string();
+            let granted =
+                execute(&mut state, &config, "request_workspace_access", &request).unwrap();
+            assert_eq!(granted["ok"], approve, "{granted}");
+            let result = execute(&mut state, &config, "read_file", &read).unwrap();
+            if approve {
+                assert_eq!(result["data"]["lines"][0]["text"], "other");
+                let edit = selecting(
+                    &other,
+                    json!({"path":"x.txt","old_text":"other","new_text":"edited"}),
+                );
+                assert_eq!(
+                    execute(&mut state, &config, "edit_file", &edit).unwrap()["ok"],
+                    true
+                );
+                assert_eq!(fs::read_to_string(other.join("x.txt")).unwrap(), "edited\n");
+            } else {
+                assert_eq!(result["code"], "permission_required");
+            }
+            assert_eq!(*asked.lock().unwrap(), 1);
+            assert_eq!(state.workspace.root, launch);
+        }
+    }
+
+    #[test]
+    fn the_same_relative_path_in_two_roots_keeps_separate_write_evidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launch, other) = two_roots(dir.path());
+        let config = json!({"workspace":launch,"allow_workspaces":[other]});
+        let mut state = ToolState::new(&config).unwrap();
+        let read = execute(&mut state, &config, "read_file", r#"{"path":"x.txt"}"#).unwrap();
+        let edit = json!({"path":"x.txt","old_text":"other","new_text":"changed"});
+        let refused = execute(
+            &mut state,
+            &config,
+            "edit_file",
+            &selecting(&other, edit.clone()),
+        )
+        .unwrap();
+        assert_eq!(refused["code"], "invalid_arguments", "{refused}");
+        assert_eq!(refused["workspace"], json!(other));
+        let mut named = edit.clone();
+        named["expected_sha256"] = read["data"]["sha256"].clone();
+        let refused = execute(&mut state, &config, "edit_file", &selecting(&other, named)).unwrap();
+        assert_eq!(refused["code"], "unknown_digest", "{refused}");
+        assert_eq!(fs::read_to_string(other.join("x.txt")).unwrap(), "other\n");
+        let read = selecting(&other, json!({"path":"x.txt"}));
+        execute(&mut state, &config, "read_file", &read).unwrap();
+        let launch_edit = r#"{"path":"x.txt","old_text":"launch","new_text":"changed"}"#;
+        for arguments in [selecting(&other, edit), launch_edit.to_owned()] {
+            let result = execute(&mut state, &config, "edit_file", &arguments).unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+        }
+        for root in [&launch, &other] {
+            assert_eq!(fs::read_to_string(root.join("x.txt")).unwrap(), "changed\n");
+        }
+    }
+
+    #[test]
+    fn switching_to_a_selected_root_keeps_its_evidence_and_the_old_root_stays_selectable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (launch, other) = two_roots(dir.path());
+        let config =
+            json!({"workspace":launch,"allow_workspaces":[other],"no_project_instructions":true});
+        let mut state = ToolState::new(&config).unwrap();
+        execute(
+            &mut state,
+            &config,
+            "read_file",
+            &selecting(&other, json!({"path":"x.txt"})),
+        )
+        .unwrap();
+        let switch = json!({"path":other}).to_string();
+        assert_eq!(
+            execute(&mut state, &config, "switch_workspace", &switch).unwrap()["ok"],
+            true
+        );
+        assert_eq!(state.workspace.root, other);
+        let edit = r#"{"path":"x.txt","old_text":"other","new_text":"switched"}"#;
+        assert_eq!(
+            execute(&mut state, &config, "edit_file", edit).unwrap()["ok"],
+            true
+        );
+        let read = execute(
+            &mut state,
+            &config,
+            "read_file",
+            &selecting(&launch, json!({"path":"x.txt"})),
+        )
+        .unwrap();
+        assert_eq!(read["data"]["lines"][0]["text"], "launch");
+        assert_eq!(read["workspace"], json!(launch));
     }
 }

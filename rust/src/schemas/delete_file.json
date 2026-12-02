@@ -3,7 +3,8 @@
   "properties": {
     "path": {"type": "string", "description": "Workspace-relative regular file, or directory/symlink with recursive:true."},
     "expected_sha256": {"type": "string", "description": "Optional regular-file SHA-256; omit to use the last observed version. Not accepted for directories or symlinks."},
-    "recursive": {"type": "boolean", "description": "Explicitly authorize a directory tree or symlink deletion; default false."}
+    "recursive": {"type": "boolean", "description": "Explicitly authorize a directory tree or symlink deletion; default false."},
+    "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
   "required": ["path"],
   "additionalProperties": false

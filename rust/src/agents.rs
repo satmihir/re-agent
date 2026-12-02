@@ -1778,6 +1778,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn children_cannot_select_the_parents_other_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (launch, other) = (base.join("launch"), base.join("other"));
+        for root in [&launch, &other] {
+            std::fs::create_dir(root).unwrap();
+            std::fs::write(root.join("x.txt"), "text\n").unwrap();
+        }
+        let root = Session::new(json!({"provider":"openai","model":"test","workspace":launch,"allow_workspaces":[other],"agents":true})).unwrap();
+        let config = child_config(&root, &json!({"task":"inspect","context":{}}), "write");
+        let mut tools = crate::tools::ToolState::new(&config).unwrap();
+        for (selected, code) in [(&other, "permission_required"), (&launch, "ok")] {
+            let arguments = json!({"path":"x.txt","workspace":selected}).to_string();
+            let result =
+                crate::tools::execute(&mut tools, &config, "read_file", &arguments).unwrap();
+            assert_eq!(result["code"], code, "{result}");
+        }
+    }
+
+    #[test]
     fn kinds_validate_names_root_only_creation_and_inherited_permissions() {
         let dir = tempfile::tempdir().unwrap();
         let mut root = Session::new(json!({"provider":"openai","model":"test","workspace":dir.path(),"agents":true,"read_only":true,"plan":true})).unwrap();
