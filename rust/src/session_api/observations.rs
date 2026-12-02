@@ -656,7 +656,7 @@ fn stamp(state: &State) -> ObservationStamp {
 }
 
 impl SessionApi {
-    /// cli_approved_workspaces returns an owned local display projection, absent from public snapshots and events.
+    /// cli_approved_workspaces returns every grant, the active root included, for local display.
     pub(crate) fn cli_approved_workspaces(&self) -> Vec<PathBuf> {
         self.client
             .shared

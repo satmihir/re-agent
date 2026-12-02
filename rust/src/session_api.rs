@@ -284,6 +284,23 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
         }
     }
     host_tools::check(&options.host_tools, options.tool_free)?;
+    if options.tool_free && !options.allow_workspaces.is_empty() {
+        return Err(error(
+            "invalid_argument",
+            "allow_workspaces needs a Session with tools",
+        ));
+    }
+    let mut approved = Vec::new();
+    for path in &options.allow_workspaces {
+        let path = path
+            .to_str()
+            .ok_or_else(|| error("invalid_argument", "allow_workspaces paths must be UTF-8"))?;
+        let (root, _) = crate::tools::destination(path, true).map_err(|bad| {
+            let reason = bad["message"].as_str().unwrap_or("");
+            error("invalid_argument", format!("allow_workspaces: {reason}"))
+        })?;
+        approved.push(json!(root.to_string_lossy()));
+    }
     if options.tool_free && options.plan {
         return Err(error(
             "invalid_argument",
@@ -300,6 +317,9 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
         "max_tool_calls":i64::try_from(options.max_tool_calls).map_err(|_| error("invalid_argument", "max_tool_calls is too large"))?,
         "git_do":"recipe", "context_gc":true
     });
+    if !approved.is_empty() {
+        config["allow_workspaces"] = json!(approved);
+    }
     if let Some(origin) = options.origin {
         config["origin"] = json!(origin);
     }
@@ -446,6 +466,7 @@ fn new_shared(session: &Session, notice: Option<String>) -> Arc<Shared> {
         plan: false,
         auto: auto_info(session),
         workspace: Default::default(),
+        approved_workspaces: Vec::new(),
         ordinary_user_turns: 0,
         last_trace: None,
         usage: Usage::from_value(&crate::types::usage_zero(true)),
@@ -1313,6 +1334,13 @@ fn update_metadata(session: &Session, snapshot: &mut SessionSnapshot) {
     snapshot.plan = session.state["plan"].as_bool().unwrap_or(false);
     snapshot.auto = auto_info(session);
     snapshot.workspace = text(&session.config["workspace"]).into();
+    snapshot.approved_workspaces = session
+        .tools
+        .approved_paths()
+        .into_iter()
+        .map(std::path::PathBuf::from)
+        .filter(|root| *root != snapshot.workspace)
+        .collect();
     snapshot.ordinary_user_turns = session
         .history
         .iter()

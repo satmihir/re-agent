@@ -1611,3 +1611,140 @@ fn a_late_same_path_replacement_during_snapshot_is_rejected_before_publication()
         false,
     );
 }
+
+fn select(id: &str, root: &Path) -> Value {
+    call(id, "read_file", json!({"path":"x.txt","workspace":root}))
+}
+
+#[test]
+fn launch_grants_from_options_are_selectable_and_listed_without_moving_the_primary() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let (launch, other) = (base.join("launch"), base.join("other"));
+    for root in [&launch, &other] {
+        std::fs::create_dir(root).unwrap();
+    }
+    std::fs::write(other.join("x.txt"), "other\n").unwrap();
+    let script = base.join("script.json");
+    let responses = json!([
+        response(vec![select("read", &other)]),
+        text("read done"),
+        response(vec![access("switch", "switch_workspace", &other)]),
+        text("switched")
+    ]);
+    std::fs::write(&script, responses.to_string()).unwrap();
+    let plain = open_session(SessionOptions {
+        workspace: launch.clone(),
+        scripted: Some(script.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(plain.get_snapshot().unwrap().approved_workspaces.is_empty());
+    plain.close().unwrap();
+    let api = open_session(SessionOptions {
+        workspace: launch.clone(),
+        allow_workspaces: vec![other.clone(), other.clone()],
+        scripted: Some(script),
+        agents: false,
+        ..Default::default()
+    })
+    .unwrap();
+    let snapshot = api.get_snapshot().unwrap();
+    assert_eq!(snapshot.workspace, launch);
+    assert_eq!(snapshot.approved_workspaces, [other.clone()]);
+    finished(&api, &send(&api, "read", PlanMode::Keep));
+    let read = outcome(&api, "read");
+    assert!(read.ok);
+    assert_eq!(read.workspace.bytes, other.as_os_str().as_bytes());
+    assert_eq!(api.get_snapshot().unwrap().workspace, launch);
+    finished(&api, &send(&api, "switch", PlanMode::Keep));
+    let snapshot = api.get_snapshot().unwrap();
+    assert_eq!(snapshot.workspace, other);
+    assert_eq!(snapshot.approved_workspaces, [launch]);
+    api.close().unwrap();
+}
+
+#[test]
+fn launch_grants_are_validated_exact_paths_and_need_a_session_with_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let future = base.join("future");
+    for (grants, tool_free, accepted) in [
+        (vec![PathBuf::from("relative")], false, false),
+        (vec![base.join("missing/child")], false, false),
+        (vec![base.join(".git")], false, false),
+        (vec![future.clone()], true, false),
+        (vec![future.clone()], false, true),
+    ] {
+        let result = open_session(SessionOptions {
+            workspace: base.clone(),
+            allow_workspaces: grants.clone(),
+            tool_free,
+            checkpoint: false,
+            agents: false,
+            ..Default::default()
+        });
+        match result {
+            Ok(api) => {
+                assert!(accepted, "{grants:?}");
+                assert_eq!(api.get_snapshot().unwrap().approved_workspaces, grants);
+                assert!(!future.exists());
+                api.close().unwrap();
+            }
+            Err(error) => {
+                assert!(!accepted, "{grants:?}");
+                assert_eq!(error.code, "invalid_argument", "{grants:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn resume_restores_no_launch_grant() {
+    let Some(fixture) = isolated("resume_restores_no_launch_grant", |root| {
+        let call = |id: &str| {
+            provider(
+                json!([{"type":"function_call","id":id,"call_id":id,"name":"read_file","arguments":json!({"path":"x.txt","workspace":root.join("other")}).to_string()}]),
+            )
+        };
+        vec![
+            call("granted"),
+            provider_text("source done"),
+            call("resumed"),
+            provider_text("resumed done"),
+        ]
+    }) else {
+        return;
+    };
+    let workspace = fixture.join("workspace");
+    let other = fixture.join("other");
+    for root in [&workspace, &other] {
+        std::fs::create_dir_all(root).unwrap();
+    }
+    std::fs::write(other.join("x.txt"), "other\n").unwrap();
+    let api = open_session(SessionOptions {
+        workspace: workspace.clone(),
+        allow_workspaces: vec![other.clone()],
+        model: Some("gpt-6.1-sol".into()),
+        reasoning_effort: Some("high".into()),
+        agents: false,
+        ..Default::default()
+    })
+    .unwrap();
+    finished(&api, &send(&api, "source", PlanMode::Keep));
+    assert!(outcome(&api, "granted").ok);
+    let id = api.get_snapshot().unwrap().session.session_id;
+    api.close().unwrap();
+    let resumed = resume_session(&id).unwrap();
+    assert!(resumed
+        .get_snapshot()
+        .unwrap()
+        .approved_workspaces
+        .is_empty());
+    finished(&resumed, &send(&resumed, "resumed", PlanMode::Keep));
+    assert_eq!(
+        outcome(&resumed, "resumed").code.bytes,
+        b"permission_required"
+    );
+    resumed.close().unwrap();
+}

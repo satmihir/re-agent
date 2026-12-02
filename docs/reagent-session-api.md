@@ -18,6 +18,12 @@ Run cancellation flags. The model loop remains in `run_loop.rs`.
 - `SessionOptions.origin` is an optional label of 1–32 lowercase ASCII letters, digits
   or hyphens naming the host that owns the Session. It is saved in the checkpoint,
   survives resume and Reset, and hides the Session from the CLI's picker and `--continue`.
+- `SessionOptions.allow_workspaces` preapproves other exact roots (existing, or
+  prospective with an existing parent) for this opening only, as `--allow-workspace`
+  does. They are validated and made canonical at open, refused in a tool-free Session,
+  and never saved, so `resume_session` restores none. `SessionSnapshot.approved_workspaces`
+  lists the opening's approved roots other than `workspace`, which stays the active
+  root. It is empty when no grant was given.
 - `SessionOptions.tool_free` opens a conversation with no tools and no workspace: no tool
   declarations, no `AGENTS.md`, agents or `git_do`, and each message carries only the local
   date and time zone instead of workspace state. A response that calls tools ends the Run

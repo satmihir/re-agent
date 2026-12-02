@@ -8,6 +8,8 @@ use std::path::PathBuf;
 pub struct SessionOptions {
     /// workspace is the initial tools directory.
     pub workspace: PathBuf,
+    /// allow_workspaces preapproves other exact roots, existing or prospective, for this opening only.
+    pub allow_workspaces: Vec<PathBuf>,
     /// model overrides the provider's default model when present.
     pub model: Option<String>,
     /// reasoning_effort overrides the catalog default when present.
@@ -49,6 +51,7 @@ impl Default for SessionOptions {
     fn default() -> Self {
         Self {
             workspace: PathBuf::from("."),
+            allow_workspaces: Vec::new(),
             model: None,
             reasoning_effort: None,
             scripted: None,
@@ -671,6 +674,9 @@ pub struct SessionSnapshot {
     pub auto: AutoInfo,
     /// workspace is the last published active canonical directory.
     pub workspace: PathBuf,
+    /// approved_workspaces lists the other roots this opening may use, sorted; grants end with the opening.
+    #[serde(default)]
+    pub approved_workspaces: Vec<PathBuf>,
     /// ordinary_user_turns counts ordinary user Entries in the currently retained history.
     pub ordinary_user_turns: u64,
     /// last_trace names the latest attempted Run or control trace; I/O failures or crashes can leave partial files.
