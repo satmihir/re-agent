@@ -3,7 +3,8 @@
   "properties": {
     "path": {"type": "string", "description": "Workspace-relative directory, or . for the root."},
     "offset": {"type": "integer", "minimum": 0, "description": "Zero-based offset into the sorted listing. Defaults to 0."},
-    "limit": {"type": "integer", "minimum": 1, "description": "Maximum entries to return. Defaults to as many as fit."}
+    "limit": {"type": "integer", "minimum": 1, "description": "Maximum entries to return. Defaults to as many as fit."},
+    "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
   "required": ["path"],
   "additionalProperties": false

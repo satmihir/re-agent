@@ -5,7 +5,8 @@
     "paths": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "string"}, "description": "Up to 20 workspace-relative files or directories, searched in order; use exactly one of path or paths."},
     "query": {"type": "string", "description": "Single-line query: a literal string, or a pattern when regex is true."},
     "regex": {"type": "boolean", "description": "Treat query as a regular expression. Defaults to false."},
-    "max_results": {"type": "integer", "minimum": 1, "description": "Maximum matching lines. Defaults to as many as fit."}
+    "max_results": {"type": "integer", "minimum": 1, "description": "Maximum matching lines. Defaults to as many as fit."},
+    "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
   "required": ["query"],
   "additionalProperties": false

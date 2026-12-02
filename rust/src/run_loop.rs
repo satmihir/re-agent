@@ -1034,7 +1034,7 @@ impl Session {
             result.clone(),
         );
         self.history.push(json!({"kind":"tool","tool":result}));
-        let previews = std::mem::take(&mut self.tools.workspace.file_previews);
+        let previews = self.tools.take_file_previews();
         if flag(&self.config["_display"]) {
             crate::file_diff::accept(&mut self.state, previews);
             crate::agents::sync_file_changes(self);
@@ -3457,6 +3457,54 @@ mod boundary_tests {
             .as_str()
             .unwrap()
             .contains("rollout-ready"));
+    }
+
+    #[test]
+    fn selected_root_calls_keep_their_own_root_in_gc_paths_results_effects_and_previews() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (launch, other) = (base.join("launch"), base.join("other"));
+        for (root, text) in [(&launch, "launch\n"), (&other, "other\n")] {
+            std::fs::create_dir(root).unwrap();
+            std::fs::write(root.join("x.txt"), text).unwrap();
+        }
+        let call = |id: &str, name: &str, arguments: Value| json!({"blocks":[{"kind":"tool_call","call":{"call_id":id,"name":name,"arguments":types::json_string(&arguments)}}]});
+        let responses = json!([
+            call("launch", "read_file", json!({"path":"x.txt"})),
+            call("other", "read_file", json!({"path":"x.txt","workspace":other})),
+            call("write", "write_file", json!({"path":"x.txt","content":"written\n","workspace":other})),
+            {"blocks":[{"kind":"text","text":"done"}]}
+        ]);
+        let mut session = scripted(
+            &dir,
+            responses,
+            json!({"workspace":launch,"allow_workspaces":[other],"context_gc":true,"_display":true}),
+        );
+        let result = session.submit("task");
+        assert_eq!(result["status"], "completed", "{result}");
+        let paths = &session.state["gc_state"]["paths"];
+        assert_eq!(paths["launch"], json!(launch.join("x.txt")));
+        assert_eq!(paths["other"], json!(other.join("x.txt")));
+        assert_eq!(paths["write"], json!(other.join("x.txt")));
+        let outcomes: Vec<_> = session
+            .history
+            .iter()
+            .filter(|entry| entry["kind"] == "tool")
+            .map(|entry| entry["tool"]["outcome"]["workspace"].clone())
+            .collect();
+        assert_eq!(outcomes, [json!(launch), json!(other), json!(other)]);
+        assert_eq!(session.config["workspace"], json!(launch));
+        let files = session.state["_display"]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0]["workspace"], json!(other));
+        assert_eq!(
+            std::fs::read_to_string(launch.join("x.txt")).unwrap(),
+            "launch\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(other.join("x.txt")).unwrap(),
+            "written\n"
+        );
     }
 
     #[test]

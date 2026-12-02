@@ -10,7 +10,8 @@
         "old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean", "description": "Replace every non-overlapping occurrence of old_text."}
       }, "required": ["old_text", "new_text"], "additionalProperties": false
     }},
-    "append_text": {"type": "string", "description": "Text added after all replacements; no automatic newline."}
+    "append_text": {"type": "string", "description": "Text added after all replacements; no automatic newline."},
+    "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
   "required": ["path"],
   "additionalProperties": false

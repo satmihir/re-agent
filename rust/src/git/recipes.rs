@@ -82,6 +82,7 @@ pub(super) fn spec(config: &Value) -> Value {
     properties["commit"] =
         json!({"type":"string","description":"Commit to revert, as a hash or ref."});
     properties["paths"] = json!({"type":"array","items":{"type":"string"},"description":"For commit, commit_push, ship_pr, follow_up_pr and amend: name exactly what to commit when the tree has unrelated changes; workspace-relative files or directories."});
+    properties["workspace"] = crate::tools::workspace_selector();
     json!({"name":"git_do","description":description,"input_schema":{"type":"object","properties":properties,"required":[if jev{"intent"}else{"recipe"}],"additionalProperties":false},"effect":"exec"})
 }
 #[derive(Debug)]

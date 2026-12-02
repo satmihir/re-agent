@@ -158,7 +158,7 @@ mod tests {
     fn embedded_prompts_match_reference_bytes() {
         assert_eq!(
             format!("{:x}", Sha256::digest(DEFAULT_INSTRUCTIONS.as_bytes())),
-            "46cb59b3ac18dc03c6e3ba3125b95a8c0f10e4e3f4072d8b69eb815fcd44f462"
+            "1b4bf6b045dcc74160d39d076b1fc0e027f2a553b8a8a3a034f99287736ec077"
         );
         assert_eq!(
             format!("{:x}", Sha256::digest(AGENT_INSTRUCTIONS.as_bytes())),

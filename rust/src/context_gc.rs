@@ -71,7 +71,17 @@ pub(crate) fn record_path(session: &mut Session, call: &Value) {
     if path.is_empty() {
         return;
     }
-    let Ok(path) = session.tools.workspace.resolve(path) else {
+    // A selected root names the file even before its first use opens it; this only records identity.
+    let resolved = match args.get("workspace") {
+        None => session.tools.workspace.resolve(path),
+        Some(selector) => {
+            let Ok(root) = std::fs::canonicalize(string(selector)) else {
+                return;
+            };
+            crate::workspace::Workspace::tool_free(root).resolve(path)
+        }
+    };
+    let Ok(path) = resolved else {
         return;
     };
     let path = crate::workspace::missing_path(&path);
@@ -86,10 +96,10 @@ fn digest(session: &Session, path: &str) -> String {
         return String::new();
     }
     let path = Path::new(path);
-    if !path.starts_with(&session.tools.workspace.root) {
+    let Some(workspace) = session.tools.containing(path) else {
         return String::new();
-    }
-    let Ok(checked) = session.tools.workspace.resolve(&path.to_string_lossy()) else {
+    };
+    let Ok(checked) = workspace.resolve(&path.to_string_lossy()) else {
         return String::new();
     };
     let checked = match checked.canonicalize() {
@@ -97,7 +107,7 @@ fn digest(session: &Session, path: &str) -> String {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return "missing".into(),
         Err(_) => return String::new(),
     };
-    if !checked.starts_with(&session.tools.workspace.root) {
+    if !checked.starts_with(&workspace.root) {
         return String::new();
     }
     use std::os::unix::fs::OpenOptionsExt;

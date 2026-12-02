@@ -1169,6 +1169,11 @@ fn recover_interrupted(session: &mut crate::runtime::Session) -> String {
         } else {
             ("not_executed", "recovery: call was not executed", "none")
         };
+        // A call that selected another root is attributed to the root it named.
+        let workspace = serde_json::from_str::<Value>(call["arguments"].as_str().unwrap_or(""))
+            .ok()
+            .and_then(|args| args["workspace"].as_str().map(|root| json!(root)))
+            .unwrap_or_else(|| workspace.clone());
         session.history.push(json!({"kind":"tool","tool":{"call_id":call["call_id"],"name":call["name"],"outcome":{"workspace":workspace,"ok":false,"code":code,"message":message,"data":null,"truncated":false,"effect":effect}}}));
     }
     let pending = !session.state["pending_submission"].is_null();
@@ -1267,6 +1272,35 @@ mod tests {
         assert_eq!(
             private(&root.path().join("missing"), false).unwrap_err(),
             "inspect session directory: path does not exist"
+        );
+    }
+
+    #[test]
+    fn interrupted_calls_are_attributed_to_the_root_they_selected() {
+        let root = tempfile::tempdir().unwrap();
+        let launch = root.path().canonicalize().unwrap();
+        let other = launch.join("other");
+        let config = json!({"workspace":launch,"provider":"openai","model":"gpt-6.1-sol","checkpoint_enabled":false});
+        let mut source = crate::runtime::Session::new(config.clone()).unwrap();
+        let selected = json!({"argv":["make"],"cwd":".","workspace":other}).to_string();
+        source.history = vec![json!({"kind":"assistant","assistant":{"blocks":[
+            {"kind":"tool_call","call":{"call_id":"flight","name":"exec","arguments":selected}},
+            {"kind":"tool_call","call":{"call_id":"queued","name":"read_file","arguments":r#"{"path":"x.txt"}"#}}
+        ]}})];
+        source.state["seen_calls"] = json!({"flight":true,"queued":true});
+        let cp = state(&source, "tool", "flight");
+        let id = cp["id"].as_str().unwrap();
+        let restored = restored(id, parse(id, &envelope(&cp).unwrap()).unwrap());
+        let mut session = crate::runtime::Session::new(config).unwrap();
+        session.history = restored["history"].as_array().unwrap().clone();
+        session.state = restored["state"].clone();
+        recover(&mut session).unwrap();
+        let flight = &session.history[1]["tool"]["outcome"];
+        assert_eq!(flight["code"], "recovery_effect_unknown");
+        assert_eq!(flight["workspace"], json!(other));
+        assert_eq!(
+            session.history[2]["tool"]["outcome"]["workspace"],
+            json!(launch)
         );
     }
 

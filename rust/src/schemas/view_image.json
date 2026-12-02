@@ -1,7 +1,8 @@
 {
   "type": "object",
   "properties": {
-    "path": {"type": "string", "description": "Workspace-relative PNG, JPEG, or still WebP file."}
+    "path": {"type": "string", "description": "Workspace-relative PNG, JPEG, or still WebP file."},
+    "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
   "required": ["path"],
   "additionalProperties": false

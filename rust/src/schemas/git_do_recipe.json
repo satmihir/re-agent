@@ -8,7 +8,8 @@
     "branch": {"type": "string", "description": "Branch name to create, when the outcome creates one."},
     "pr": {"type": "integer", "minimum": 1, "description": "Pull request number, when the outcome names one."},
     "commit": {"type": "string", "description": "Commit to revert, as a hash or ref."},
-    "paths": {"type": "array", "items": {"type": "string"}, "description": "For commit, commit_push, ship_pr, follow_up_pr and amend: name exactly what to commit when the tree has unrelated changes; workspace-relative files or directories."}
+    "paths": {"type": "array", "items": {"type": "string"}, "description": "For commit, commit_push, ship_pr, follow_up_pr and amend: name exactly what to commit when the tree has unrelated changes; workspace-relative files or directories."},
+    "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
   "required": ["recipe"],
   "additionalProperties": false
