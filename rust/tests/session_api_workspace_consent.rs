@@ -1669,6 +1669,8 @@ fn launch_grants_are_validated_exact_paths_and_need_a_session_with_tools() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     let future = base.join("future");
+    let script = base.join("script.json");
+    std::fs::write(&script, json!([text("unused")]).to_string()).unwrap();
     for (grants, tool_free, accepted) in [
         (vec![PathBuf::from("relative")], false, false),
         (vec![base.join("missing/child")], false, false),
@@ -1680,7 +1682,7 @@ fn launch_grants_are_validated_exact_paths_and_need_a_session_with_tools() {
             workspace: base.clone(),
             allow_workspaces: grants.clone(),
             tool_free,
-            checkpoint: false,
+            scripted: Some(script.clone()),
             agents: false,
             ..Default::default()
         });
@@ -1692,7 +1694,7 @@ fn launch_grants_are_validated_exact_paths_and_need_a_session_with_tools() {
                 api.close().unwrap();
             }
             Err(error) => {
-                assert!(!accepted, "{grants:?}");
+                assert!(!accepted, "{grants:?}: {error:?}");
                 assert_eq!(error.code, "invalid_argument", "{grants:?}");
             }
         }
