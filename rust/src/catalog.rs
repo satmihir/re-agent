@@ -292,7 +292,7 @@ pub fn render_models(current: &str, available: &Value) -> String {
         missing.push("OPENAI_API_KEY");
     }
     if needed[1] {
-        missing.push("ANTHROPIC_API_KEY");
+        missing.push("ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN)");
     }
     if needed[2] {
         missing.push("GEMINI_API_KEY");

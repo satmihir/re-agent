@@ -181,6 +181,19 @@ URL; displayed/traced endpoint passwords are masked. Treat overrides as trusted
 destinations: they receive their provider's credentials. Redirects are not
 followed.
 
+Anthropic accepts one of two credentials. `ANTHROPIC_API_KEY` is sent as
+`x-api-key`; `ANTHROPIC_AUTH_TOKEN` is sent as `Authorization: Bearer` for
+gateways that expect a bearer token. Each request carries exactly one of the
+two headers, and the token is redacted from traces like a key. An empty value
+counts as unset. Setting both is an error when a live Anthropic model is
+selected (at startup, on a model switch or for an agent); OpenAI, Gemini and
+offline (`--scripted`, `--show-context`) runs ignore the pair. Point
+`REAGENT_ANTHROPIC_BASE_URL` at the gateway's Messages API prefix, the URL that
+`/messages` completes: unlike tools that append `/v1/messages` themselves, it
+normally ends in `/v1`. Whether a given gateway accepts re:agent's requests,
+including its `anthropic-beta` headers, depends on that gateway; re:agent
+does not test any.
+
 `API_PROXY_URL` remains a **full OpenAI endpoint**, not a base URL. Together
 with `API_PROXY_PROVIDER=openai`, it takes precedence over the OpenAI base URL,
 uses streaming, and receives no provider API key. It does not reroute Anthropic,

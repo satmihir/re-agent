@@ -416,16 +416,45 @@ mod tests {
         assert_eq!(outcome.record["signal"], "terminated");
     }
 
+    // The child test owns its whole environment, so no other test sees the secrets it sets.
     #[test]
-    fn shell_does_not_inherit_credentials_and_noisy_output_is_bounded() {
-        let outcome = run(
-            "/tmp",
-            b"printf '%s' \"${OPENAI_API_KEY-unset}\"",
-            &mut Vec::new(),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-        assert_eq!(outcome.record["output"], "unset");
+    fn shell_does_not_inherit_credentials() {
+        if std::env::var_os("REAGENT_SHELL_ENV_TEST").is_some() {
+            let outcome = run(
+                "/tmp",
+                b"printf '%s,' \"${OPENAI_API_KEY-unset}\" \"${ANTHROPIC_API_KEY-unset}\" \"${ANTHROPIC_AUTH_TOKEN-unset}\"",
+                &mut Vec::new(),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert_eq!(outcome.record["output"], "unset,unset,unset,");
+            return;
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "user_shell::tests::shell_does_not_inherit_credentials",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env("REAGENT_SHELL_ENV_TEST", "1")
+            .env("PATH", "/usr/bin:/bin")
+            .env("OPENAI_API_KEY", "must-not-pass")
+            .env("ANTHROPIC_API_KEY", "must-not-pass")
+            .env("ANTHROPIC_AUTH_TOKEN", "must-not-pass")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    #[test]
+    fn noisy_shell_output_is_bounded() {
         let outcome = run(
             "/tmp",
             b"head -c 100000 /dev/zero",

@@ -542,7 +542,10 @@ fn streamed_credentials_are_rejected_before_acceptance_or_trace_body_recording()
             .env(CHILD, if anthropic {"anthropic"} else {"openai"})
             .env("REAGENT_TEST_CREDENTIAL_EXPECT_ALLOWED", (scenario >= 7).to_string())
             .env("REAGENT_TEST_CREDENTIAL_PARTIAL_USAGE", (scenario == 3).to_string())
-            .env(if anthropic {"ANTHROPIC_API_KEY"} else {"OPENAI_API_KEY"}, "fixture-split-credential-7431")
+            // Odd Anthropic scenarios carry the credential as a gateway bearer token.
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN")
+            .env(if !anthropic {"OPENAI_API_KEY"} else if scenario % 2 == 1 {"ANTHROPIC_AUTH_TOKEN"} else {"ANTHROPIC_API_KEY"}, "fixture-split-credential-7431")
             .env(if anthropic {"REAGENT_ANTHROPIC_BASE_URL"} else {"REAGENT_OPENAI_BASE_URL"}, endpoint)
             .output().unwrap();
         server.join().unwrap();
@@ -652,6 +655,7 @@ fn anthropic_stream_failures_keep_usage_and_never_accept_truncated_tools() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "provider::wire_tests::anthropic_stream_failures_keep_usage_and_never_accept_truncated_tools", "--nocapture"])
             .env(CHILD, scenario)
+            .env_remove("ANTHROPIC_AUTH_TOKEN")
             .env("ANTHROPIC_API_KEY", "fixture-anthropic-key")
             .env("REAGENT_ANTHROPIC_BASE_URL", endpoint)
             .output().unwrap();

@@ -505,20 +505,17 @@ pub(crate) fn token_until(
 
 /// Builds authentication headers for the configured provider or ChatGPT connection.
 pub fn headers(config: &Value, _request: &Value) -> Result<reqwest::header::HeaderMap, String> {
-    let bearer = if text(config, "provider") == "openai" && text(config, "auth_mode") == "chatgpt" {
-        token(false, "")?
-    } else {
-        let variable = match text(config, "provider") {
-            "anthropic" => "ANTHROPIC_API_KEY",
-            "gemini" => "GEMINI_API_KEY",
-            "openai" => "OPENAI_API_KEY",
-            _ => return Err("unsupported authentication provider".into()),
+    let (variable, bearer) =
+        if text(config, "provider") == "openai" && text(config, "auth_mode") == "chatgpt" {
+            ("", token(false, "")?)
+        } else {
+            crate::provider::credential(text(config, "provider"))?
         };
-        std::env::var(variable).unwrap_or_default()
-    };
     let mut headers = reqwest::header::HeaderMap::new();
     if !bearer.is_empty() {
-        if matches!(text(config, "provider"), "anthropic" | "gemini") {
+        if variable != "ANTHROPIC_AUTH_TOKEN"
+            && matches!(text(config, "provider"), "anthropic" | "gemini")
+        {
             headers.insert(
                 if text(config, "provider") == "gemini" {
                     "x-goog-api-key"
