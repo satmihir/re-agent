@@ -20,9 +20,13 @@ build:
 	cd rust && $(CARGO) build --release --locked
 	install rust/target/release/reagent reagent
 
+# In-process tests read the real environment, so a developer's credential commands would run inside them.
+CREDENTIAL_COMMANDS = REAGENT_OPENAI_API_KEY_COMMAND REAGENT_ANTHROPIC_API_KEY_COMMAND \
+	REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND REAGENT_GEMINI_API_KEY_COMMAND
+
 check:
 	cd rust && $(CARGO) fmt --check
-	cd rust && $(CARGO) test --locked
+	cd rust && env $(addprefix -u ,$(CREDENTIAL_COMMANDS)) $(CARGO) test --locked
 
 # Loads ./.env first, otherwise the main checkout's .env in a linked worktree.
 # Only the path is printed, never the keys. A partial .env runs what it can;
