@@ -422,12 +422,12 @@ mod tests {
         if std::env::var_os("REAGENT_SHELL_ENV_TEST").is_some() {
             let outcome = run(
                 "/tmp",
-                b"printf '%s,' \"${OPENAI_API_KEY-unset}\" \"${ANTHROPIC_API_KEY-unset}\" \"${ANTHROPIC_AUTH_TOKEN-unset}\"",
+                b"printf '%s,' \"${OPENAI_API_KEY-unset}\" \"${ANTHROPIC_API_KEY-unset}\" \"${ANTHROPIC_AUTH_TOKEN-unset}\" \"${REAGENT_ANTHROPIC_API_KEY_COMMAND-unset}\"",
                 &mut Vec::new(),
                 &AtomicBool::new(false),
             )
             .unwrap();
-            assert_eq!(outcome.record["output"], "unset,unset,unset,");
+            assert_eq!(outcome.record["output"], "unset,unset,unset,unset,");
             return;
         }
         let output = Command::new(std::env::current_exe().unwrap())
@@ -442,6 +442,7 @@ mod tests {
             .env("OPENAI_API_KEY", "must-not-pass")
             .env("ANTHROPIC_API_KEY", "must-not-pass")
             .env("ANTHROPIC_AUTH_TOKEN", "must-not-pass")
+            .env("REAGENT_ANTHROPIC_API_KEY_COMMAND", "printf must-not-pass")
             .output()
             .unwrap();
         assert!(

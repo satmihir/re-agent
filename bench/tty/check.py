@@ -2058,8 +2058,10 @@ class Session:
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", self.rows, self.cols, 0, 0))
             env = dict(os.environ, TERM="xterm-256color")
             env.pop("NO_COLOR", None)
-            # An ambient gateway token would conflict with the fixture keys scenarios set.
-            env.pop("ANTHROPIC_AUTH_TOKEN", None)
+            # Ambient gateway credentials would conflict with the fixture keys scenarios set.
+            for name in ("ANTHROPIC_AUTH_TOKEN", "REAGENT_OPENAI_API_KEY_COMMAND", "REAGENT_ANTHROPIC_API_KEY_COMMAND",
+                         "REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND", "REAGENT_GEMINI_API_KEY_COMMAND"):
+                env.pop(name, None)
             env.update(extra_env or {})
             env.update(HOME=self.home, XDG_CACHE_HOME=os.path.join(self.home, ".cache"),
                        XDG_CONFIG_HOME=os.path.join(self.home, ".config"))
@@ -2643,7 +2645,8 @@ def run(binary, name, scenario, workspace):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StartupHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         extra_env.update(API_PROXY_PROVIDER="openai", API_PROXY_URL=f"http://127.0.0.1:{server.server_port}/v1/responses",
-                         OPENAI_API_KEY="", ANTHROPIC_API_KEY="", ANTHROPIC_AUTH_TOKEN="", TYPESAFE_API_KEY="", REAGENT_MODEL="gpt-6.1-sol",
+                         OPENAI_API_KEY="", ANTHROPIC_API_KEY="", ANTHROPIC_AUTH_TOKEN="", REAGENT_OPENAI_API_KEY_COMMAND="",
+                         REAGENT_ANTHROPIC_API_KEY_COMMAND="", REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND="", TYPESAFE_API_KEY="", REAGENT_MODEL="gpt-6.1-sol",
                          REAGENT_OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                          REAGENT_ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                          REAGENT_CONTEXT_WINDOW_TOKENS="", REAGENT_CONTEXT_GC_AGE_STEPS="", REAGENT_CONTEXT_GC_CONSOLIDATE="")
