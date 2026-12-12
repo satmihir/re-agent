@@ -1809,6 +1809,7 @@ mod environment_tests {
             .env("OPENAI_API_KEY", "must-not-pass")
             .env("ANTHROPIC_API_KEY", "must-not-pass")
             .env("ANTHROPIC_AUTH_TOKEN", "must-not-pass")
+            .env("REAGENT_ANTHROPIC_API_KEY_COMMAND", "printf must-not-pass")
             .env("REAGENT_HIDDEN", "must-not-pass")
             .output()
             .unwrap();

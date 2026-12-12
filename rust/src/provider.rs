@@ -77,6 +77,7 @@ pub fn validate_environment() -> Result<(), String> {
         "REAGENT_RESPONSE_HEADER_TIMEOUT",
         "REAGENT_RESPONSE_IDLE_TIMEOUT",
         "REAGENT_WORKSPACE_GIT_TIMEOUT",
+        "REAGENT_KEY_COMMAND_TIMEOUT",
     ] {
         crate::transport::timeout(name, 1)?;
     }
@@ -113,23 +114,33 @@ pub(crate) fn openai_auth_mode(config: &Value) -> Result<&'static str, String> {
     Ok("key")
 }
 
-/// Names the environment variable that authenticates `provider`, with its value; empty means none.
+/// Names the one environment variable that authenticates `provider`, with its value; empty means none.
+/// For a `_COMMAND` variable the value is the command that prints the credential.
 pub(crate) fn credential(provider: &str) -> Result<(&'static str, String), String> {
-    let read = |name: &'static str| (name, std::env::var(name).unwrap_or_default());
-    match provider {
-        "openai" => Ok(read("OPENAI_API_KEY")),
-        "gemini" => Ok(read("GEMINI_API_KEY")),
-        "anthropic" => {
-            // ANTHROPIC_AUTH_TOKEN is the bearer credential many Anthropic-compatible gateways expect.
-            let key = read("ANTHROPIC_API_KEY");
-            let token = read("ANTHROPIC_AUTH_TOKEN");
-            match (key.1.is_empty(), token.1.is_empty()) {
-                (false, false) => Err("ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are both set; unset one (an empty value counts as unset)".into()),
-                (true, false) => Ok(token),
-                _ => Ok(key),
-            }
-        }
-        _ => Err("unsupported HTTP provider".into()),
+    // ANTHROPIC_AUTH_TOKEN is the bearer credential many Anthropic-compatible gateways expect.
+    let sources: &[&'static str] = match provider {
+        "openai" => &["OPENAI_API_KEY", "REAGENT_OPENAI_API_KEY_COMMAND"],
+        "gemini" => &["GEMINI_API_KEY", "REAGENT_GEMINI_API_KEY_COMMAND"],
+        "anthropic" => &[
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "REAGENT_ANTHROPIC_API_KEY_COMMAND",
+            "REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND",
+        ],
+        _ => return Err("unsupported HTTP provider".into()),
+    };
+    let set: Vec<_> = sources
+        .iter()
+        .map(|name| (*name, std::env::var(name).unwrap_or_default()))
+        .filter(|(_, value)| !value.is_empty())
+        .collect();
+    match set.as_slice() {
+        [] => Ok((sources[0], String::new())),
+        [one] => Ok(one.clone()),
+        [first, second, ..] => Err(format!(
+            "{} and {} are both set; unset one (an empty value counts as unset)",
+            first.0, second.0
+        )),
     }
 }
 
@@ -137,7 +148,7 @@ pub(crate) fn credential(provider: &str) -> Result<(&'static str, String), Strin
 pub(crate) fn has_credential(provider: &str) -> bool {
     match credential(provider) {
         Ok((_, value)) => !value.is_empty(),
-        Err(_) => provider == "anthropic",
+        Err(_) => matches!(provider, "openai" | "anthropic" | "gemini"),
     }
 }
 

@@ -11,6 +11,7 @@ pub mod cli;
 pub mod compact;
 pub mod context;
 pub mod context_gc;
+pub(crate) mod credential_command;
 pub mod errors;
 mod file_diff;
 pub(crate) mod friction;

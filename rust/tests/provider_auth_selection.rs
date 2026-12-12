@@ -138,6 +138,143 @@ fn conflicting_anthropic_credentials_do_not_touch_openai_runs() {
     assert!(!headers.contains("gateway-token"), "{headers}");
 }
 
+// Each run prints `fresh-token-N` for its Nth run, counting runs in the directory it is given.
+fn credential_helper(directory: &Path) -> String {
+    let script = directory.join("helper.sh");
+    std::fs::write(
+        &script,
+        "n=$(cat \"$1/count\" 2>/dev/null || echo 0)\nn=$((n + 1))\necho \"$n\" > \"$1/count\"\nprintf ' fresh-token-%s\\n' \"$n\"\n",
+    )
+    .unwrap();
+    format!("/bin/sh '{}' '{}'", script.display(), directory.display())
+}
+
+fn helper_runs(directory: &Path) -> String {
+    std::fs::read_to_string(directory.join("count"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn credential_commands_refresh_once_after_a_401_and_send_like_their_variable() {
+    for (variable, header, replaced) in [
+        (
+            "REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND",
+            "authorization: bearer",
+            "ANTHROPIC_API_KEY",
+        ),
+        (
+            "REAGENT_ANTHROPIC_API_KEY_COMMAND",
+            "x-api-key:",
+            "ANTHROPIC_API_KEY",
+        ),
+        (
+            "REAGENT_OPENAI_API_KEY_COMMAND",
+            "authorization: bearer",
+            "OPENAI_API_KEY",
+        ),
+    ] {
+        let anthropic = variable.contains("ANTHROPIC");
+        for rejections in [1, 2] {
+            let case = format!("{variable}, rejections={rejections}");
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let mut seen = Vec::new();
+                for index in 0..2 {
+                    let (mut stream, headers, _) = request(&listener);
+                    seen.push(headers);
+                    if index < rejections {
+                        let body = json!({"type":"error","error":{"type":"authentication_error","message":format!("expired fresh-token-{}", index + 1)}}).to_string();
+                        write!(stream, "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                    } else {
+                        respond(&mut stream, anthropic, None);
+                    }
+                }
+                (seen, listener)
+            });
+            let trace = root.join("events.jsonl");
+            let output = command(&root, &endpoint, model(anthropic), &trace)
+                .env_remove(replaced)
+                .env(variable, credential_helper(&root))
+                .arg("hello")
+                .output()
+                .unwrap();
+            let (seen, listener) = server.join().unwrap();
+            // The process has exited, so a third request would already be waiting.
+            assert!(
+                listener.accept().is_err(),
+                "{case}: a third request was sent"
+            );
+            for (index, headers) in seen.iter().enumerate() {
+                let expected = format!("{header} fresh-token-{}\r\n", index + 1);
+                assert!(headers.contains(&expected), "{case}: {headers}");
+                assert_eq!(
+                    headers.matches("x-api-key:").count()
+                        + headers.matches("authorization:").count(),
+                    1,
+                    "{case}: {headers}"
+                );
+            }
+            assert_eq!(helper_runs(&root), "2", "{case}");
+            assert_eq!(output.status.success(), rejections == 1, "{case}");
+            let printed = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
+            assert!(
+                !String::from_utf8_lossy(&printed).contains("fresh-token-"),
+                "{case}"
+            );
+            let trace = std::fs::read_to_string(&trace).unwrap();
+            assert!(!trace.contains("fresh-token-"), "{case}");
+            assert!(trace.contains("expired [redacted]"), "{case}: {trace}");
+        }
+    }
+}
+
+#[test]
+fn agents_in_one_process_share_one_credential_command_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for index in 0..3 {
+            let (mut stream, headers, _) = request(&listener);
+            seen.push(headers);
+            respond(&mut stream, true, (index == 0).then_some(model(true)));
+        }
+        seen
+    });
+    let trace = root.join("events.jsonl");
+    let output = command(&root, &endpoint, model(true), &trace)
+        .env_remove("ANTHROPIC_API_KEY")
+        .env(
+            "REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND",
+            credential_helper(&root),
+        )
+        .arg("hello")
+        .output()
+        .unwrap();
+    let seen = server.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for headers in seen {
+        assert!(
+            headers.contains("authorization: bearer fresh-token-1\r\n"),
+            "{headers}"
+        );
+    }
+    assert_eq!(helper_runs(&root), "1");
+}
+
 #[test]
 fn cross_provider_children_select_their_own_credentials() {
     for root_anthropic in [false, true] {
