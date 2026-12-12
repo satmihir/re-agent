@@ -288,13 +288,10 @@ impl Transport {
         self.retry_usage = usage_zero(true);
         self.sent_attempts = 0;
         self.reported_retries = 0;
-        let mut secrets = vec![std::env::var(match provider.as_str() {
-            "anthropic" => "ANTHROPIC_API_KEY",
-            "gemini" => "GEMINI_API_KEY",
-            "openai" => "OPENAI_API_KEY",
-            _ => return Err(error("provider_error", "unsupported HTTP provider")),
-        })
-        .unwrap_or_default()];
+        let (variable, credential) =
+            crate::provider::credential(&provider).map_err(|m| error("provider_error", &m))?;
+        let bearer = variable == "ANTHROPIC_AUTH_TOKEN";
+        let mut secrets = vec![credential];
         if chatgpt {
             merge_secrets(&mut secrets, crate::auth::secrets());
         }
@@ -345,9 +342,12 @@ impl Transport {
                     .header("Content-Type", "application/json")
                     .body(bytes.clone());
                 if provider == "anthropic" {
-                    req = req
-                        .header("x-api-key", &token)
-                        .header("anthropic-version", "2023-06-01");
+                    req = if bearer {
+                        req.bearer_auth(&token)
+                    } else {
+                        req.header("x-api-key", &token)
+                    };
+                    req = req.header("anthropic-version", "2023-06-01");
                     let mut betas = Vec::new();
                     if body["thinking"]["block_binding"].is_object() {
                         betas.push("thinking-binding-controls-2026-08-01");

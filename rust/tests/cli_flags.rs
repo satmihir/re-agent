@@ -22,7 +22,10 @@ fn missing_credentials_print_the_offline_advice_once() {
                 "openai",
                 "OPENAI_API_KEY is not set; run reagent login to use your ChatGPT plan",
             ),
-            ("anthropic", "ANTHROPIC_API_KEY is not set"),
+            (
+                "anthropic",
+                "ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is not set",
+            ),
         ] {
             let root = tempfile::tempdir().unwrap();
             let mut command = reagent(root.path());
@@ -36,6 +39,55 @@ fn missing_credentials_print_the_offline_advice_once() {
             assert_eq!(
                 String::from_utf8(output.stderr).unwrap(),
                 format!("error: {message}; use --scripted or --show-context to work offline\n")
+            );
+        }
+    }
+}
+
+#[test]
+fn conflicting_anthropic_credentials_stop_only_live_anthropic_runs() {
+    let conflict = "error: ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are both set; unset one (an empty value counts as unset)\n";
+    let missing = "error: ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is not set; use --scripted or --show-context to work offline\n";
+    for (key, token, expected) in [
+        ("anthropic-key", "gateway-token", Some(conflict)),
+        ("", "", Some(missing)),
+        ("anthropic-key", "gateway-token", None),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("responses.json");
+        std::fs::write(
+            &script,
+            r#"[{"blocks":[{"kind":"text","text":"offline reply"}]}]"#,
+        )
+        .unwrap();
+        let live = || {
+            let mut command = reagent(root.path());
+            command
+                .env("ANTHROPIC_API_KEY", key)
+                .env("ANTHROPIC_AUTH_TOKEN", token)
+                // Unroutable, so a run that passed credential checks cannot reach a provider.
+                .env("REAGENT_ANTHROPIC_BASE_URL", "http://127.0.0.1:9/v1");
+            command
+        };
+        if let Some(expected) = expected {
+            let output = live()
+                .args(["run", "--provider", "anthropic", "task"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert_eq!(String::from_utf8_lossy(&output.stderr), expected);
+            continue;
+        }
+        let offline = [
+            vec!["--show-context", "--provider", "anthropic"],
+            vec!["--scripted", script.to_str().unwrap()],
+        ];
+        for flags in offline {
+            let output = live().arg("run").args(&flags).arg("task").output().unwrap();
+            assert!(
+                output.status.success(),
+                "{flags:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
             );
         }
     }

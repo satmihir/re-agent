@@ -11,12 +11,10 @@ fn enabled(value: &Value, key: &str) -> bool {
     value[key].as_bool().unwrap_or(false)
 }
 fn available(session: &Session, provider: &str) -> bool {
-    let key = match provider {
-        "anthropic" => "ANTHROPIC_API_KEY",
-        "openai" => "OPENAI_API_KEY",
-        _ => return false,
-    };
-    !std::env::var(key).unwrap_or_default().is_empty()
+    if !matches!(provider, "anthropic" | "openai") {
+        return false;
+    }
+    provider::has_credential(provider)
         || (provider == "openai"
             && (!std::env::var("API_PROXY_URL")
                 .unwrap_or_default()

@@ -32,6 +32,113 @@ fn proxy_and_anthropic_do_not_use_saved_chatgpt_credentials() {
 }
 
 #[test]
+fn anthropic_sends_exactly_one_auth_header_and_redacts_an_echoed_credential() {
+    // None leaves a variable unset; an empty value must count as unset too.
+    for (key, token, header) in [
+        (Some("anthropic-key"), None, "x-api-key: anthropic-key"),
+        (Some("anthropic-key"), Some(""), "x-api-key: anthropic-key"),
+        (
+            None,
+            Some("gateway-token"),
+            "authorization: bearer gateway-token",
+        ),
+        (
+            Some(""),
+            Some("gateway-token"),
+            "authorization: bearer gateway-token",
+        ),
+    ] {
+        let secret = key.filter(|k| !k.is_empty()).or(token).unwrap();
+        for echo in [false, true] {
+            let case = format!("key={key:?}, token={token:?}, echo={echo}");
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, headers, _) = request(&listener);
+                if echo {
+                    let body = json!({"type":"error","error":{"type":"authentication_error","message":format!("rejected credential {secret}")}}).to_string();
+                    write!(stream, "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                } else {
+                    respond(&mut stream, true, None);
+                }
+                headers
+            });
+            let trace = root.join("events.jsonl");
+            let mut command = command(&root, &endpoint, model(true), &trace);
+            command.env_remove("ANTHROPIC_API_KEY");
+            if let Some(key) = key {
+                command.env("ANTHROPIC_API_KEY", key);
+            }
+            if let Some(token) = token {
+                command.env("ANTHROPIC_AUTH_TOKEN", token);
+            }
+            let output = command.arg("hello").output().unwrap();
+            let headers = server.join().unwrap();
+            assert!(
+                headers.contains(&format!("{header}\r\n")),
+                "{case}: {headers}"
+            );
+            assert_eq!(
+                headers.matches("x-api-key:").count() + headers.matches("authorization:").count(),
+                1,
+                "{case}: {headers}"
+            );
+            assert!(
+                headers.contains("anthropic-version: 2023-06-01\r\n"),
+                "{case}"
+            );
+            let trace = std::fs::read_to_string(&trace).unwrap();
+            let printed = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
+            assert!(
+                !String::from_utf8_lossy(&printed).contains(secret),
+                "{case}"
+            );
+            assert!(!trace.contains(secret), "{case}");
+            if echo {
+                assert!(!output.status.success(), "{case}");
+                assert!(
+                    trace.contains("rejected credential [redacted]"),
+                    "{case}: {trace}"
+                );
+            } else {
+                assert_eq!(output.stdout, b"ok\n", "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn conflicting_anthropic_credentials_do_not_touch_openai_runs() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, headers, body) = request(&listener);
+        respond(&mut stream, false, None);
+        (headers, body)
+    });
+    let trace = root.join("events.jsonl");
+    let output = command(&root, &endpoint, model(false), &trace)
+        .env("ANTHROPIC_AUTH_TOKEN", "gateway-token")
+        .arg("hello")
+        .output()
+        .unwrap();
+    let (headers, body) = server.join().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_request(&headers, &body, "key");
+    assert!(!headers.contains("gateway-token"), "{headers}");
+}
+
+#[test]
 fn cross_provider_children_select_their_own_credentials() {
     for root_anthropic in [false, true] {
         let directory = tempfile::tempdir().unwrap();

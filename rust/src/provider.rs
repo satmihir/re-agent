@@ -113,6 +113,34 @@ pub(crate) fn openai_auth_mode(config: &Value) -> Result<&'static str, String> {
     Ok("key")
 }
 
+/// Names the environment variable that authenticates `provider`, with its value; empty means none.
+pub(crate) fn credential(provider: &str) -> Result<(&'static str, String), String> {
+    let read = |name: &'static str| (name, std::env::var(name).unwrap_or_default());
+    match provider {
+        "openai" => Ok(read("OPENAI_API_KEY")),
+        "gemini" => Ok(read("GEMINI_API_KEY")),
+        "anthropic" => {
+            // ANTHROPIC_AUTH_TOKEN is the bearer credential many Anthropic-compatible gateways expect.
+            let key = read("ANTHROPIC_API_KEY");
+            let token = read("ANTHROPIC_AUTH_TOKEN");
+            match (key.1.is_empty(), token.1.is_empty()) {
+                (false, false) => Err("ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are both set; unset one (an empty value counts as unset)".into()),
+                (true, false) => Ok(token),
+                _ => Ok(key),
+            }
+        }
+        _ => Err("unsupported HTTP provider".into()),
+    }
+}
+
+/// Reports whether a credential for `provider` is present; a conflict counts, so it surfaces on selection.
+pub(crate) fn has_credential(provider: &str) -> bool {
+    match credential(provider) {
+        Ok((_, value)) => !value.is_empty(),
+        Err(_) => provider == "anthropic",
+    }
+}
+
 /// Infers the provider from the supported model name prefixes.
 pub(crate) fn infer_provider(model: &str) -> &'static str {
     if model.starts_with("claude-") {
@@ -229,15 +257,15 @@ pub fn configure(config: &mut Value) -> Result<(), String> {
         mode
     });
     if !scripted && !preview && !proxied && s(config, "auth_mode") != "chatgpt" {
-        let variable = match provider.as_str() {
-            "anthropic" => "ANTHROPIC_API_KEY",
-            "gemini" => "GEMINI_API_KEY",
-            _ => "OPENAI_API_KEY",
-        };
-        if std::env::var(variable).unwrap_or_default().is_empty() {
+        let (variable, value) = credential(&provider)?;
+        if value.is_empty() {
             return Err(format!(
                 "{} is not set{}; use --scripted or --show-context to work offline",
-                variable,
+                if provider == "anthropic" {
+                    "ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN"
+                } else {
+                    variable
+                },
                 if provider == "openai" {
                     "; run reagent login to use your ChatGPT plan"
                 } else {

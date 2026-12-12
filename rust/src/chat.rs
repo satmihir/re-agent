@@ -545,7 +545,7 @@ impl Chat {
             self.say("a scripted run replays recorded responses, so it has no model to choose");
             return Ok(());
         }
-        let available = json!({"openai":!std::env::var("OPENAI_API_KEY").unwrap_or_default().is_empty() || matches!(snapshot.auth_mode.as_str(), "proxy" | "chatgpt"), "anthropic":!std::env::var("ANTHROPIC_API_KEY").unwrap_or_default().is_empty(), "gemini":!std::env::var("GEMINI_API_KEY").unwrap_or_default().is_empty()});
+        let available = json!({"openai":crate::provider::has_credential("openai") || matches!(snapshot.auth_mode.as_str(), "proxy" | "chatgpt"), "anthropic":crate::provider::has_credential("anthropic"), "gemini":crate::provider::has_credential("gemini")});
         let (id, history) = if arg.is_empty() {
             let catalog = crate::catalog::models();
             let models = catalog.as_array().unwrap();
@@ -561,7 +561,7 @@ impl Chat {
                             "needs {}  {}",
                             match text(model, "provider") {
                                 "gemini" => "GEMINI_API_KEY",
-                                "anthropic" => "ANTHROPIC_API_KEY",
+                                "anthropic" => "ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN",
                                 _ => "OPENAI_API_KEY",
                             },
                             text(model, "note")
