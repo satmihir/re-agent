@@ -88,7 +88,8 @@ fn submit(
             "Image request exceeds prompt or reference limits",
         ));
     }
-    let (route, content_type, body) = request_body(prompt, references)?;
+    let model = format!("{}{MODEL}", crate::provider::model_prefix("openai"));
+    let (route, content_type, body) = request_body(&model, prompt, references)?;
     let endpoint = format!("{}/images/{route}", endpoint.as_str().trim_end_matches('/'));
     let mut client = transport::client().map_err(|_| {
         crate::tools::fail(
@@ -138,6 +139,7 @@ fn submit(
 }
 
 fn request_body(
+    model: &str,
     prompt: &str,
     references: &[Prepared],
 ) -> Result<(&'static str, String, Vec<u8>), Value> {
@@ -146,13 +148,13 @@ fn request_body(
     // GPT image models return b64_json; response_format is a retired-model option.
     if references.is_empty() {
         return Ok(("generations", "application/json".into(), serde_json::to_vec(&json!({
-            "model":MODEL,"prompt":prompt,"n":1,"quality":"auto","size":"auto","output_format":"png"
+            "model":model,"prompt":prompt,"n":1,"quality":"auto","size":"auto","output_format":"png"
         })).unwrap()));
     }
     let boundary = format!("reagent-image-{}", crate::types::new_id());
     let mut bytes = Vec::new();
     for (name, value) in [
-        ("model", MODEL),
+        ("model", model),
         ("prompt", prompt),
         ("n", "1"),
         ("quality", "auto"),

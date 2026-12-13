@@ -396,6 +396,7 @@ mod tests {
             .env("HOME", home.path())
             .env("XDG_CACHE_HOME", home.path().join("cache"))
             .env("OPENAI_API_KEY", "fixture-image-key")
+            .env_remove("REAGENT_OPENAI_MODEL_PREFIX")
             .env("API_PROXY_URL", "http://127.0.0.1:1/must-not-be-used")
             .env("REAGENT_OPENAI_BASE_URL", "not-a-url")
             .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "3")
@@ -425,6 +426,10 @@ mod tests {
     #[test]
     fn generation_view_and_edit_keep_original_bytes_and_separate_auth() {
         isolated("workflow");
+    }
+    #[test]
+    fn a_gateway_model_prefix_reaches_only_the_images_request_body() {
+        isolated("prefix");
     }
     #[test]
     fn image_arguments_paths_and_regular_file_limits_fail_before_submission() {
@@ -864,6 +869,24 @@ mod tests {
                         assert!(!workspace_root.join("images/output.png").exists());
                     }
                 }
+            }
+            "prefix" => {
+                std::env::set_var("REAGENT_OPENAI_MODEL_PREFIX", "openai/");
+                let bytes = original.clone();
+                let serving = server(move |request| {
+                    let end = request
+                        .windows(4)
+                        .position(|value| value == b"\r\n\r\n")
+                        .unwrap()
+                        + 4;
+                    let body: Value = serde_json::from_slice(&request[end..]).unwrap();
+                    assert_eq!(body["model"], format!("openai/{}", image_generation::MODEL));
+                    response(200, &generated(&bytes))
+                });
+                let result = call(&mut ws, &config, args);
+                serving.join().unwrap();
+                assert_eq!(result["ok"], true, "{result}");
+                assert!(!result.to_string().contains("openai/"), "{result}");
             }
             "cancellation" => {
                 let listener = TcpListener::bind("127.0.0.1:0").unwrap();

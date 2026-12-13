@@ -152,6 +152,24 @@ pub(crate) fn has_credential(provider: &str) -> bool {
     }
 }
 
+/// Returns what a gateway at `provider`'s base URL expects before catalog model ids; empty means nothing.
+pub(crate) fn model_prefix(provider: &str) -> String {
+    std::env::var(match provider {
+        "openai" => "REAGENT_OPENAI_MODEL_PREFIX",
+        "anthropic" => "REAGENT_ANTHROPIC_MODEL_PREFIX",
+        _ => return String::new(),
+    })
+    .unwrap_or_default()
+}
+
+// ChatGPT plan and API_PROXY_URL requests do not go to the base URL, so they keep catalog ids.
+fn upstream_prefix(config: &Value) -> String {
+    if config["proxied"] == true || s(config, "auth_mode") == "chatgpt" {
+        return String::new();
+    }
+    model_prefix(s(config, "provider"))
+}
+
 /// Infers the provider from the supported model name prefixes.
 pub(crate) fn infer_provider(model: &str) -> &'static str {
     if model.starts_with("claude-") {
@@ -306,6 +324,11 @@ pub fn encode_request(config: &Value, request: &Value) -> Result<Value, String> 
         )?
     };
     body["stream"] = json!(true);
+    // Only the wire name changes: cache keys, history and settings keep the catalog id.
+    let prefix = upstream_prefix(config);
+    if !prefix.is_empty() {
+        body["model"] = json!(format!("{prefix}{}", s(&body, "model")));
+    }
     crate::openai::check_size(&body)?;
     Ok(body)
 }
@@ -556,6 +579,10 @@ impl Provider {
         };
         if let Ok(response) = &mut result {
             crate::suggest_reply::drop_if_disabled(request, response);
+            let prefix = upstream_prefix(&self.config);
+            if let Some(id) = s(response, "model").strip_prefix(prefix.as_str()) {
+                response["model"] = json!(id);
+            }
         }
         if isolated {
             let usage = match &mut result {

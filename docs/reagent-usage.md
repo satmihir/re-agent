@@ -214,6 +214,16 @@ never start the command. Gemini still sends its credential as
 value; Vertex AI is not supported. Tool and shell commands never see these
 variables or their output.
 
+Gateways often name catalog models differently, such as `openai/gpt-6.1-sol`.
+`REAGENT_OPENAI_MODEL_PREFIX` and `REAGENT_ANTHROPIC_MODEL_PREFIX` are put
+before the catalog id in the `model` field of requests to that provider's base
+URL, including OpenAI image generation. Nothing else changes: model selection,
+efforts, prices, prompt-cache keys, saved Sessions and the run's configured
+model keep the catalog id, and a response that echoes the prefixed name is
+recorded under the catalog id. Request bodies in traces show the name actually
+sent. ChatGPT plan and `API_PROXY_URL` requests do not use the base URL, so they
+never get a prefix; Gemini has none. Empty values mean no prefix.
+
 `API_PROXY_URL` remains a **full OpenAI endpoint**, not a base URL. Together
 with `API_PROXY_PROVIDER=openai`, it takes precedence over the OpenAI base URL,
 uses streaming, and receives no provider API key. It does not reroute Anthropic,

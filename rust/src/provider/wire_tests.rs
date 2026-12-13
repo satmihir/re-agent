@@ -737,3 +737,111 @@ fn many_tiny_anthropic_fragments_preserve_content_signatures_and_argument_bytes(
     assert_eq!(thinking["thinking"], "思".repeat(4096));
     assert_eq!(thinking["signature"], "/+".repeat(4096));
 }
+
+#[test]
+fn gateway_model_prefixes_change_only_the_wire_name_and_echoes_return_catalog_ids() {
+    const CHILD: &str = "REAGENT_TEST_MODEL_PREFIX_OUT";
+    let openai = json!({"model":"gpt-6.1-sol","instructions":"i","history":[{"kind":"user","user":{"text":"hello"}}]});
+    let anthropic = json!({"model":"claude-haiku-5-5","instructions":"i","history":[{"kind":"user","user":{"text":"hello"}}]});
+    if let Ok(out) = std::env::var(CHILD) {
+        let bodies: Vec<Value> = [
+            (json!({"provider":"openai","auth_mode":"key"}), &openai),
+            (json!({"provider":"openai","auth_mode":"chatgpt"}), &openai),
+            (
+                json!({"provider":"openai","auth_mode":"proxy","proxied":true}),
+                &openai,
+            ),
+            (
+                json!({"provider":"anthropic","auth_mode":"key"}),
+                &anthropic,
+            ),
+        ]
+        .iter()
+        .map(|(config, request)| encode_request(config, request).unwrap())
+        .collect();
+        std::fs::write(out, serde_json::to_vec(&bodies).unwrap()).unwrap();
+        for (name, request) in [("openai", &openai), ("anthropic", &anthropic)] {
+            let model = s(request, "model").to_owned();
+            // The gateway echoes whatever name it was sent.
+            let sent = format!("{}{model}", model_prefix(name));
+            let events = if name == "anthropic" {
+                vec![
+                    json!({"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":sent,"content":[],"usage":{"input_tokens":1}}}),
+                    json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}),
+                    json!({"type":"content_block_stop","index":0}),
+                    json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}),
+                    json!({"type":"message_stop"}),
+                ]
+            } else {
+                vec![
+                    json!({"type":"response.completed","response":{"id":"r","model":sent,"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}}),
+                ]
+            };
+            let body: String = events
+                .iter()
+                .map(|event| format!("data: {event}\n\n"))
+                .collect();
+            let (endpoint, server) = crate::transport::http::tests::server(move |mut stream| {
+                crate::transport::http::tests::request(&mut stream);
+                use std::io::Write;
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let base = if name == "anthropic" {
+                "REAGENT_ANTHROPIC_BASE_URL"
+            } else {
+                "REAGENT_OPENAI_BASE_URL"
+            };
+            std::env::set_var(base, format!("{endpoint}/v1"));
+            let mut provider = Provider::new(&json!({"provider":name,"auth_mode":"key"})).unwrap();
+            let response = provider.generate(request).unwrap();
+            server.join().unwrap();
+            assert_eq!(response["model"], model.as_str(), "{name}");
+            let started = provider
+                .drain_events()
+                .into_iter()
+                .find(|event| event["event"] == "api.attempt.started")
+                .unwrap();
+            let wire: Value =
+                serde_json::from_str(started["data"]["request_body"].as_str().unwrap()).unwrap();
+            assert_eq!(wire["model"], sent.as_str(), "{name}");
+        }
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let run = |prefixed: bool| -> Vec<Value> {
+        let out = directory.path().join(format!("bodies-{prefixed}.json"));
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "provider::wire_tests::gateway_model_prefixes_change_only_the_wire_name_and_echoes_return_catalog_ids", "--nocapture"])
+            .env_clear()
+            .env(CHILD, &out)
+            .env("OPENAI_API_KEY", "fixture-openai-key")
+            .env("ANTHROPIC_API_KEY", "fixture-anthropic-key");
+        if prefixed {
+            child
+                .env("REAGENT_OPENAI_MODEL_PREFIX", "openai/")
+                .env("REAGENT_ANTHROPIC_MODEL_PREFIX", "anthropic/");
+        }
+        let output = child.output().unwrap();
+        assert!(
+            output.status.success(),
+            "prefixed={prefixed}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&std::fs::read(out).unwrap()).unwrap()
+    };
+    let plain = run(false);
+    let mut prefixed = run(true);
+    assert_eq!(prefixed[0]["model"], "openai/gpt-6.1-sol");
+    assert_eq!(prefixed[3]["model"], "anthropic/claude-haiku-5-5");
+    prefixed[0]["model"] = json!("gpt-6.1-sol");
+    prefixed[3]["model"] = json!("claude-haiku-5-5");
+    // ChatGPT plan and proxy bodies never change; the others differ only in the name.
+    for (plain, prefixed) in plain.iter().zip(&prefixed) {
+        assert_eq!(
+            crate::types::json_bytes(plain),
+            crate::types::json_bytes(prefixed)
+        );
+    }
+}
