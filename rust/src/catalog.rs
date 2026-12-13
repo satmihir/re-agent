@@ -135,6 +135,17 @@ pub fn models() -> Value {
             REASONING_EFFORTS,
             "medium",
             "low",
+            "previous Astra",
+            1_050_000,
+        ),
+        (
+            "gpt-6.3-astra",
+            "openai",
+            "Astra",
+            "6.3",
+            REASONING_EFFORTS,
+            "medium",
+            "low",
             "latest Astra",
             1_050_000,
         ),
@@ -186,8 +197,10 @@ pub fn supports_fast(config: &Value) -> bool {
             config["provider"].as_str().unwrap_or(""),
             config["model"].as_str().unwrap_or("")
         ),
-        ("openai", "gpt-6.1-terra" | "gpt-6.1-sol" | "gpt-6.2-astra")
-            | ("anthropic", "claude-opus-5-5")
+        (
+            "openai",
+            "gpt-6.1-terra" | "gpt-6.1-sol" | "gpt-6.2-astra" | "gpt-6.3-astra"
+        ) | ("anthropic", "claude-opus-5-5")
     )
 }
 
@@ -372,6 +385,8 @@ mod tests {
             ("openai", "gpt-6.2-sol", false),
             ("openai", "gpt-6.2-astra", true),
             ("anthropic", "gpt-6.2-astra", false),
+            ("openai", "gpt-6.3-astra", true),
+            ("anthropic", "gpt-6.3-astra", false),
             ("anthropic", "claude-opus-5-5", true),
             ("anthropic", "claude-sonnet-5-5", false),
             ("anthropic", "claude-haiku-5-5", false),
@@ -411,7 +426,8 @@ mod tests {
                 "gpt-6.2-sol",
                 "gemini-4-hydrogen",
                 "gemini-4-carbon",
-                "gpt-6.2-astra"
+                "gpt-6.2-astra",
+                "gpt-6.3-astra"
             ]
         );
         let haiku = select_model("6").unwrap();
@@ -451,7 +467,7 @@ mod tests {
         assert_eq!(latest_astra["verbosity"], "low");
         assert_eq!(latest_astra["context_window"], 1_050_000);
         assert_eq!(latest_astra["efforts"], json!(REASONING_EFFORTS));
-        assert_eq!(latest_astra["note"], "latest Astra");
+        assert_eq!(latest_astra["note"], "previous Astra");
         for (position, effort) in REASONING_EFFORTS.iter().enumerate() {
             assert_eq!(select_effort(&latest_astra, effort).unwrap(), *effort);
             assert_eq!(
@@ -467,6 +483,22 @@ mod tests {
         ));
         assert!(!defaults_to_image_generation(
             &json!({"provider":"anthropic","model":"gpt-6.2-astra"})
+        ));
+        let astra_6_3 = select_model("13").unwrap();
+        assert_eq!(astra_6_3, select_model("gpt-6.3-astra").unwrap());
+        assert_eq!(astra_6_3["provider"], "openai");
+        assert_eq!(astra_6_3["family"], "Astra");
+        assert_eq!(astra_6_3["version"], "6.3");
+        assert_eq!(astra_6_3["effort"], "medium");
+        assert_eq!(astra_6_3["verbosity"], "low");
+        assert_eq!(astra_6_3["context_window"], 1_050_000);
+        assert_eq!(astra_6_3["efforts"], json!(REASONING_EFFORTS));
+        assert_eq!(astra_6_3["note"], "latest Astra");
+        for invalid in ["none", "minimal", "ultra", "0", "6"] {
+            assert!(select_effort(&astra_6_3, invalid).is_err());
+        }
+        assert!(!defaults_to_image_generation(
+            &json!({"provider":"openai","model":"gpt-6.3-astra"})
         ));
         let sol = select_model("3").unwrap();
         let luna = select_model("1").unwrap();
@@ -495,7 +527,7 @@ mod tests {
         );
         for invalid in [
             "0",
-            "13",
+            "14",
             "gpt-5.6-luna",
             "gpt-5.6-terra",
             "claude-haiku-4-5",
@@ -566,7 +598,11 @@ mod tests {
         );
         assert_eq!(
             named("openai", "Astra"),
-            [pair("6", "gpt-6-astra"), pair("6.2", "gpt-6.2-astra")]
+            [
+                pair("6", "gpt-6-astra"),
+                pair("6.2", "gpt-6.2-astra"),
+                pair("6.3", "gpt-6.3-astra")
+            ]
         );
         assert_eq!(named("anthropic", "Opus"), [pair("5.5", "claude-opus-5-5")]);
         assert_eq!(
