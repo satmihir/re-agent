@@ -545,6 +545,9 @@ fn streamed_credentials_are_rejected_before_acceptance_or_trace_body_recording()
             // Odd Anthropic scenarios carry the credential as a gateway bearer token.
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("ANTHROPIC_AUTH_TOKEN")
+            .env_remove("REAGENT_ANTHROPIC_API_KEY_COMMAND")
+            .env_remove("REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND")
+            .env_remove("REAGENT_OPENAI_API_KEY_COMMAND")
             .env(if !anthropic {"OPENAI_API_KEY"} else if scenario % 2 == 1 {"ANTHROPIC_AUTH_TOKEN"} else {"ANTHROPIC_API_KEY"}, "fixture-split-credential-7431")
             .env(if anthropic {"REAGENT_ANTHROPIC_BASE_URL"} else {"REAGENT_OPENAI_BASE_URL"}, endpoint)
             .output().unwrap();
@@ -656,6 +659,8 @@ fn anthropic_stream_failures_keep_usage_and_never_accept_truncated_tools() {
             .args(["--exact", "provider::wire_tests::anthropic_stream_failures_keep_usage_and_never_accept_truncated_tools", "--nocapture"])
             .env(CHILD, scenario)
             .env_remove("ANTHROPIC_AUTH_TOKEN")
+            .env_remove("REAGENT_ANTHROPIC_API_KEY_COMMAND")
+            .env_remove("REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND")
             .env("ANTHROPIC_API_KEY", "fixture-anthropic-key")
             .env("REAGENT_ANTHROPIC_BASE_URL", endpoint)
             .output().unwrap();

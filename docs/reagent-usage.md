@@ -194,6 +194,26 @@ normally ends in `/v1`. Whether a given gateway accepts re:agent's requests,
 including its `anthropic-beta` headers, depends on that gateway; re:agent
 does not test any.
 
+For short-lived tokens, a command can print a credential instead. Each
+credential variable has a command form named `REAGENT_<VARIABLE>_COMMAND`:
+`REAGENT_OPENAI_API_KEY_COMMAND`, `REAGENT_ANTHROPIC_API_KEY_COMMAND`,
+`REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND` and `REAGENT_GEMINI_API_KEY_COMMAND`.
+re:agent runs it with `/bin/sh -c` in its own environment, stdin closed and
+stderr discarded, on the first model request rather than at startup. The trimmed
+stdout is sent exactly as the variable's value would be and is redacted like
+it. The result is cached for the process, shared by agents and Sessions. When
+the provider answers 401, the command runs once more and the request is sent
+once more; a second 401 is an ordinary error. A failure, empty output or
+output over 64 KiB stops the request with an error naming the variable and
+exit status, never the output. `REAGENT_KEY_COMMAND_TIMEOUT` bounds each run:
+whole seconds from **1 to 3600**, default **30**; cancelling the Run stops the
+command too. A command and its variable (or, for Anthropic, any two of the four
+sources) conflict in the same way as the key and token above, and offline runs
+never start the command. Gemini still sends its credential as
+`x-goog-api-key`, so a Gemini command suits only a gateway that rotates that
+value; Vertex AI is not supported. Tool and shell commands never see these
+variables or their output.
+
 Gateways often name catalog models differently, such as `openai/gpt-6.1-sol`.
 `REAGENT_OPENAI_MODEL_PREFIX` and `REAGENT_ANTHROPIC_MODEL_PREFIX` are put
 before the catalog id in the `model` field of requests to that provider's base

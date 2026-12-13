@@ -138,6 +138,13 @@ impl Transport {
     fn request_cancelled(&self, deadline: Option<Instant>) -> bool {
         self.cancelled() || deadline.is_some_and(|end| Instant::now() >= end)
     }
+    /// credential_error reports a failed credential fetch as cancellation when the request was cancelled.
+    fn credential_error(&self, message: &str, deadline: Option<Instant>) -> ModelError {
+        if self.request_cancelled(deadline) {
+            return self.cancelled_error("cancelled during a model request");
+        }
+        error("provider_error", message)
+    }
     fn cancelled_error(&self, message: &str) -> ModelError {
         ModelError {
             status: "cancelled".into(),
@@ -290,8 +297,14 @@ impl Transport {
         self.reported_retries = 0;
         let (variable, credential) =
             crate::provider::credential(&provider).map_err(|m| error("provider_error", &m))?;
-        let bearer = variable == "ANTHROPIC_AUTH_TOKEN";
-        let mut secrets = vec![credential];
+        let bearer = variable.contains("AUTH_TOKEN");
+        // A command's text is not the credential; what it prints joins the secrets once fetched.
+        let (command, key) = if variable.ends_with("_COMMAND") {
+            (Some(credential), String::new())
+        } else {
+            (None, credential)
+        };
+        let mut secrets = vec![key];
         if chatgpt {
             merge_secrets(&mut secrets, crate::auth::secrets());
         }
@@ -302,15 +315,18 @@ impl Transport {
             attempt += 1;
             let mut token = if chatgpt {
                 crate::auth::token_until(false, "", self.cancellation.clone(), summary_deadline)
-                    .map_err(|m| {
-                        if self.request_cancelled(summary_deadline) {
-                            self.cancelled_error("cancelled during a model request")
-                        } else {
-                            error("provider_error", &m)
-                        }
-                    })?
+                    .map_err(|m| self.credential_error(&m, summary_deadline))?
             } else if provider == "openai" && proxied {
                 String::new()
+            } else if let Some(command) = &command {
+                crate::credential_command::token(
+                    variable,
+                    command,
+                    "",
+                    self.cancellation.as_deref(),
+                    summary_deadline,
+                )
+                .map_err(|m| self.credential_error(&m, summary_deadline))?
             } else {
                 secrets[0].clone()
             };
@@ -460,26 +476,33 @@ impl Transport {
                                 let replaced = std::str::from_utf8(&raw).is_err();
                                 let text = trace_utf8(&trace_body(&raw));
                                 self.event(&mut trace,"api.attempt.finished",step,json!({"attempt":attempt,"http_status":status,"request_id":redact(&id,&secrets,&endpoint),"duration_ms":sent.elapsed().as_millis()as u64,"response_body":text,"body_utf8_replaced":replaced}));
-                                if chatgpt
-                                    && status == 401
+                                // A 401 means the token expired: fetch a new one and resend once.
+                                if status == 401
                                     && !refreshed
-                                    && !terminal_code(&provider_code(&raw))
+                                    && (command.is_some()
+                                        || (chatgpt && !terminal_code(&provider_code(&raw))))
                                 {
                                     refreshed = true;
-                                    token = crate::auth::token_until(
-                                        true,
-                                        &token,
-                                        self.cancellation.clone(),
-                                        summary_deadline,
-                                    )
-                                    .map_err(|m| {
-                                        if self.request_cancelled(summary_deadline) {
-                                            self.cancelled_error("cancelled during a model request")
-                                        } else {
-                                            error("provider_error", &m)
-                                        }
-                                    })?;
-                                    merge_secrets(&mut secrets, crate::auth::secrets());
+                                    token = if let Some(command) = &command {
+                                        crate::credential_command::token(
+                                            variable,
+                                            command,
+                                            &token,
+                                            self.cancellation.as_deref(),
+                                            summary_deadline,
+                                        )
+                                    } else {
+                                        crate::auth::token_until(
+                                            true,
+                                            &token,
+                                            self.cancellation.clone(),
+                                            summary_deadline,
+                                        )
+                                    }
+                                    .map_err(|m| self.credential_error(&m, summary_deadline))?;
+                                    if chatgpt {
+                                        merge_secrets(&mut secrets, crate::auth::secrets());
+                                    }
                                     continue;
                                 }
                                 break (status, raw, retry_after, None);

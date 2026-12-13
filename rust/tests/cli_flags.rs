@@ -94,6 +94,95 @@ fn conflicting_anthropic_credentials_stop_only_live_anthropic_runs() {
 }
 
 #[test]
+fn failing_credential_commands_name_the_variable_but_never_their_output() {
+    const VARIABLE: &str = "REAGENT_ANTHROPIC_API_KEY_COMMAND";
+    for (command, expected) in [
+        (
+            "printf leaked-secret; exit 3",
+            "REAGENT_ANTHROPIC_API_KEY_COMMAND failed with exit status 3",
+        ),
+        (
+            "printf ' \\n'",
+            "REAGENT_ANTHROPIC_API_KEY_COMMAND printed no credential",
+        ),
+        (
+            "printf leaked-secret; echo $$ > pid; exec sleep 30",
+            "REAGENT_ANTHROPIC_API_KEY_COMMAND did not finish within 1s",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let started = std::time::Instant::now();
+        let output = reagent(root.path())
+            .env(VARIABLE, command)
+            .env("REAGENT_KEY_COMMAND_TIMEOUT", "1")
+            .env("REAGENT_ANTHROPIC_BASE_URL", "http://127.0.0.1:9/v1")
+            .args(["run", "--provider", "anthropic", "task"])
+            .output()
+            .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        assert!(!output.status.success(), "{command}");
+        let printed =
+            String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        assert!(printed.contains(expected), "{command}: {printed}");
+        assert!(!printed.contains("leaked-secret"), "{command}: {printed}");
+        if command.contains("sleep") {
+            let pid = std::fs::read_to_string(root.path().join("pid")).unwrap();
+            let alive = Command::new("/bin/kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap();
+            assert!(!alive.success(), "the timed-out command is still running");
+        }
+    }
+}
+
+#[test]
+fn credential_commands_conflict_with_their_variable_and_never_run_offline() {
+    let root = tempfile::tempdir().unwrap();
+    let marker = root.path().join("ran");
+    let command = format!("touch '{}'; printf token", marker.display());
+    let output = reagent(root.path())
+        .env("ANTHROPIC_API_KEY", "anthropic-key")
+        .env("REAGENT_ANTHROPIC_API_KEY_COMMAND", &command)
+        .args(["run", "--provider", "anthropic", "task"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: ANTHROPIC_API_KEY and REAGENT_ANTHROPIC_API_KEY_COMMAND are both set; unset one (an empty value counts as unset)\n"
+    );
+    let script = root.path().join("responses.json");
+    std::fs::write(
+        &script,
+        r#"[{"blocks":[{"kind":"text","text":"offline reply"}]}]"#,
+    )
+    .unwrap();
+    for flags in [
+        vec!["--show-context", "--provider", "anthropic"],
+        vec!["--scripted", script.to_str().unwrap()],
+    ] {
+        let output = reagent(root.path())
+            .env("REAGENT_ANTHROPIC_API_KEY_COMMAND", &command)
+            .arg("run")
+            .args(&flags)
+            .arg("task")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{flags:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(
+        !marker.exists(),
+        "an offline run ran the credential command"
+    );
+}
+
+#[test]
 fn workspace_grants_fail_before_preview_or_creating_destinations() {
     let root = tempfile::tempdir().unwrap();
     let outside = root.path().join("outside");
