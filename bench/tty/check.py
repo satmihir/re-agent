@@ -678,6 +678,7 @@ SCENARIOS = {
             ("expect", "screen_has", "8  claude-opus-5-5"),
             ("expect", "screen_has", "9  gpt-6.2-sol"),
             ("expect", "screen_has", "12  gpt-6.2-astra"),
+            ("expect", "screen_has", "13  gpt-6.3-astra"),
             ("expect", "screen_lacks", "gpt-5.6"),
             ("expect", "screen_lacks", "claude-haiku-4-5"),
             ("expect", "screen_lacks", "effort unverified"),
