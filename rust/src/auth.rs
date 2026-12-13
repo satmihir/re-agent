@@ -503,38 +503,6 @@ pub(crate) fn token_until(
     Ok(c.access_token)
 }
 
-/// Builds authentication headers for the configured provider or ChatGPT connection.
-pub fn headers(config: &Value, _request: &Value) -> Result<reqwest::header::HeaderMap, String> {
-    let (variable, bearer) =
-        if text(config, "provider") == "openai" && text(config, "auth_mode") == "chatgpt" {
-            ("", token(false, "")?)
-        } else {
-            crate::provider::credential(text(config, "provider"))?
-        };
-    let mut headers = reqwest::header::HeaderMap::new();
-    if !bearer.is_empty() {
-        if variable != "ANTHROPIC_AUTH_TOKEN"
-            && matches!(text(config, "provider"), "anthropic" | "gemini")
-        {
-            headers.insert(
-                if text(config, "provider") == "gemini" {
-                    "x-goog-api-key"
-                } else {
-                    "x-api-key"
-                },
-                reqwest::header::HeaderValue::from_str(&bearer).map_err(|_| "invalid API key")?,
-            );
-        } else {
-            headers.insert(
-                reqwest::header::AUTHORIZATION,
-                reqwest::header::HeaderValue::from_str(&format!("Bearer {bearer}"))
-                    .map_err(|_| "invalid API key")?,
-            );
-        }
-    }
-    Ok(headers)
-}
-
 fn random() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     File::open("/dev/urandom")

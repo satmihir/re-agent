@@ -25,14 +25,6 @@ fn gemini_routes_only_its_own_key_and_discards_split_credential_echoes() {
     const TEST: &str = "transport::gemini_tests::gemini_routes_only_its_own_key_and_discards_split_credential_echoes";
     if let Ok(mode) = std::env::var("REAGENT_TEST_GEMINI_TRANSPORT") {
         let config = json!({"provider":"gemini","proxied":true,"auth_mode":"chatgpt"});
-        let headers = crate::auth::headers(&config, &json!({})).unwrap();
-        assert!(!headers.contains_key("authorization"));
-        assert!(!headers.contains_key("x-api-key"));
-        if mode == "missing" {
-            assert!(!headers.contains_key("x-goog-api-key"));
-        } else {
-            assert_eq!(headers["x-goog-api-key"], "gemini-private-key");
-        }
         let mut transport = Transport::new(&config);
         let result = transport.call(&json!({}), &json!({"stream":true}));
         if matches!(mode.as_str(), "text" | "thought") {
