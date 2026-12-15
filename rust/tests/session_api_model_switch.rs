@@ -390,6 +390,7 @@ fn exact_model_ids_default_efforts_and_same_model_selection_pin_auto_without_inf
     for (model, effort, provider) in [
         ("gpt-6-luna", "medium", "openai"),
         ("gpt-6.1-terra", "medium", "openai"),
+        ("gpt-6.3-astra", "medium", "openai"),
         ("claude-haiku-5-5", "medium", "anthropic"),
         ("claude-sonnet-5-5", "low", "anthropic"),
         ("claude-fable-5-2", "high", "anthropic"),

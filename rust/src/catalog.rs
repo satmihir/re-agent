@@ -526,6 +526,13 @@ mod tests {
         assert_eq!(astra_6_3["context_window"], 1_050_000);
         assert_eq!(astra_6_3["efforts"], json!(REASONING_EFFORTS));
         assert_eq!(astra_6_3["note"], "latest Astra");
+        for (position, effort) in REASONING_EFFORTS.iter().enumerate() {
+            assert_eq!(select_effort(&astra_6_3, effort).unwrap(), *effort);
+            assert_eq!(
+                select_effort(&astra_6_3, &(position + 1).to_string()).unwrap(),
+                *effort
+            );
+        }
         for invalid in ["none", "minimal", "ultra", "0", "6"] {
             assert!(select_effort(&astra_6_3, invalid).is_err());
         }
@@ -691,6 +698,9 @@ mod tests {
             ("gpt-6.2-astra", 0, 1_050_000),
             ("gpt-6.2-astra", 2_000_000, 1_050_000),
             ("gpt-6.2-astra", 500, 500),
+            ("gpt-6.3-astra", 0, 1_050_000),
+            ("gpt-6.3-astra", 2_000_000, 1_050_000),
+            ("gpt-6.3-astra", 500, 500),
             ("gpt-6-astra", 0, 1_050_000),
             ("gpt-6-astra", 2_000_000, 1_050_000),
             ("gpt-6-astra", 500, 500),

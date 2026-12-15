@@ -310,6 +310,19 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
             "gpt-6.1-sol",
             "high",
         ),
+        (
+            "",
+            vec!["--model", "gpt-6.3-astra"],
+            "gpt-6.3-astra",
+            "medium",
+        ),
+        ("gpt-6.3-astra", vec![], "gpt-6.3-astra", "medium"),
+        (
+            "gpt-6.3-astra",
+            vec!["--provider", "openai", "--reasoning-effort", "max"],
+            "gpt-6.3-astra",
+            "max",
+        ),
         ("", vec!["--provider", "anthropic"], "claude-haiku-5-5", ""),
         (
             "",

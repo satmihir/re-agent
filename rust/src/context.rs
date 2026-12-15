@@ -257,6 +257,7 @@ mod tests {
             ("openai", "gpt-6-luna", false),
             ("openai", "gpt-6.1-terra", true),
             ("openai", "gpt-6.1-sol", true),
+            ("openai", "gpt-6.3-astra", true),
             ("anthropic", "claude-opus-5-5", true),
             ("anthropic", "claude-fable-5-2", true),
             ("anthropic", "claude-sonnet-5-5", false),
