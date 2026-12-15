@@ -310,7 +310,27 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
             "gpt-6.1-sol",
             "high",
         ),
+        (
+            "",
+            vec!["--model", "gpt-6.3-astra"],
+            "gpt-6.3-astra",
+            "medium",
+        ),
+        ("gpt-6.3-astra", vec![], "gpt-6.3-astra", "medium"),
+        (
+            "gpt-6.3-astra",
+            vec!["--provider", "openai", "--reasoning-effort", "max"],
+            "gpt-6.3-astra",
+            "max",
+        ),
         ("", vec!["--provider", "anthropic"], "claude-haiku-5-5", ""),
+        (
+            "",
+            vec!["--model", "claude-fable-5-2"],
+            "claude-fable-5-2",
+            "",
+        ),
+        ("claude-fable-5-2", vec![], "claude-fable-5-2", ""),
         (
             "",
             vec!["--model", "claude-haiku-4-5"],
@@ -335,6 +355,15 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
         assert_eq!(request["model"], model, "{flags:?}");
         if model == "claude-haiku-5-5" {
             assert_eq!(request["output_config"]["effort"], "medium", "{flags:?}");
+        }
+        if model == "claude-fable-5-2" {
+            assert_eq!(request["output_config"]["effort"], "high", "{flags:?}");
+            assert_eq!(request["max_tokens"], 128_000, "{flags:?}");
+            assert_eq!(request["thinking"]["type"], "adaptive", "{flags:?}");
+        }
+        if model == "claude-haiku-4-5" {
+            // Previews stay offline, so an unlisted model shows its documented limit.
+            assert_eq!(request["max_tokens"], 64_000, "{flags:?}");
         }
         if model.starts_with("gpt-5.6-") {
             assert!(request.get("text").is_none(), "{flags:?}");

@@ -872,6 +872,32 @@ mod tests {
     }
 
     #[test]
+    fn astra_6_3_requests_carry_its_settings_and_only_caps_a_run_asks_for() {
+        let config = |effort: &Value, fast: bool| json!({"provider":"openai","model":"gpt-6.3-astra","reasoning_effort":effort,"fast":fast});
+        let info = crate::catalog::model_info("gpt-6.3-astra");
+        for effort in array(&info, "efforts") {
+            for fast in [false, true] {
+                let config = config(effort, fast);
+                let mut request = crate::context::build_context(&config, json!({}), &[], json!([]));
+                request["web_search"] = json!(true);
+                let body = crate::provider::encode_request(&config, &request).unwrap();
+                assert_eq!(body["model"], "gpt-6.3-astra");
+                // OpenAI documents no Pro mode for Astra 6.3, so effort is the only reasoning field.
+                assert_eq!(body["reasoning"], json!({"effort":effort}));
+                assert_eq!(body["text"], json!({"verbosity":"low"}));
+                assert_eq!(body["tools"], json!([{"type":"web_search"}]));
+                assert_eq!(body.get("service_tier"), fast.then_some(&json!("priority")));
+                // Responses needs no output cap; leaving it out allows the model's own maximum.
+                assert!(body.get("max_output_tokens").is_none());
+                assert!(body.get("max_tokens").is_none());
+                request["max_output_tokens"] = json!(8192);
+                let capped = crate::provider::encode_request(&config, &request).unwrap();
+                assert_eq!(capped["max_output_tokens"], 8192);
+            }
+        }
+    }
+
+    #[test]
     fn user_parts_keep_workspace_roster_plan_order_for_both_providers() {
         for roster in [false, true] {
             for plan in ["", "on", "ended"] {

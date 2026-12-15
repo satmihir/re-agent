@@ -91,7 +91,7 @@ pub fn models() -> Value {
             REASONING_EFFORTS,
             "low",
             "",
-            "most capable, costs most",
+            "very capable, costs more",
             1_000_000,
         ),
         (
@@ -149,6 +149,17 @@ pub fn models() -> Value {
             "latest Astra",
             1_050_000,
         ),
+        (
+            "claude-fable-5-2",
+            "anthropic",
+            "Fable",
+            "5.2",
+            REASONING_EFFORTS,
+            "high",
+            "",
+            "most capable, costs most",
+            1_000_000,
+        ),
     ];
     // Family and version let a host show the versions of one model line as one choice.
     Value::Array(entries.iter().map(|(id,provider,family,version,efforts,effort,verbosity,note,window)| {
@@ -200,8 +211,26 @@ pub fn supports_fast(config: &Value) -> bool {
         (
             "openai",
             "gpt-6.1-terra" | "gpt-6.1-sol" | "gpt-6.2-astra" | "gpt-6.3-astra"
-        ) | ("anthropic", "claude-opus-5-5")
+        ) | ("anthropic", "claude-opus-5-5" | "claude-fable-5-2")
     )
+}
+
+/// anthropic_max_tokens is the Messages API output limit Anthropic documents for a model id it still serves.
+/// Catalog models always use it; for other ids it stands in when the endpoint's metadata is unavailable.
+pub(crate) fn anthropic_max_tokens(model: &str) -> Option<i64> {
+    match model {
+        "claude-haiku-5-5" | "claude-sonnet-5-5" | "claude-opus-5-5" | "claude-fable-5-2" => {
+            Some(128_000)
+        }
+        "claude-mythos-5-2" | "claude-fable-5-1" | "claude-mythos-5-1" | "claude-fable-5"
+        | "claude-mythos-5" | "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7"
+        | "claude-opus-4-6" | "claude-sonnet-5" | "claude-sonnet-4-6" => Some(128_000),
+        "claude-opus-4-5"
+        | "claude-opus-4-5-20251101"
+        | "claude-haiku-4-5"
+        | "claude-haiku-4-5-20251001" => Some(64_000),
+        _ => None,
+    }
 }
 
 /// effective_context_window applies a positive override without enlarging a known window.
@@ -388,6 +417,8 @@ mod tests {
             ("openai", "gpt-6.3-astra", true),
             ("anthropic", "gpt-6.3-astra", false),
             ("anthropic", "claude-opus-5-5", true),
+            ("anthropic", "claude-fable-5-2", true),
+            ("anthropic", "claude-fable-5-1", false),
             ("anthropic", "claude-sonnet-5-5", false),
             ("anthropic", "claude-haiku-5-5", false),
             ("openai", "gpt-future", false),
@@ -427,7 +458,8 @@ mod tests {
                 "gemini-4-hydrogen",
                 "gemini-4-carbon",
                 "gpt-6.2-astra",
-                "gpt-6.3-astra"
+                "gpt-6.3-astra",
+                "claude-fable-5-2"
             ]
         );
         let haiku = select_model("6").unwrap();
@@ -494,6 +526,13 @@ mod tests {
         assert_eq!(astra_6_3["context_window"], 1_050_000);
         assert_eq!(astra_6_3["efforts"], json!(REASONING_EFFORTS));
         assert_eq!(astra_6_3["note"], "latest Astra");
+        for (position, effort) in REASONING_EFFORTS.iter().enumerate() {
+            assert_eq!(select_effort(&astra_6_3, effort).unwrap(), *effort);
+            assert_eq!(
+                select_effort(&astra_6_3, &(position + 1).to_string()).unwrap(),
+                *effort
+            );
+        }
         for invalid in ["none", "minimal", "ultra", "0", "6"] {
             assert!(select_effort(&astra_6_3, invalid).is_err());
         }
@@ -527,7 +566,7 @@ mod tests {
         );
         for invalid in [
             "0",
-            "14",
+            "15",
             "gpt-5.6-luna",
             "gpt-5.6-terra",
             "claude-haiku-4-5",
@@ -571,6 +610,32 @@ mod tests {
     }
 
     #[test]
+    fn fable_5_2_is_selectable_with_its_documented_window_and_efforts() {
+        let fable = select_model("14").unwrap();
+        assert_eq!(fable, select_model("claude-fable-5-2").unwrap());
+        assert_eq!(fable["provider"], "anthropic");
+        assert_eq!(fable["effort"], "high");
+        assert_eq!(fable["verbosity"], "");
+        assert_eq!(fable["context_window"], 1_000_000);
+        for (position, effort) in ["low", "medium", "high", "xhigh", "max"].iter().enumerate() {
+            assert_eq!(select_effort(&fable, effort).unwrap(), *effort);
+            assert_eq!(
+                select_effort(&fable, &(position + 1).to_string()).unwrap(),
+                *effort
+            );
+        }
+        for invalid in ["none", "minimal", "ultra", "0", "6"] {
+            assert!(select_effort(&fable, invalid).is_err());
+        }
+        assert!(!defaults_to_image_generation(
+            &json!({"provider":"anthropic","model":"claude-fable-5-2"})
+        ));
+        // Neighboring ids are not catalog models and must not inherit its facts.
+        assert!(model_info("claude-fable-5-1").is_null());
+        assert!(model_info("claude-mythos-5-2").is_null());
+    }
+
+    #[test]
     fn a_family_and_version_name_exactly_one_model() {
         let catalog = models();
         let named = |provider: &str, family: &str| -> Vec<(String, String)> {
@@ -606,6 +671,10 @@ mod tests {
         );
         assert_eq!(named("anthropic", "Opus"), [pair("5.5", "claude-opus-5-5")]);
         assert_eq!(
+            named("anthropic", "Fable"),
+            [pair("5.2", "claude-fable-5-2")]
+        );
+        assert_eq!(
             named("gemini", "Hydrogen"),
             [pair("4", "gemini-4-hydrogen")]
         );
@@ -629,6 +698,9 @@ mod tests {
             ("gpt-6.2-astra", 0, 1_050_000),
             ("gpt-6.2-astra", 2_000_000, 1_050_000),
             ("gpt-6.2-astra", 500, 500),
+            ("gpt-6.3-astra", 0, 1_050_000),
+            ("gpt-6.3-astra", 2_000_000, 1_050_000),
+            ("gpt-6.3-astra", 500, 500),
             ("gpt-6-astra", 0, 1_050_000),
             ("gpt-6-astra", 2_000_000, 1_050_000),
             ("gpt-6-astra", 500, 500),
@@ -640,6 +712,9 @@ mod tests {
             ("gpt-6.1-terra", 2_000_000, 1_050_000),
             ("gpt-6.1-terra", 500, 500),
             ("claude-haiku-5-5", 500, 500),
+            ("claude-fable-5-2", 0, 1_000_000),
+            ("claude-fable-5-2", 2_000_000, 1_000_000),
+            ("claude-fable-5-2", 500, 500),
         ] {
             assert_eq!(
                 effective_context_window(&json!({"model":model,"context_window_tokens":cap})),

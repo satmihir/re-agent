@@ -1291,6 +1291,8 @@ fn fast_controls_reject_unknown_support_and_model_switches_disable_unsupported_f
     applied(&api, "fast", SessionChange::SetFast { enabled: true });
     for (model, fast) in [
         ("claude-opus-5-5", true),
+        ("claude-fable-5-2", true),
+        ("gpt-6.3-astra", true),
         ("claude-haiku-5-5", false),
         ("gpt-6.1-sol", false),
     ] {

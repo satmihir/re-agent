@@ -33,6 +33,23 @@ fn images(references: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
+/// Reports whether the output cap or the full context window cut the reply short.
+fn cut_short(stop_reason: &str) -> bool {
+    matches!(stop_reason, "max_tokens" | "model_context_window_exceeded")
+}
+
+// The API requires max_tokens, and every Claude 4 or later model accepts this much. It is not a
+// claim about a model's limit, only what is sent when neither metadata nor documentation gives one.
+const UNVERIFIED_MAX_TOKENS: i64 = 16_000;
+
+/// max_tokens applies a request's lower output cap, if it has one, to the model's limit.
+pub(crate) fn max_tokens(req: &Value, limit: i64) -> i64 {
+    req["max_output_tokens"]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .map_or(limit, |n| n.min(limit))
+}
+
 pub fn encode_request(req: &Value) -> Result<Value, String> {
     let preview_count: usize = array(req, "history")
         .iter()
@@ -105,10 +122,9 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
     if array(req, "cache_entries").len() < 3 {
         mark(&mut messages);
     }
-    let max = req["max_output_tokens"]
-        .as_i64()
-        .filter(|n| *n > 0)
-        .unwrap_or(16000);
+    let limit =
+        crate::catalog::anthropic_max_tokens(s(req, "model")).unwrap_or(UNVERIFIED_MAX_TOKENS);
+    let max = max_tokens(req, limit);
     let mut body = json!({"model":s(req,"model"),"max_tokens":max,"system":[{"type":"text","text":s(req,"instructions"),"cache_control":{"type":"ephemeral"}}],"messages":if messages.is_empty(){Value::Null}else{json!(messages)}});
     if req["fast"] == true {
         body["speed"] = json!("fast");
@@ -123,6 +139,13 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
     body["tool_choice"] = json!({"type":"auto","disable_parallel_tool_use":false});
     if !s(req, "reasoning_effort").is_empty() {
         body["output_config"] = json!({"effort":s(req,"reasoning_effort")});
+    }
+    if s(req, "model") == "claude-fable-5-2" {
+        // Fable 5.2 answers 400 when instructions, tools or messages before a replayed thinking
+        // block changed. GC, reply suggestions and summaries without hosted search all do that,
+        // so let the server drop blocks that no longer match; matching ones are unaffected.
+        body["thinking"] =
+            json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}});
     }
     // GC invalidates Opus 5.5's conversation-bound thinking signatures. Other
     // models require a thinking mode with this option; keep their defaults.
@@ -165,10 +188,10 @@ pub(crate) fn normalize_response(
     let stop_reason = s(&body, "stop_reason");
     match stop_reason {
         "end_turn" | "tool_use" | "stop_sequence" | "refusal" | "pause_turn" => {}
-        "max_tokens" => {
+        reason if cut_short(reason) => {
             return Err(fail(
                 "incomplete_response",
-                "provider returned an incomplete response: max_tokens".into(),
+                format!("provider returned an incomplete response: {reason}"),
             ))
         }
         "" => return Err(fail("protocol_error", "response has no stop_reason".into())),
@@ -473,10 +496,11 @@ pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Va
                 _ => return Err(malformed()),
             }
         }
-        if s(&message, "stop_reason") == "max_tokens" {
+        let stop_reason = s(&message, "stop_reason");
+        if cut_short(stop_reason) {
             return Err(error(
                 "incomplete_response",
-                "provider returned an incomplete response: max_tokens",
+                &format!("provider returned an incomplete response: {stop_reason}"),
             ));
         }
         if !stopped || !message.is_object() || !open.is_empty() {
@@ -486,6 +510,10 @@ pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Va
             ));
         }
         for (index, input) in arguments {
+            // A call without arguments may stream only empty text; its starting input stands.
+            if input.trim().is_empty() {
+                continue;
+            }
             let block = &mut blocks[index];
             if crate::provider::decode_json(input.as_bytes()).is_ok() {
                 block["input"] = crate::raw::new(input.as_bytes());
@@ -523,8 +551,7 @@ pub(crate) fn transient(raw: &[u8], reserve_annotation: bool) -> (String, Value)
         let Ok(event) = serde_json::from_slice::<Value>(&data) else {
             break;
         };
-        if s(&event, "type") == "message_stop" || s(&event["delta"], "stop_reason") == "max_tokens"
-        {
+        if s(&event, "type") == "message_stop" || cut_short(s(&event["delta"], "stop_reason")) {
             return (String::new(), failure.usage);
         }
         if s(&event, "type") == "error" {
@@ -550,6 +577,72 @@ pub(crate) fn transient(raw: &[u8], reserve_annotation: bool) -> (String, Value)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn outgoing_max_tokens_is_the_models_limit_unless_the_request_asks_for_less() {
+        let sent = |model: &str, requested: Value| {
+            let config = json!({"provider":"anthropic"});
+            let request = json!({"model":model,"max_output_tokens":requested,"history":[]});
+            crate::provider::encode_request(&config, &request).unwrap()["max_tokens"].clone()
+        };
+        // A new Anthropic catalog row must state its documented limit here.
+        let documented = [
+            ("claude-haiku-5-5", 128_000),
+            ("claude-sonnet-5-5", 128_000),
+            ("claude-opus-5-5", 128_000),
+            ("claude-fable-5-2", 128_000),
+        ];
+        let catalog = crate::catalog::models();
+        let listed: Vec<_> = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|info| info["provider"] == "anthropic")
+            .map(|info| s(info, "id"))
+            .collect();
+        assert_eq!(listed, documented.map(|(model, _)| model));
+        // Encoding is offline: other ids get their documented limit, never a sibling's.
+        let unlisted = [
+            ("claude-fable-5-1", 128_000),
+            ("claude-opus-4-6", 128_000),
+            ("claude-haiku-4-5", 64_000),
+            ("claude-opus-4-5-20251101", 64_000),
+            ("claude-future", 16_000),
+            ("claude-opus-5-5-20260922", 16_000),
+            ("", 16_000),
+        ];
+        for (model, limit) in documented.into_iter().chain(unlisted) {
+            for unset in [Value::Null, json!(0), json!(-1)] {
+                assert_eq!(sent(model, unset), limit, "{model}");
+            }
+            assert_eq!(sent(model, json!(8192)), 8192, "{model}");
+            assert_eq!(sent(model, json!(limit)), limit, "{model}");
+            assert_eq!(sent(model, json!(limit + 1)), limit, "{model}");
+        }
+    }
+    #[test]
+    fn a_full_context_window_is_an_incomplete_response_not_a_protocol_error() {
+        let reason = "model_context_window_exceeded";
+        let body = json!({"stop_reason":reason,"content":[{"type":"text","text":"partial"}],"usage":{"input_tokens":3,"output_tokens":9}});
+        // The stream stops inside a tool call, so its arguments are not valid JSON.
+        let stream = [
+            json!({"type":"message_start","message":{"id":"m","model":"claude","content":[],"usage":{"input_tokens":3,"output_tokens":1}}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read_file","input":{}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":9}}),
+            json!({"type":"message_stop"}),
+        ]
+        .map(|event| format!("data: {event}\n\n"))
+        .concat();
+        for failure in [
+            normalize(&crate::types::json_bytes(&body)).unwrap_err(),
+            assemble(stream.as_bytes()).unwrap_err(),
+        ] {
+            assert_eq!(failure.status, "incomplete_response");
+            assert!(failure.message.ends_with(reason), "{}", failure.message);
+            assert_eq!(failure.usage["output_tokens"], 9);
+        }
+    }
     #[test]
     fn fast_requests_select_speed_without_changing_default_bytes() {
         let mut request = json!({"model":"claude-opus-5-5","instructions":"p","history":[]});
@@ -704,6 +797,53 @@ mod tests {
             .unwrap_err()
             .message
             .contains("overloaded"));
+    }
+
+    /// Assembles one completed turn whose tool calls start with `{}` and then stream these fragments.
+    fn tool_call_turn(calls: &[&[&str]]) -> Result<Value, ModelError> {
+        let mut events = vec![json!({"type":"message_start","message":{"id":"m","content":[]}})];
+        for (index, fragments) in calls.iter().enumerate() {
+            events.push(json!({"type":"content_block_start","index":index,"content_block":{"type":"tool_use","id":format!("call-{index}"),"name":"git_status","input":{}}}));
+            for fragment in *fragments {
+                events.push(json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":fragment}}));
+            }
+            events.push(json!({"type":"content_block_stop","index":index}));
+        }
+        events.push(json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":2}}));
+        events.push(json!({"type":"message_stop"}));
+        let raw = events
+            .iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect::<String>();
+        normalize(&crate::types::json_bytes(&assemble(raw.as_bytes())?))
+    }
+
+    #[test]
+    fn a_tool_call_without_argument_text_keeps_its_starting_input() {
+        for fragments in [&[""][..], &[" ", "\n\t", ""], &[]] {
+            let response = tool_call_turn(&[fragments])
+                .unwrap_or_else(|error| panic!("{fragments:?}: {}", error.message));
+            assert_eq!(response["blocks"][0]["call"]["arguments"], "{}");
+            // The next request replays the native item, so its input must stay an object too.
+            let native = crate::types::json_string(&response["native"]["items"]);
+            assert!(native.contains(r#""input":{}"#), "{native}");
+        }
+        for malformed in ["{", " {", "null}"] {
+            let error = tool_call_turn(&[&[malformed]]).unwrap_err();
+            assert_eq!(error.status, "protocol_error", "{malformed:?}");
+        }
+    }
+
+    #[test]
+    fn a_no_argument_call_and_the_call_after_it_keep_their_own_inputs() {
+        let response = tool_call_turn(&[&[""], &["{\"path\":", "\"a\"}"]]).unwrap();
+        let blocks = array(&response, "blocks");
+        assert_eq!(blocks.len(), 2);
+        for (index, arguments) in ["{}", r#"{"path":"a"}"#].into_iter().enumerate() {
+            let call = &blocks[index]["call"];
+            assert_eq!(call["call_id"], format!("call-{index}"));
+            assert_eq!(call["arguments"], arguments);
+        }
     }
 
     #[test]
@@ -889,6 +1029,44 @@ mod tests {
             }
         }
         assert_eq!(accepted, snapshot);
+    }
+
+    #[test]
+    fn fable_replays_thinking_verbatim_and_lets_the_server_drop_blocks_whose_prefix_changed() {
+        let response = normalize(br#"{"stop_reason":"tool_use","content":[{"type":"thinking","thinking":"","signature":"bound"},{"type":"tool_use","id":"a","name":"read_file","input":{}}]}"#).unwrap();
+        let accepted = vec![
+            json!({"kind":"user","user":{"text":"task"}}),
+            json!({"kind":"assistant","assistant":response}),
+            json!({"kind":"tool","tool":{"call_id":"a","name":"read_file","outcome":{"ok":true,"code":"ok","data":{"text":"original"},"effect":"none"}}}),
+        ];
+        let collected =
+            crate::context_gc::history(&accepted, &json!({"a":{"placeholder":"[dropped]"}}));
+        let plain = json!({"model":"claude-fable-5-2","reasoning_effort":"max","history":accepted});
+        // Each variant changes content before the stored thinking block, or could on a later request.
+        let mut first = plain.clone();
+        first["history"] = json!([accepted[0]]);
+        let mut after_gc = plain.clone();
+        after_gc["history"] = json!(collected);
+        let mut suggestion = plain.clone();
+        suggestion[crate::suggest_reply::NAME] = json!(true);
+        let mut search = plain.clone();
+        search["web_search"] = json!(true);
+        for request in [first, plain, after_gc, suggestion, search] {
+            let body = encode_request(&request).unwrap();
+            assert_eq!(
+                body["thinking"],
+                json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}})
+            );
+            assert_eq!(body["output_config"], json!({"effort":"max"}));
+            // Fable rejects forced tool use and sampling settings.
+            assert_eq!(body["tool_choice"]["type"], "auto");
+            for rejected in ["temperature", "top_p", "top_k"] {
+                assert!(body.get(rejected).is_none());
+            }
+            if array(&request, "history").len() > 1 {
+                assert_eq!(body["messages"][1]["content"], response["native"]["items"]);
+            }
+        }
     }
 
     #[test]

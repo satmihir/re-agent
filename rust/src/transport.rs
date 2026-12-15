@@ -11,6 +11,7 @@ mod event_tests;
 #[path = "transport/gemini_tests.rs"]
 mod gemini_tests;
 pub mod http;
+mod model_limits;
 #[cfg(test)]
 #[path = "transport/performance_tests.rs"]
 mod performance_tests;
@@ -24,6 +25,8 @@ use std::{
     io::Read,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
 
 pub fn base(variable: &str, fallback: &str) -> String {
     std::env::var(variable)
@@ -98,6 +101,19 @@ pub fn redact(text: &str, secrets: &[String], endpoint: &str) -> String {
         }
     }
     result
+}
+
+fn anthropic_headers<'a>(
+    request: http::RequestBuilder<'a>,
+    bearer: bool,
+    token: &str,
+) -> http::RequestBuilder<'a> {
+    let request = if bearer {
+        request.bearer_auth(token)
+    } else {
+        request.header("x-api-key", token)
+    };
+    request.header("anthropic-version", "2023-06-01")
 }
 
 pub struct Transport {
@@ -225,7 +241,7 @@ impl Transport {
         let endpoint = if provider == "anthropic" {
             format!(
                 "{}/messages",
-                base("REAGENT_ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
+                base("REAGENT_ANTHROPIC_BASE_URL", ANTHROPIC_BASE)
             )
         } else if provider == "gemini" {
             format!(
@@ -358,12 +374,7 @@ impl Transport {
                     .header("Content-Type", "application/json")
                     .body(bytes.clone());
                 if provider == "anthropic" {
-                    req = if bearer {
-                        req.bearer_auth(&token)
-                    } else {
-                        req.header("x-api-key", &token)
-                    };
-                    req = req.header("anthropic-version", "2023-06-01");
+                    req = anthropic_headers(req, bearer, &token);
                     let mut betas = Vec::new();
                     if body["thinking"]["block_binding"].is_object() {
                         betas.push("thinking-binding-controls-2026-08-01");
@@ -1123,6 +1134,39 @@ mod tests {
                 );
             }
             server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn fable_requests_carry_the_beta_header_their_thinking_setting_needs() {
+        use std::io::Write;
+        for (fast, betas) in [
+            (false, "thinking-binding-controls-2026-08-01"),
+            (
+                true,
+                "thinking-binding-controls-2026-08-01,fast-mode-2026-02-01",
+            ),
+        ] {
+            let (endpoint, server) = http::tests::server(move |mut stream| {
+                let headers = http::tests::request(&mut stream);
+                assert!(
+                    headers.contains(&format!("anthropic-beta: {betas}\r\n")),
+                    "{headers}"
+                );
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .unwrap();
+            });
+            let config = json!({"provider":"anthropic","model":"claude-fable-5-2","fast":fast});
+            let request = crate::context::build_context(&config, json!({}), &[], json!([]));
+            let body = crate::provider::encode_request(&config, &request).unwrap();
+            assert_eq!(body.get("speed"), fast.then_some(&json!("fast")));
+            let mut transport = Transport::new(&config);
+            let (status, _) = transport.call_endpoint(&request, &body, &endpoint).unwrap();
+            server.join().unwrap();
+            assert_eq!(status, 200);
         }
     }
 

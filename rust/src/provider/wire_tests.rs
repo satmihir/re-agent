@@ -437,8 +437,10 @@ fn streamed_credentials_are_rejected_before_acceptance_or_trace_body_recording()
         let config = json!({"provider":provider_name,"auth_mode":"key"});
         let mut provider = Provider::new(&config).unwrap();
         let mut trace = crate::trace::Trace::new(Some(path.to_str().unwrap()), "session", "run");
-        let result =
-            provider.generate_traced(&json!({"model":"local-test","history":[]}), &mut trace);
+        let result = provider.generate_traced(
+            &json!({"model":"claude-haiku-5-5","history":[]}),
+            &mut trace,
+        );
         if std::env::var("REAGENT_TEST_CREDENTIAL_EXPECT_ALLOWED").as_deref() == Ok("true") {
             assert!(result.is_ok(), "{result:?}");
             let recorded = std::fs::read_to_string(path).unwrap();
@@ -573,7 +575,7 @@ fn anthropic_stream_failures_keep_usage_and_never_accept_truncated_tools() {
         let mut provider =
             Provider::new(&json!({"provider":"anthropic", "model_retry_window":window})).unwrap();
         let error = provider
-            .generate(&json!({"model":"claude-local", "history":[]}))
+            .generate(&json!({"model":"claude-haiku-5-5", "history":[]}))
             .unwrap_err();
         let (status, known, output) = match scenario.as_str() {
             "max_tokens" => ("incomplete_response", true, 29),

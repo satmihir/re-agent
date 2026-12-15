@@ -489,7 +489,7 @@ impl Provider {
     fn generate_inner(
         &mut self,
         request: &Value,
-        trace: Option<&mut crate::trace::Trace>,
+        mut trace: Option<&mut crate::trace::Trace>,
         region: Option<&crate::terminal::RegionHandle>,
         summary_deadline: Option<std::time::Instant>,
     ) -> Result<Value, ModelError> {
@@ -509,7 +509,7 @@ impl Provider {
             }
             return Ok(result);
         }
-        let body = encode_request(&self.config, request).map_err(|m| {
+        let mut body = encode_request(&self.config, request).map_err(|m| {
             error(
                 if m.starts_with("request is ") {
                     "limit_exceeded"
@@ -519,6 +519,12 @@ impl Provider {
                 &m,
             )
         })?;
+        self.transport.apply_model_limit(
+            request,
+            &mut body,
+            trace.as_deref_mut(),
+            summary_deadline,
+        );
         // An isolated question accounts for every attempt itself; conversations use the Run's totals.
         let isolated = self.config["btw"] == true;
         let (status, raw) =
