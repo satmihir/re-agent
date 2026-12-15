@@ -204,6 +204,15 @@ pub fn supports_fast(config: &Value) -> bool {
     )
 }
 
+/// anthropic_max_tokens is the Messages API output limit documented for a model.
+pub(crate) fn anthropic_max_tokens(model: &str) -> i64 {
+    match model {
+        "claude-haiku-5-5" | "claude-sonnet-5-5" | "claude-opus-5-5" => 128_000,
+        // The API requires a value; every Claude model still served accepts this one.
+        _ => 16_000,
+    }
+}
+
 /// effective_context_window applies a positive override without enlarging a known window.
 pub fn effective_context_window(config: &Value) -> i64 {
     let window = model_info(config["model"].as_str().unwrap_or(""))["context_window"]

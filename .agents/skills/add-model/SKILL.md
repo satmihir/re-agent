@@ -22,6 +22,7 @@ much larger change: stop and say so.
 | family and version | The name people say: `gpt-6.2-sol` is Sol 6.2. |
 | efforts accepted | `make probe-model MODEL=<id>`. It sends 8 small paid requests, so say so and get a yes first. |
 | default effort | The level the provider documents for a request that sets none. Use it as the row's effort, so the model behaves as it does elsewhere, unless the user asks for another. |
+| output limit | Anthropic only. "Max output" on the provider's models overview page. |
 | verbosity | OpenAI only. Copy the newest listed model of the same family; empty sends nothing. |
 | Fast | Only what the provider documents or a live request has shown. |
 | note | A few words for the picker, in the style of the rows around it. |
@@ -34,6 +35,8 @@ are. Do not turn a capability on because a sibling model has it.
 - **A new model** goes at the end of `models()`. A row's position is its
   `/model N` number, which people type, so no existing row moves.
 - **Fast** is listed in `supports_fast`. Add the id only where verified.
+- **The output limit** of a Claude model is listed in `anthropic_max_tokens`;
+  an unlisted id is sent a conservative 16,000.
 - **Image viewing** needs no model-ID entry. Pixel delivery depends on the
   adapter; it does not prove what a given model accepts. Leave the paid
   `generate_image` defaults in `defaults_to_image_generation` alone unless asked.

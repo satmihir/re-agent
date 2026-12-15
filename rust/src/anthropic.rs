@@ -33,6 +33,11 @@ fn images(references: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
+/// Reports whether the output cap or the full context window cut the reply short.
+fn cut_short(stop_reason: &str) -> bool {
+    matches!(stop_reason, "max_tokens" | "model_context_window_exceeded")
+}
+
 pub fn encode_request(req: &Value) -> Result<Value, String> {
     let preview_count: usize = array(req, "history")
         .iter()
@@ -105,10 +110,11 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
     if array(req, "cache_entries").len() < 3 {
         mark(&mut messages);
     }
+    let limit = crate::catalog::anthropic_max_tokens(s(req, "model"));
     let max = req["max_output_tokens"]
         .as_i64()
         .filter(|n| *n > 0)
-        .unwrap_or(16000);
+        .map_or(limit, |n| n.min(limit));
     let mut body = json!({"model":s(req,"model"),"max_tokens":max,"system":[{"type":"text","text":s(req,"instructions"),"cache_control":{"type":"ephemeral"}}],"messages":if messages.is_empty(){Value::Null}else{json!(messages)}});
     if req["fast"] == true {
         body["speed"] = json!("fast");
@@ -165,10 +171,10 @@ pub(crate) fn normalize_response(
     let stop_reason = s(&body, "stop_reason");
     match stop_reason {
         "end_turn" | "tool_use" | "stop_sequence" | "refusal" | "pause_turn" => {}
-        "max_tokens" => {
+        reason if cut_short(reason) => {
             return Err(fail(
                 "incomplete_response",
-                "provider returned an incomplete response: max_tokens".into(),
+                format!("provider returned an incomplete response: {reason}"),
             ))
         }
         "" => return Err(fail("protocol_error", "response has no stop_reason".into())),
@@ -473,10 +479,11 @@ pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Va
                 _ => return Err(malformed()),
             }
         }
-        if s(&message, "stop_reason") == "max_tokens" {
+        let stop_reason = s(&message, "stop_reason");
+        if cut_short(stop_reason) {
             return Err(error(
                 "incomplete_response",
-                "provider returned an incomplete response: max_tokens",
+                &format!("provider returned an incomplete response: {stop_reason}"),
             ));
         }
         if !stopped || !message.is_object() || !open.is_empty() {
@@ -523,8 +530,7 @@ pub(crate) fn transient(raw: &[u8], reserve_annotation: bool) -> (String, Value)
         let Ok(event) = serde_json::from_slice::<Value>(&data) else {
             break;
         };
-        if s(&event, "type") == "message_stop" || s(&event["delta"], "stop_reason") == "max_tokens"
-        {
+        if s(&event, "type") == "message_stop" || cut_short(s(&event["delta"], "stop_reason")) {
             return (String::new(), failure.usage);
         }
         if s(&event, "type") == "error" {
@@ -550,6 +556,63 @@ pub(crate) fn transient(raw: &[u8], reserve_annotation: bool) -> (String, Value)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn outgoing_max_tokens_is_the_models_limit_unless_the_request_asks_for_less() {
+        let sent = |model: &str, requested: Value| {
+            let config = json!({"provider":"anthropic"});
+            let request = json!({"model":model,"max_output_tokens":requested,"history":[]});
+            crate::provider::encode_request(&config, &request).unwrap()["max_tokens"].clone()
+        };
+        // A new Anthropic catalog row must state its documented limit here.
+        let documented = [
+            ("claude-haiku-5-5", 128_000),
+            ("claude-sonnet-5-5", 128_000),
+            ("claude-opus-5-5", 128_000),
+        ];
+        let catalog = crate::catalog::models();
+        let listed: Vec<_> = catalog
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|info| info["provider"] == "anthropic")
+            .map(|info| s(info, "id"))
+            .collect();
+        assert_eq!(listed, documented.map(|(model, _)| model));
+        // Unlisted ids, including dated or prefixed forms of listed ones, stay conservative.
+        let unlisted = ["claude-future", "claude-opus-5-5-20260922", ""].map(|id| (id, 16_000));
+        for (model, limit) in documented.into_iter().chain(unlisted) {
+            for unset in [Value::Null, json!(0), json!(-1)] {
+                assert_eq!(sent(model, unset), limit, "{model}");
+            }
+            assert_eq!(sent(model, json!(8192)), 8192, "{model}");
+            assert_eq!(sent(model, json!(limit)), limit, "{model}");
+            assert_eq!(sent(model, json!(limit + 1)), limit, "{model}");
+        }
+    }
+    #[test]
+    fn a_full_context_window_is_an_incomplete_response_not_a_protocol_error() {
+        let reason = "model_context_window_exceeded";
+        let body = json!({"stop_reason":reason,"content":[{"type":"text","text":"partial"}],"usage":{"input_tokens":3,"output_tokens":9}});
+        // The stream stops inside a tool call, so its arguments are not valid JSON.
+        let stream = [
+            json!({"type":"message_start","message":{"id":"m","model":"claude","content":[],"usage":{"input_tokens":3,"output_tokens":1}}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read_file","input":{}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}),
+            json!({"type":"content_block_stop","index":0}),
+            json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":9}}),
+            json!({"type":"message_stop"}),
+        ]
+        .map(|event| format!("data: {event}\n\n"))
+        .concat();
+        for failure in [
+            normalize(&crate::types::json_bytes(&body)).unwrap_err(),
+            assemble(stream.as_bytes()).unwrap_err(),
+        ] {
+            assert_eq!(failure.status, "incomplete_response");
+            assert!(failure.message.ends_with(reason), "{}", failure.message);
+            assert_eq!(failure.usage["output_tokens"], 9);
+        }
+    }
     #[test]
     fn fast_requests_select_speed_without_changing_default_bytes() {
         let mut request = json!({"model":"claude-opus-5-5","instructions":"p","history":[]});
