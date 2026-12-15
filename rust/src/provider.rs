@@ -210,7 +210,7 @@ pub fn configure(config: &mut Value) -> Result<(), String> {
         model = match provider.as_str() {
             "anthropic" => "claude-haiku-5-5",
             "gemini" => "gemini-4-hydrogen",
-            _ => "gpt-6.1-sol",
+            _ => "gpt-6.2-sol",
         }
         .into();
     }

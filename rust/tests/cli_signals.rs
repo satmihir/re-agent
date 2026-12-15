@@ -792,7 +792,7 @@ fn pty_model_picker_keeps_the_region_and_accepts_the_next_turn() {
         .any(|bytes| bytes == b"\x1b[?25l"));
     pty.send(b"after model picker\r");
     let (mut stream, body) = pty.request(&listener);
-    assert_eq!(body["model"], "gpt-6.1-sol");
+    assert_eq!(body["model"], "gpt-6.2-sol");
     assert_eq!(body["reasoning"]["effort"], "high");
     assert!(body.to_string().contains("after model picker"), "{body}");
     respond(&mut stream, false);
@@ -1476,7 +1476,7 @@ fn pty_backend_cancellation_withdraws_workspace_picker_without_input_and_reset_r
     pty.send(b"first consent\r");
     let (mut stream, _) = pty.request(&listener);
     let consent = |stream: &mut TcpStream, id: &str| {
-        let response = json!({"id":id,"object":"response","status":"completed","model":"gpt-6.1-sol","output":[{"type":"function_call","call_id":id,"name":"request_workspace_access","arguments":json!({"path":destination.path()}).to_string()}],"usage":{"input_tokens":13,"output_tokens":3}}).to_string();
+        let response = json!({"id":id,"object":"response","status":"completed","model":"gpt-6.2-sol","output":[{"type":"function_call","call_id":id,"name":"request_workspace_access","arguments":json!({"path":destination.path()}).to_string()}],"usage":{"input_tokens":13,"output_tokens":3}}).to_string();
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
         stream.flush().unwrap();
     };
@@ -1617,7 +1617,7 @@ fn pty_full_consent_receipt_ledger_cancels_the_run_instead_of_reopening_the_pick
         pty.send(b"ask at capacity\r");
         if checkpoint_enabled {
             let (mut stream, _) = pty.request(&listener);
-            let response = json!({"id":"capacity","object":"response","status":"completed","model":"gpt-6.1-sol","output":[{"type":"function_call","call_id":"capacity","name":"request_workspace_access","arguments":arguments}],"usage":{"input_tokens":13,"output_tokens":3}}).to_string();
+            let response = json!({"id":"capacity","object":"response","status":"completed","model":"gpt-6.2-sol","output":[{"type":"function_call","call_id":"capacity","name":"request_workspace_access","arguments":arguments}],"usage":{"input_tokens":13,"output_tokens":3}}).to_string();
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
             stream.flush().unwrap();
         }
@@ -1727,6 +1727,8 @@ fn pty_auto_startup_discloses_sharing_before_the_first_local_provider_request() 
     pty.send(b"first explicit task\r");
     let (mut stream, body) = pty.request(&listener);
     assert!(body.to_string().contains("first explicit task"), "{body}");
+    assert_eq!(body["model"], "gpt-6.1-sol");
+    assert_eq!(body["reasoning"]["effort"], "medium");
     respond(&mut stream, false);
     pty.wait(b"\x1b[?2004h");
     pty.send(b"/exit\r");

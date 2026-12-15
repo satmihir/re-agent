@@ -13,7 +13,7 @@ fn flags() -> Vec<(&'static str, &'static str, &'static str, Value)> {
         ("provider", "NAME", "openai, anthropic or gemini; inferred from the model name when omitted", json!("")),
         ("openai-auth", "MODE", "auto, key or chatgpt; defaults to REAGENT_OPENAI_AUTH, then auto", json!("")),
         ("model", "NAME", "model to request; defaults to REAGENT_MODEL, then the provider's default", json!("")),
-        ("reasoning-effort", "LEVEL", "reasoning effort to request; auto picks the provider's default, empty omits the parameter", json!("auto")),
+        ("reasoning-effort", "LEVEL", "reasoning effort to request; auto uses the catalog default for the model, empty omits the parameter", json!("auto")),
         ("scripted", "FILE", "replay model responses from a JSON script instead of calling a provider", json!("")),
         ("show-context", "", "print the request the first step would send, then exit", json!(false)),
         ("read-only", "", "withhold write and exec tools; only allow reading", json!(false)),

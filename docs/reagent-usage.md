@@ -120,9 +120,9 @@ next message picks up where it stopped.
 |---|---|
 | `--workspace` | Initial directory the tools may see. Defaults to the current one. |
 | `--allow-workspace PATH` | Preapprove an exact absolute workspace or prospective destination; repeatable. Approved roots can be used per tool call through `workspace`. Grants are not saved, so pass the flag again with `--resume` or `--continue` to re-grant. |
-| `--model`, `--provider` | Model to use. Falls back to `REAGENT_MODEL`, then the provider's default. |
-| `--reasoning-effort` | Effort from the model's own vocabulary; `auto` for the provider's default. |
-| `--auto` | Opt in to Jev routing; off by default. With no explicit target, fallback is Sol/medium. |
+| `--model`, `--provider` | Model to use. Falls back to `REAGENT_MODEL`, then the provider's default (`gpt-6.2-sol` for OpenAI without `--auto`). |
+| `--reasoning-effort` | Effort from the model's own vocabulary; `auto` uses the catalog default (`high` for Sol 6.2). |
+| `--auto` | Opt in to Jev routing; off by default. With no explicit target, fallback is `gpt-6.1-sol` at medium effort. |
 | `--agents` | Concurrent agents are on by default for `run` and `chat`; disable with `--agents=false`. Scripted replay keeps them off and rejects explicit `--agents`. |
 | `--openai-auth auto\|key\|chatgpt` | Which OpenAI credential to use. Defaults to `REAGENT_OPENAI_AUTH`, then `auto`. |
 | `--continue`, `--resume [ID]` | Reopen this workspace's latest chat, or pick a saved one (or name it by ID). |

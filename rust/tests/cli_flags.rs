@@ -291,7 +291,8 @@ fn invalid_auto_fallbacks_print_usage_for_run_and_chat() {
 #[test]
 fn default_model_and_effort_preview_and_explicit_overrides() {
     for (model_env, flags, model, effort) in [
-        ("", vec![], "gpt-6.1-sol", "high"),
+        ("", vec![], "gpt-6.2-sol", "high"),
+        ("", vec!["--provider", "openai"], "gpt-6.2-sol", "high"),
         ("", vec!["--model", "gpt-6.1-sol"], "gpt-6.1-sol", "high"),
         (
             "",
@@ -301,8 +302,8 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
         ),
         ("", vec!["--model", "gpt-5.6-luna"], "gpt-5.6-luna", "low"),
         ("", vec!["--model", "gpt-5.6-terra"], "gpt-5.6-terra", "low"),
-        ("", vec!["--reasoning-effort", "low"], "gpt-6.1-sol", "low"),
-        ("", vec!["--reasoning-effort", ""], "gpt-6.1-sol", ""),
+        ("", vec!["--reasoning-effort", "low"], "gpt-6.2-sol", "low"),
+        ("", vec!["--reasoning-effort", ""], "gpt-6.2-sol", ""),
         ("gpt-6-luna", vec![], "gpt-6-luna", "medium"),
         (
             "gpt-6-luna",

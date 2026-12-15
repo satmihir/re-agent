@@ -145,12 +145,12 @@ SCENARIOS = {
         "startup_argv": [],
         "startup_selected": None,
         "steps": [
-            ("wait_status", "gpt-6.1-sol", 5),
+            ("wait_status", "gpt-6.2-sol / high", 5),
             ("expect", "screen_has", "re:agent"),
             ("expect", "screen_has", "session ID:"),
             ("type", "First bare startup message."), ("key", "enter"),
             ("wait", "Startup follow-up accepted.", 5),
-            ("wait_status", "gpt-6.1-sol", 5),
+            ("wait_status", "gpt-6.2-sol", 5),
             ("show", "Bare reagent opens chat and accepts its first real offline request"),
             ("expect", "region_after_output"), ("expect", "status_row_last"),
             ("key", "ctrl-d"), ("exit", 0, "", 5),
@@ -163,10 +163,10 @@ SCENARIOS = {
                           ("other", "Newer unrelated conversation.")],
         "startup_selected": 1,
         "steps": [
-            ("wait_status", "gpt-6.1-sol", 5),
+            ("wait_status", "gpt-6.2-sol", 5),
             ("type", "Continue the saved conversation."), ("key", "enter"),
             ("wait", "Startup follow-up accepted.", 5),
-            ("wait_status", "gpt-6.1-sol", 5),
+            ("wait_status", "gpt-6.2-sol", 5),
             ("show", "Continue restores this workspace's latest history, not the newest unrelated session"),
             ("expect", "region_after_output"), ("expect", "status_row_last"),
             ("key", "ctrl-d"), ("exit", 0, "", 5),
@@ -179,10 +179,10 @@ SCENARIOS = {
                           ("other", "Newer conversation outside the selected workspace.")],
         "startup_selected": 0,
         "steps": [
-            ("wait_status", "gpt-6.1-sol", 5),
+            ("wait_status", "gpt-6.2-sol", 5),
             ("type", "Continue through a symlinked workspace."), ("key", "enter"),
             ("wait", "Startup follow-up accepted.", 5),
-            ("wait_status", "gpt-6.1-sol", 5),
+            ("wait_status", "gpt-6.2-sol", 5),
             ("show", "Explicit chat --continue accepts a canonical-equivalent --workspace selector"),
             ("expect", "region_after_output"), ("expect", "status_row_last"),
             ("key", "ctrl-d"), ("exit", 0, "", 5),
@@ -199,10 +199,10 @@ SCENARIOS = {
             ("wait_regex", r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", 5),
             ("expect", "screen_has", "Newest cross-workspace conversation."),
             ("show", "Resume picker shows dated session previews across workspaces"),
-            ("key", "enter"), ("wait_status", "gpt-6.1-sol", 5),
+            ("key", "enter"), ("wait_status", "gpt-6.2-sol", 5),
             ("type", "Follow up after choosing a session."), ("key", "enter"),
             ("wait", "Startup follow-up accepted.", 5),
-            ("wait_status", "gpt-6.1-sol", 5),
+            ("wait_status", "gpt-6.2-sol", 5),
             ("show", "The picked conversation accepts its next message with restored history"),
             ("expect", "region_after_output"), ("expect", "status_row_last"),
             ("key", "ctrl-d"), ("exit", 0, "", 5),
@@ -230,10 +230,10 @@ SCENARIOS = {
             ("key", "down"), ("key", "down"), ("key", "enter"),
             ("wait", "Resume session · 2/2", 5),
             ("show", "Startup selection can page forward, back, then select an older Session"),
-            ("key", "enter"), ("wait_status", "gpt-6.1-sol", 5),
+            ("key", "enter"), ("wait_status", "gpt-6.2-sol", 5),
             ("type", "Continue the paged conversation."), ("key", "enter"),
             ("wait", "Startup follow-up accepted.", 5),
-            ("wait_status", "gpt-6.1-sol", 5),
+            ("wait_status", "gpt-6.2-sol", 5),
             ("expect", "region_after_output"), ("expect", "status_row_last"),
             ("key", "ctrl-d"), ("exit", 0, "", 5),
         ],
@@ -642,11 +642,11 @@ SCENARIOS = {
         "default_model": True,
         "size": (24, 110),
         "steps": [
-            ("wait_status", "gpt-6.1-sol / high", 5),
+            ("wait_status", "gpt-6.2-sol / high", 5),
             ("show", "Default model and high effort at startup"),
             ("type", "hello"), ("key", "enter"),
             ("wait", "ChatGPT reply.", 5),
-            ("wait_status", "gpt-6.1-sol / high", 5),
+            ("wait_status", "gpt-6.2-sol / high", 5),
             ("show", "Default model remains high after a request with GC enabled"),
             ("type", "/model 2 fresh"), ("key", "enter"),
             ("wait", "switched to gpt-6.1-terra", 5),
@@ -664,7 +664,7 @@ SCENARIOS = {
         "default_model": True,
         "size": (24, 110),
         "steps": [
-            ("wait_status", "gpt-6.1-sol / high", 5),
+            ("wait_status", "gpt-6.2-sol / high", 5),
             ("type", "/model"), ("key", "enter"),
             ("wait", "gpt-6.1-terra", 5),
             ("show", "Model picker after removing GPT 5.6"),
@@ -676,7 +676,7 @@ SCENARIOS = {
             ("expect", "screen_has", "6  claude-haiku-5-5"),
             ("expect", "screen_has", "7  claude-sonnet-5-5"),
             ("expect", "screen_has", "8  claude-opus-5-5"),
-            ("expect", "screen_has", "9  gpt-6.2-sol"),
+            ("expect", "screen_has", "❯ 9  gpt-6.2-sol"),
             ("expect", "screen_has", "12  gpt-6.2-astra"),
             ("expect", "screen_has", "13  gpt-6.3-astra"),
             ("expect", "screen_has", "14  claude-fable-5-2"),
@@ -2631,7 +2631,7 @@ def run(binary, name, scenario, workspace):
                 startup_requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 ordinal = len(startup_requests)
                 text = f"Seed answer {ordinal}." if ordinal <= len(startup_seeds) else "Startup follow-up accepted."
-                response = {"id": f"startup-{ordinal}", "status": "completed", "model": "gpt-6.1-sol",
+                response = {"id": f"startup-{ordinal}", "status": "completed", "model": "gpt-6.2-sol",
                             "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}],
                             "usage": {"input_tokens": 11, "output_tokens": 3}}
                 body = json.dumps(response).encode()
@@ -2648,7 +2648,7 @@ def run(binary, name, scenario, workspace):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         extra_env.update(API_PROXY_PROVIDER="openai", API_PROXY_URL=f"http://127.0.0.1:{server.server_port}/v1/responses",
                          OPENAI_API_KEY="", ANTHROPIC_API_KEY="", ANTHROPIC_AUTH_TOKEN="", REAGENT_OPENAI_API_KEY_COMMAND="",
-                         REAGENT_ANTHROPIC_API_KEY_COMMAND="", REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND="", TYPESAFE_API_KEY="", REAGENT_MODEL="gpt-6.1-sol",
+                         REAGENT_ANTHROPIC_API_KEY_COMMAND="", REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND="", TYPESAFE_API_KEY="", REAGENT_MODEL="",
                          REAGENT_OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                          REAGENT_ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                          REAGENT_CONTEXT_WINDOW_TOKENS="", REAGENT_CONTEXT_GC_AGE_STEPS="", REAGENT_CONTEXT_GC_CONSOLIDATE="")
@@ -3017,8 +3017,8 @@ def run(binary, name, scenario, workspace):
                                 failures.append("Astra request lost low verbosity or enabled unverified Fast mode")
                         if scenario.get("default_model"):
                             body = json.loads(request)
-                            if body.get("model") != "gpt-6.1-sol" or body.get("reasoning", {}).get("effort") != "high":
-                                failures.append("Default request did not use gpt-6.1-sol/high")
+                            if body.get("model") != "gpt-6.2-sol" or body.get("reasoning", {}).get("effort") != "high":
+                                failures.append("Default request did not use gpt-6.2-sol/high")
                             if not any(tool.get("name") == "recall" for tool in body.get("tools", [])):
                                 failures.append("Default request lacked GC recall")
                         if "truncation" in json.loads(request):
@@ -3298,6 +3298,9 @@ def run(binary, name, scenario, workspace):
         expected_requests = len(startup_seeds) + int(sends_message)
         if len(startup_requests) != expected_requests:
             failures.append(f"startup made {len(startup_requests)} requests, expected {expected_requests}")
+        for ordinal, request in enumerate(startup_requests, 1):
+            if request.get("model") != "gpt-6.2-sol" or request.get("reasoning", {}).get("effort") != "high":
+                failures.append(f"Startup request {ordinal} did not use gpt-6.2-sol/high")
         selected = scenario.get("startup_selected")
         if sends_message and selected is not None and len(startup_requests) == expected_requests:
             restored = json.dumps(startup_requests[-1].get("input", []))

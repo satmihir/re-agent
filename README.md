@@ -75,6 +75,9 @@ Start a chat in a repository of yours:
 ./reagent --workspace ../your-repo
 ```
 
+By default, `run` and `chat` use OpenAI's Sol 6.2 (`gpt-6.2-sol`) at high
+reasoning effort. Use `--model` or `REAGENT_MODEL` to choose a different model.
+
 ## Embed it
 
 The terminal chat is built on the Session API, and your program can use the

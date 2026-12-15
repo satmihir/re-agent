@@ -22,7 +22,7 @@ Luna/high is not assumed to outrank Sol/low. The configured fallback is retained
 and deduplicated; a different configured model also contributes its high pair
 when supported (at most eight pairs). A sole candidate or missing TypeSafe key
 needs no router calls.
-Normal run/chat defaults are **`gpt-6.1-sol` at high effort**; explicit model,
+Normal run/chat defaults are **`gpt-6.2-sol` at high effort**; explicit model,
 `REAGENT_MODEL` and effort selections still win. Selecting 6.1 Sol in the picker
 also defaults to high. Opt-in Auto keeps its separate fallback described above.
 The `/model` picker lists every catalog model with its number, efforts and
