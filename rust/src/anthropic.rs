@@ -38,6 +38,18 @@ fn cut_short(stop_reason: &str) -> bool {
     matches!(stop_reason, "max_tokens" | "model_context_window_exceeded")
 }
 
+// The API requires max_tokens, and every Claude 4 or later model accepts this much. It is not a
+// claim about a model's limit, only what is sent when neither metadata nor documentation gives one.
+const UNVERIFIED_MAX_TOKENS: i64 = 16_000;
+
+/// max_tokens applies a request's lower output cap, if it has one, to the model's limit.
+pub(crate) fn max_tokens(req: &Value, limit: i64) -> i64 {
+    req["max_output_tokens"]
+        .as_i64()
+        .filter(|n| *n > 0)
+        .map_or(limit, |n| n.min(limit))
+}
+
 pub fn encode_request(req: &Value) -> Result<Value, String> {
     let preview_count: usize = array(req, "history")
         .iter()
@@ -110,11 +122,9 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
     if array(req, "cache_entries").len() < 3 {
         mark(&mut messages);
     }
-    let limit = crate::catalog::anthropic_max_tokens(s(req, "model"));
-    let max = req["max_output_tokens"]
-        .as_i64()
-        .filter(|n| *n > 0)
-        .map_or(limit, |n| n.min(limit));
+    let limit =
+        crate::catalog::anthropic_max_tokens(s(req, "model")).unwrap_or(UNVERIFIED_MAX_TOKENS);
+    let max = max_tokens(req, limit);
     let mut body = json!({"model":s(req,"model"),"max_tokens":max,"system":[{"type":"text","text":s(req,"instructions"),"cache_control":{"type":"ephemeral"}}],"messages":if messages.is_empty(){Value::Null}else{json!(messages)}});
     if req["fast"] == true {
         body["speed"] = json!("fast");
@@ -586,14 +596,16 @@ mod tests {
             .map(|info| s(info, "id"))
             .collect();
         assert_eq!(listed, documented.map(|(model, _)| model));
-        // Unlisted ids, including dated or prefixed forms of listed ones, stay conservative.
+        // Encoding is offline: other ids get their documented limit, never a sibling's.
         let unlisted = [
-            "claude-future",
-            "claude-fable-5-1",
-            "claude-opus-5-5-20260922",
-            "",
-        ]
-        .map(|id| (id, 16_000));
+            ("claude-fable-5-1", 128_000),
+            ("claude-opus-4-6", 128_000),
+            ("claude-haiku-4-5", 64_000),
+            ("claude-opus-4-5-20251101", 64_000),
+            ("claude-future", 16_000),
+            ("claude-opus-5-5-20260922", 16_000),
+            ("", 16_000),
+        ];
         for (model, limit) in documented.into_iter().chain(unlisted) {
             for unset in [Value::Null, json!(0), json!(-1)] {
                 assert_eq!(sent(model, unset), limit, "{model}");

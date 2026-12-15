@@ -11,6 +11,7 @@ mod event_tests;
 #[path = "transport/gemini_tests.rs"]
 mod gemini_tests;
 pub mod http;
+mod model_limits;
 #[cfg(test)]
 #[path = "transport/performance_tests.rs"]
 mod performance_tests;
@@ -24,6 +25,8 @@ use std::{
     io::Read,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const ANTHROPIC_BASE: &str = "https://api.anthropic.com/v1";
 
 pub fn base(variable: &str, fallback: &str) -> String {
     std::env::var(variable)
@@ -98,6 +101,19 @@ pub fn redact(text: &str, secrets: &[String], endpoint: &str) -> String {
         }
     }
     result
+}
+
+fn anthropic_headers<'a>(
+    request: http::RequestBuilder<'a>,
+    bearer: bool,
+    token: &str,
+) -> http::RequestBuilder<'a> {
+    let request = if bearer {
+        request.bearer_auth(token)
+    } else {
+        request.header("x-api-key", token)
+    };
+    request.header("anthropic-version", "2023-06-01")
 }
 
 pub struct Transport {
@@ -225,7 +241,7 @@ impl Transport {
         let endpoint = if provider == "anthropic" {
             format!(
                 "{}/messages",
-                base("REAGENT_ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1")
+                base("REAGENT_ANTHROPIC_BASE_URL", ANTHROPIC_BASE)
             )
         } else if provider == "gemini" {
             format!(
@@ -358,12 +374,7 @@ impl Transport {
                     .header("Content-Type", "application/json")
                     .body(bytes.clone());
                 if provider == "anthropic" {
-                    req = if bearer {
-                        req.bearer_auth(&token)
-                    } else {
-                        req.header("x-api-key", &token)
-                    };
-                    req = req.header("anthropic-version", "2023-06-01");
+                    req = anthropic_headers(req, bearer, &token);
                     let mut betas = Vec::new();
                     if body["thinking"]["block_binding"].is_object() {
                         betas.push("thinking-binding-controls-2026-08-01");

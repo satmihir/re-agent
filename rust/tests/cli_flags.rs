@@ -348,6 +348,10 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
             assert_eq!(request["max_tokens"], 128_000, "{flags:?}");
             assert_eq!(request["thinking"]["type"], "adaptive", "{flags:?}");
         }
+        if model == "claude-haiku-4-5" {
+            // Previews stay offline, so an unlisted model shows its documented limit.
+            assert_eq!(request["max_tokens"], 64_000, "{flags:?}");
+        }
         if model.starts_with("gpt-5.6-") {
             assert!(request.get("text").is_none(), "{flags:?}");
         }

@@ -53,7 +53,10 @@ fn read_request(stream: &mut TcpStream) -> (String, Value) {
             k.eq_ignore_ascii_case("content-length")
                 .then(|| v.trim().parse::<usize>().unwrap())
         })
-        .unwrap();
+        .unwrap_or(0);
+    if size == 0 {
+        return (path, Value::Null);
+    }
     let mut body = vec![0; size];
     stream.read_exact(&mut body).unwrap();
     (path, serde_json::from_slice(&body).unwrap())
@@ -104,6 +107,8 @@ fn isolated(name: &str, replies: Vec<Reply>, held: bool, image_key: bool) -> Opt
                 }
                 json!({"data":[{"b64_json":STANDARD.encode(png())}],
                        "usage":{"input_tokens":7,"output_tokens":11,"total_tokens":18}})
+            } else if path.contains("/models/") {
+                json!({"type":"model","max_tokens":48_000})
             } else {
                 save(&directory, &format!("chat-{chats}.json"), &request);
                 let reply = replies.get(chats).expect("unexpected chat request").clone();
@@ -677,6 +682,7 @@ fn a_resumed_unlisted_claude_chat_resends_its_image_results_unchanged() {
     assert_eq!(reply(&api, "one", "look at boat.png").reply, b"A boat.");
     let first = request(&root, "chat-0.json");
     assert_eq!(first["model"], model);
+    assert_eq!(first["max_tokens"], 48_000);
     assert!(tool_names(&first).iter().any(|name| name == "view_image"));
     api.close().unwrap();
 
