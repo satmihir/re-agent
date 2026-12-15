@@ -510,6 +510,10 @@ pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Va
             ));
         }
         for (index, input) in arguments {
+            // A call without arguments may stream only empty text; its starting input stands.
+            if input.trim().is_empty() {
+                continue;
+            }
             let block = &mut blocks[index];
             if crate::provider::decode_json(input.as_bytes()).is_ok() {
                 block["input"] = crate::raw::new(input.as_bytes());
@@ -793,6 +797,53 @@ mod tests {
             .unwrap_err()
             .message
             .contains("overloaded"));
+    }
+
+    /// Assembles one completed turn whose tool calls start with `{}` and then stream these fragments.
+    fn tool_call_turn(calls: &[&[&str]]) -> Result<Value, ModelError> {
+        let mut events = vec![json!({"type":"message_start","message":{"id":"m","content":[]}})];
+        for (index, fragments) in calls.iter().enumerate() {
+            events.push(json!({"type":"content_block_start","index":index,"content_block":{"type":"tool_use","id":format!("call-{index}"),"name":"git_status","input":{}}}));
+            for fragment in *fragments {
+                events.push(json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":fragment}}));
+            }
+            events.push(json!({"type":"content_block_stop","index":index}));
+        }
+        events.push(json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":2}}));
+        events.push(json!({"type":"message_stop"}));
+        let raw = events
+            .iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect::<String>();
+        normalize(&crate::types::json_bytes(&assemble(raw.as_bytes())?))
+    }
+
+    #[test]
+    fn a_tool_call_without_argument_text_keeps_its_starting_input() {
+        for fragments in [&[""][..], &[" ", "\n\t", ""], &[]] {
+            let response = tool_call_turn(&[fragments])
+                .unwrap_or_else(|error| panic!("{fragments:?}: {}", error.message));
+            assert_eq!(response["blocks"][0]["call"]["arguments"], "{}");
+            // The next request replays the native item, so its input must stay an object too.
+            let native = crate::types::json_string(&response["native"]["items"]);
+            assert!(native.contains(r#""input":{}"#), "{native}");
+        }
+        for malformed in ["{", " {", "null}"] {
+            let error = tool_call_turn(&[&[malformed]]).unwrap_err();
+            assert_eq!(error.status, "protocol_error", "{malformed:?}");
+        }
+    }
+
+    #[test]
+    fn a_no_argument_call_and_the_call_after_it_keep_their_own_inputs() {
+        let response = tool_call_turn(&[&[""], &["{\"path\":", "\"a\"}"]]).unwrap();
+        let blocks = array(&response, "blocks");
+        assert_eq!(blocks.len(), 2);
+        for (index, arguments) in ["{}", r#"{"path":"a"}"#].into_iter().enumerate() {
+            let call = &blocks[index]["call"];
+            assert_eq!(call["call_id"], format!("call-{index}"));
+            assert_eq!(call["arguments"], arguments);
+        }
     }
 
     #[test]
