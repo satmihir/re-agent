@@ -313,6 +313,13 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
         ("", vec!["--provider", "anthropic"], "claude-haiku-5-5", ""),
         (
             "",
+            vec!["--model", "claude-fable-5-2"],
+            "claude-fable-5-2",
+            "",
+        ),
+        ("claude-fable-5-2", vec![], "claude-fable-5-2", ""),
+        (
+            "",
             vec!["--model", "claude-haiku-4-5"],
             "claude-haiku-4-5",
             "",
@@ -335,6 +342,11 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
         assert_eq!(request["model"], model, "{flags:?}");
         if model == "claude-haiku-5-5" {
             assert_eq!(request["output_config"]["effort"], "medium", "{flags:?}");
+        }
+        if model == "claude-fable-5-2" {
+            assert_eq!(request["output_config"]["effort"], "high", "{flags:?}");
+            assert_eq!(request["max_tokens"], 128_000, "{flags:?}");
+            assert_eq!(request["thinking"]["type"], "adaptive", "{flags:?}");
         }
         if model.starts_with("gpt-5.6-") {
             assert!(request.get("text").is_none(), "{flags:?}");

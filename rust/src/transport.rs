@@ -1127,6 +1127,39 @@ mod tests {
     }
 
     #[test]
+    fn fable_requests_carry_the_beta_header_their_thinking_setting_needs() {
+        use std::io::Write;
+        for (fast, betas) in [
+            (false, "thinking-binding-controls-2026-08-01"),
+            (
+                true,
+                "thinking-binding-controls-2026-08-01,fast-mode-2026-02-01",
+            ),
+        ] {
+            let (endpoint, server) = http::tests::server(move |mut stream| {
+                let headers = http::tests::request(&mut stream);
+                assert!(
+                    headers.contains(&format!("anthropic-beta: {betas}\r\n")),
+                    "{headers}"
+                );
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .unwrap();
+            });
+            let config = json!({"provider":"anthropic","model":"claude-fable-5-2","fast":fast});
+            let request = crate::context::build_context(&config, json!({}), &[], json!([]));
+            let body = crate::provider::encode_request(&config, &request).unwrap();
+            assert_eq!(body.get("speed"), fast.then_some(&json!("fast")));
+            let mut transport = Transport::new(&config);
+            let (status, _) = transport.call_endpoint(&request, &body, &endpoint).unwrap();
+            server.join().unwrap();
+            assert_eq!(status, 200);
+        }
+    }
+
+    #[test]
     fn rejected_fast_requests_return_without_retry_or_fallback() {
         use std::io::Write;
         for provider in ["anthropic", "openai"] {

@@ -130,6 +130,13 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
     if !s(req, "reasoning_effort").is_empty() {
         body["output_config"] = json!({"effort":s(req,"reasoning_effort")});
     }
+    if s(req, "model") == "claude-fable-5-2" {
+        // Fable 5.2 answers 400 when instructions, tools or messages before a replayed thinking
+        // block changed. GC, reply suggestions and summaries without hosted search all do that,
+        // so let the server drop blocks that no longer match; matching ones are unaffected.
+        body["thinking"] =
+            json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}});
+    }
     // GC invalidates Opus 5.5's conversation-bound thinking signatures. Other
     // models require a thinking mode with this option; keep their defaults.
     if s(req, "model") == "claude-opus-5-5"
@@ -568,6 +575,7 @@ mod tests {
             ("claude-haiku-5-5", 128_000),
             ("claude-sonnet-5-5", 128_000),
             ("claude-opus-5-5", 128_000),
+            ("claude-fable-5-2", 128_000),
         ];
         let catalog = crate::catalog::models();
         let listed: Vec<_> = catalog
@@ -579,7 +587,13 @@ mod tests {
             .collect();
         assert_eq!(listed, documented.map(|(model, _)| model));
         // Unlisted ids, including dated or prefixed forms of listed ones, stay conservative.
-        let unlisted = ["claude-future", "claude-opus-5-5-20260922", ""].map(|id| (id, 16_000));
+        let unlisted = [
+            "claude-future",
+            "claude-fable-5-1",
+            "claude-opus-5-5-20260922",
+            "",
+        ]
+        .map(|id| (id, 16_000));
         for (model, limit) in documented.into_iter().chain(unlisted) {
             for unset in [Value::Null, json!(0), json!(-1)] {
                 assert_eq!(sent(model, unset), limit, "{model}");
@@ -952,6 +966,44 @@ mod tests {
             }
         }
         assert_eq!(accepted, snapshot);
+    }
+
+    #[test]
+    fn fable_replays_thinking_verbatim_and_lets_the_server_drop_blocks_whose_prefix_changed() {
+        let response = normalize(br#"{"stop_reason":"tool_use","content":[{"type":"thinking","thinking":"","signature":"bound"},{"type":"tool_use","id":"a","name":"read_file","input":{}}]}"#).unwrap();
+        let accepted = vec![
+            json!({"kind":"user","user":{"text":"task"}}),
+            json!({"kind":"assistant","assistant":response}),
+            json!({"kind":"tool","tool":{"call_id":"a","name":"read_file","outcome":{"ok":true,"code":"ok","data":{"text":"original"},"effect":"none"}}}),
+        ];
+        let collected =
+            crate::context_gc::history(&accepted, &json!({"a":{"placeholder":"[dropped]"}}));
+        let plain = json!({"model":"claude-fable-5-2","reasoning_effort":"max","history":accepted});
+        // Each variant changes content before the stored thinking block, or could on a later request.
+        let mut first = plain.clone();
+        first["history"] = json!([accepted[0]]);
+        let mut after_gc = plain.clone();
+        after_gc["history"] = json!(collected);
+        let mut suggestion = plain.clone();
+        suggestion[crate::suggest_reply::NAME] = json!(true);
+        let mut search = plain.clone();
+        search["web_search"] = json!(true);
+        for request in [first, plain, after_gc, suggestion, search] {
+            let body = encode_request(&request).unwrap();
+            assert_eq!(
+                body["thinking"],
+                json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}})
+            );
+            assert_eq!(body["output_config"], json!({"effort":"max"}));
+            // Fable rejects forced tool use and sampling settings.
+            assert_eq!(body["tool_choice"]["type"], "auto");
+            for rejected in ["temperature", "top_p", "top_k"] {
+                assert!(body.get(rejected).is_none());
+            }
+            if array(&request, "history").len() > 1 {
+                assert_eq!(body["messages"][1]["content"], response["native"]["items"]);
+            }
+        }
     }
 
     #[test]
