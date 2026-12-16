@@ -53,7 +53,7 @@ fn read_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, 
     let build = |n: usize| {
         let end = start - 1 + n;
         json!({"path":ws.relative(&abs),"sha256":snap.sha256,"size_bytes":snap.content.len(),"total_lines":total,
-            "lines":snap.lines.iter().skip(start-1).take(n).enumerate().map(|(i,s)|json!({"number":start+i,"text":s})).collect::<Vec<_>>(),
+            "start_line":start,"lines":&snap.lines[start-1..end],
             "next_line":if end<total {Some(end+1)}else{None},"eof":end==total})
     };
     let shown = fit_elements(ws, count, build);

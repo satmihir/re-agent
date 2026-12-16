@@ -3000,6 +3000,28 @@ mod tests {
     }
 
     #[test]
+    fn read_span_numbers_lines_from_start_line_and_authorizes_edits() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("f"), "one\n\n\"q\" \\ é\nlast").unwrap();
+        let config = json!({"workspace":root.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let args = r#"{"path":"f","start_line":2,"max_lines":2}"#;
+        let read = execute(&mut state, &config, "read_file", args).unwrap();
+        let data = &read["data"];
+        assert_eq!(data["start_line"], 2);
+        assert_eq!(data["lines"], json!(["", "\"q\" \\ é"]));
+        assert_eq!(
+            (data["next_line"].clone(), data["eof"].clone()),
+            (json!(4), json!(false))
+        );
+        let edit = r#"{"path":"f","old_text":"\"q\"","new_text":"q"}"#;
+        assert_eq!(
+            execute(&mut state, &config, "edit_file", edit).unwrap()["ok"],
+            true
+        );
+    }
+
+    #[test]
     fn withheld_aliases_and_recursive_delete_are_guarded() {
         use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();
@@ -3271,7 +3293,7 @@ mod tests {
             assert_eq!(result["ok"], true, "{name}: {result}");
             assert_eq!(result["workspace"], json!(other), "{name}");
             match name {
-                "read_file" => assert_eq!(result["data"]["lines"][0]["text"], "other"),
+                "read_file" => assert_eq!(result["data"]["lines"][0], "other"),
                 "search_text" => assert_eq!(result["data"]["matches"][0]["path"], "x.txt"),
                 "exec" if result["data"]["id"].is_null() => {
                     assert_eq!(result["data"]["stdout"], "other\n")
@@ -3285,7 +3307,7 @@ mod tests {
         assert_eq!(state.workspace.root, launch);
         assert_eq!(state.approved_paths(), grants);
         let read = execute(&mut state, &config, "read_file", r#"{"path":"x.txt"}"#).unwrap();
-        assert_eq!(read["data"]["lines"][0]["text"], "launch");
+        assert_eq!(read["data"]["lines"][0], "launch");
     }
 
     #[test]
@@ -3425,7 +3447,7 @@ mod tests {
             assert_eq!(granted["ok"], approve, "{granted}");
             let result = execute(&mut state, &config, "read_file", &read).unwrap();
             if approve {
-                assert_eq!(result["data"]["lines"][0]["text"], "other");
+                assert_eq!(result["data"]["lines"][0], "other");
                 let edit = selecting(
                     &other,
                     json!({"path":"x.txt","old_text":"other","new_text":"edited"}),
@@ -3509,7 +3531,7 @@ mod tests {
             &selecting(&launch, json!({"path":"x.txt"})),
         )
         .unwrap();
-        assert_eq!(read["data"]["lines"][0]["text"], "launch");
+        assert_eq!(read["data"]["lines"][0], "launch");
         assert_eq!(read["workspace"], json!(launch));
     }
 }
