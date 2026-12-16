@@ -828,6 +828,9 @@ fn in_selected_workspace(
             }
             "git_inspect" => crate::tool_git::inspect(workspace, config, &args),
             "git_do" => crate::tool_git::git_do(workspace, config, &args),
+            "edit_file" | "write_file" if args.get("check").is_some_and(|c| !c.is_null()) => {
+                checked_change(workspace, config, name, args, region)
+            }
             _ => Ok(crate::tool_files::execute(workspace, config, name, &args)
                 .unwrap_or_else(|bad| bad)),
         }?;
@@ -838,6 +841,54 @@ fn in_selected_workspace(
         }
         _ => outcome,
     })
+}
+
+/// checked_change publishes an edit or write, then runs its `check` command, so a change and the
+/// test that checks it take one model request. An invalid check refuses the call before any
+/// change; a failed change never runs the check; a failed check fails the call but the change stays.
+fn checked_change(
+    workspace: &mut Workspace,
+    config: &Value,
+    name: &str,
+    mut args: Value,
+    region: Option<&crate::terminal::RegionHandle>,
+) -> Result<Value, String> {
+    let check = args.as_object_mut().unwrap().remove("check").unwrap();
+    if config["no_exec"] == true {
+        return Ok(fail(
+            "permission_denied",
+            "check runs a command, which this Session cannot do",
+        ));
+    }
+    let prepared = match crate::tool_exec::prepare(workspace, &check, 120_000) {
+        Ok(prepared) => prepared,
+        Err(mut bad) => {
+            bad["message"] = json!(format!("check: {}", bad["message"].as_str().unwrap_or("")));
+            return Ok(bad);
+        }
+    };
+    let mut changed = match crate::tool_files::execute(workspace, config, name, &args) {
+        Ok(changed) => changed,
+        Err(bad) => return Ok(bad),
+    };
+    let mut checked =
+        prepared.execute(config, &crate::cancellation::token(config), region, None)?;
+    if checked["ok"] != true {
+        let message = format!(
+            "the change was published, but its check failed: {}",
+            checked["message"].as_str().unwrap_or("")
+        );
+        changed["ok"] = json!(false);
+        changed["code"] = checked["code"].clone();
+        changed["message"] = json!(message);
+        changed["truncated"] = checked["truncated"].clone();
+        if checked["effect"] == "unknown" {
+            changed["effect"] = json!("unknown");
+        }
+    }
+    checked.as_object_mut().unwrap().shift_remove("workspace");
+    changed["data"]["check"] = checked;
+    Ok(changed)
 }
 
 /// select removes a call's `workspace` argument and returns the opened root it names, or None for
@@ -3000,6 +3051,140 @@ mod tests {
     }
 
     #[test]
+    fn read_span_numbers_lines_from_start_line_and_authorizes_edits() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("f"), "one\n\n\"q\" \\ é\nlast").unwrap();
+        let config = json!({"workspace":root.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let args = r#"{"path":"f","start_line":2,"max_lines":2}"#;
+        let read = execute(&mut state, &config, "read_file", args).unwrap();
+        let data = &read["data"];
+        assert_eq!(data["start_line"], 2);
+        assert_eq!(data["lines"], json!(["", "\"q\" \\ é"]));
+        assert_eq!(
+            (data["next_line"].clone(), data["eof"].clone()),
+            (json!(4), json!(false))
+        );
+        let edit = r#"{"path":"f","old_text":"\"q\"","new_text":"q"}"#;
+        assert_eq!(
+            execute(&mut state, &config, "edit_file", edit).unwrap()["ok"],
+            true
+        );
+    }
+
+    #[test]
+    fn multi_file_read_records_shown_files_and_lists_the_rest() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a"), "a1\na2\n").unwrap();
+        fs::write(
+            root.path().join("big"),
+            format!("{}\n", "x".repeat(200)).repeat(250),
+        )
+        .unwrap();
+        fs::write(root.path().join("c"), "c1\n").unwrap();
+        let config = json!({"workspace":root.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let args = r#"{"paths":["a","missing","big","c"]}"#;
+        let read = execute(&mut state, &config, "read_file", args).unwrap();
+        assert!(crate::types::json_string(&read).len() <= crate::workspace::MAX_RESULT_BYTES);
+        assert_eq!(read["truncated"], true);
+        let data = &read["data"];
+        assert_eq!(data["files"][0]["lines"], json!(["a1", "a2"]));
+        assert_eq!(data["files"][0]["eof"], true);
+        assert_eq!(data["files"][1]["path"], "big");
+        assert_eq!(data["files"][1]["eof"], false);
+        assert_eq!(data["errors"][0]["path"], "missing");
+        assert_eq!(data["errors"][0]["code"], "not_found");
+        assert_eq!(data["omitted"], json!(["c"]));
+        let edit = |path: &str, old: &str| {
+            json!({"path":path,"old_text":old,"new_text":"new"}).to_string()
+        };
+        let edited = execute(&mut state, &config, "edit_file", &edit("a", "a2")).unwrap();
+        assert_eq!(edited["ok"], true);
+        let refused = execute(&mut state, &config, "edit_file", &edit("c", "c1")).unwrap();
+        assert_eq!(refused["code"], "invalid_arguments");
+    }
+
+    #[test]
+    fn a_change_runs_its_check_only_after_publishing_and_keeps_a_red_result() {
+        let root = tempfile::tempdir().unwrap();
+        let config = json!({"workspace":root.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let check = |script: &str| json!({"argv":["sh","-c",script],"cwd":"."});
+        let call = |state: &mut ToolState, name: &str, args: Value| {
+            execute(state, &config, name, &args.to_string()).unwrap()
+        };
+        let bad = json!({"path":"t","content":"x","check":{"argv":["true"],"cwd":"missing"}});
+        let refused = call(&mut state, "write_file", bad);
+        assert!(refused["message"].as_str().unwrap().starts_with("check: "));
+        assert!(!root.path().join("t").exists());
+        let red = call(
+            &mut state,
+            "write_file",
+            json!({"path":"t","content":"x","check":check("cat t; exit 1")}),
+        );
+        assert_eq!(
+            (red["ok"].clone(), red["code"].clone()),
+            (json!(false), json!("command_failed"))
+        );
+        assert_eq!(red["effect"], "applied");
+        assert_eq!(red["data"]["after_sha256"], crate::workspace::digest(b"x"));
+        assert_eq!(red["data"]["check"]["data"]["stdout"], "x");
+        let unread =
+            json!({"path":"t","old_text":"absent","new_text":"y","check":check("touch ran")});
+        assert_eq!(
+            call(&mut state, "edit_file", unread)["code"],
+            "edit_not_found"
+        );
+        assert!(!root.path().join("ran").exists());
+        let green = call(
+            &mut state,
+            "edit_file",
+            json!({"path":"t","old_text":"x","new_text":"y","check":check("grep -q y t")}),
+        );
+        assert_eq!(
+            (green["ok"].clone(), green["data"]["check"]["ok"].clone()),
+            (json!(true), json!(true))
+        );
+        let no_exec = json!({"workspace":root.path(),"no_exec":true});
+        let args = json!({"path":"t","old_text":"y","new_text":"z","check":check("true")});
+        let denied = execute(&mut state, &no_exec, "edit_file", &args.to_string()).unwrap();
+        assert_eq!(denied["code"], "permission_denied");
+        assert_eq!(fs::read_to_string(root.path().join("t")).unwrap(), "y");
+    }
+
+    #[test]
+    fn multi_file_edits_change_every_file_or_none() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a"), "a1\n").unwrap();
+        fs::write(root.path().join("b"), "b1\n").unwrap();
+        let config = json!({"workspace":root.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        execute(&mut state, &config, "read_file", r#"{"paths":["a","b"]}"#).unwrap();
+        let edit = |b_old: &str| {
+            json!({"files":[{"path":"a","old_text":"a1","new_text":"a2"},{"path":"b","edits":[{"old_text":b_old,"new_text":"b2"}]}],
+                "check":{"argv":["sh","-c","cat a b"],"cwd":"."}})
+            .to_string()
+        };
+        let refused = execute(&mut state, &config, "edit_file", &edit("absent")).unwrap();
+        assert_eq!(refused["code"], "edit_not_found");
+        assert!(refused["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("files[1] (b): edits[0]: "));
+        let read = |name: &str| fs::read_to_string(root.path().join(name)).unwrap();
+        assert_eq!((read("a"), read("b")), ("a1\n".into(), "b1\n".into()));
+        let changed = execute(&mut state, &config, "edit_file", &edit("b1")).unwrap();
+        assert_eq!(changed["ok"], true, "{changed}");
+        assert_eq!(changed["data"]["files"][1]["path"], "b");
+        assert_eq!(changed["data"]["check"]["data"]["stdout"], "a2\nb2\n");
+        let twice = json!({"files":[{"path":"a","old_text":"a2","new_text":"x"},{"path":"./a","old_text":"a2","new_text":"y"}]});
+        let duplicate = execute(&mut state, &config, "edit_file", &twice.to_string()).unwrap();
+        assert_eq!(duplicate["code"], "invalid_arguments");
+        assert_eq!(read("a"), "a2\n");
+    }
+
+    #[test]
     fn withheld_aliases_and_recursive_delete_are_guarded() {
         use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();
@@ -3271,7 +3456,7 @@ mod tests {
             assert_eq!(result["ok"], true, "{name}: {result}");
             assert_eq!(result["workspace"], json!(other), "{name}");
             match name {
-                "read_file" => assert_eq!(result["data"]["lines"][0]["text"], "other"),
+                "read_file" => assert_eq!(result["data"]["lines"][0], "other"),
                 "search_text" => assert_eq!(result["data"]["matches"][0]["path"], "x.txt"),
                 "exec" if result["data"]["id"].is_null() => {
                     assert_eq!(result["data"]["stdout"], "other\n")
@@ -3285,7 +3470,7 @@ mod tests {
         assert_eq!(state.workspace.root, launch);
         assert_eq!(state.approved_paths(), grants);
         let read = execute(&mut state, &config, "read_file", r#"{"path":"x.txt"}"#).unwrap();
-        assert_eq!(read["data"]["lines"][0]["text"], "launch");
+        assert_eq!(read["data"]["lines"][0], "launch");
     }
 
     #[test]
@@ -3425,7 +3610,7 @@ mod tests {
             assert_eq!(granted["ok"], approve, "{granted}");
             let result = execute(&mut state, &config, "read_file", &read).unwrap();
             if approve {
-                assert_eq!(result["data"]["lines"][0]["text"], "other");
+                assert_eq!(result["data"]["lines"][0], "other");
                 let edit = selecting(
                     &other,
                     json!({"path":"x.txt","old_text":"other","new_text":"edited"}),
@@ -3509,7 +3694,7 @@ mod tests {
             &selecting(&launch, json!({"path":"x.txt"})),
         )
         .unwrap();
-        assert_eq!(read["data"]["lines"][0]["text"], "launch");
+        assert_eq!(read["data"]["lines"][0], "launch");
         assert_eq!(read["workspace"], json!(launch));
     }
 }

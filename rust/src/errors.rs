@@ -335,7 +335,7 @@ mod tests {
         let corrected =
             crate::tools::execute(&mut tools, &config, "read_file", r#"{"path":"a.txt"}"#).unwrap();
         assert_eq!(corrected["ok"], true);
-        assert_eq!(corrected["data"]["lines"][0]["text"], "corrected");
+        assert_eq!(corrected["data"]["lines"][0], "corrected");
     }
 
     #[test]

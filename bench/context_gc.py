@@ -160,12 +160,10 @@ def records(history):
                 continue
             if not isinstance(lines, list):
                 continue
-            numbers = [line.get("number") for line in lines if isinstance(line, dict)]
-            if not numbers or any(type(n) is not int or n < 1 for n in numbers):
+            start = data.get("start_line")
+            if not lines or type(start) is not int or start < 1 or not all(isinstance(line, str) for line in lines):
                 continue
-            if numbers != list(range(numbers[0], numbers[0] + len(lines))):
-                continue
-            result.start, result.end, result.digest = numbers[0], numbers[-1], digest
+            result.start, result.end, result.digest = start, start + len(lines) - 1, digest
             result.display_path = data["path"]
         elif result.name == "exec":
             argv, then, cwd = args.get("argv"), args.get("then"), args.get("cwd")

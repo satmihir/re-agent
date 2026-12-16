@@ -20,7 +20,11 @@ pub fn build_context(config: &Value, scope: Value, history: &[Value], tools: Val
     req["history"] = if history.is_empty() {
         Value::Null
     } else {
-        history.to_vec().into()
+        history
+            .iter()
+            .cloned()
+            .map(crate::outcome_view::view)
+            .collect()
     };
     req["tools"] = tools;
     if let Some(prefix) = config.get("agent_prefix").filter(|v| v.is_object()) {
@@ -158,7 +162,7 @@ mod tests {
     fn embedded_prompts_match_reference_bytes() {
         assert_eq!(
             format!("{:x}", Sha256::digest(DEFAULT_INSTRUCTIONS.as_bytes())),
-            "1b4bf6b045dcc74160d39d076b1fc0e027f2a553b8a8a3a034f99287736ec077"
+            "536c16a596ad04f8fc4bdda99cbba715050fc779733fc76c62862e02f54073e9"
         );
         assert_eq!(
             format!("{:x}", Sha256::digest(AGENT_INSTRUCTIONS.as_bytes())),

@@ -202,7 +202,7 @@ class WorkflowTest(unittest.TestCase):
             events = [json.loads(line) for line in Path(review["trace"]["path"]).read_text().splitlines()]
             events[1]["data"]["history"][0]["user"]["roster"] = {"kind": "agent_roster", "threads": []}
             reads = [{"type": "tool.finished", "data": {"name": "read_file", "outcome": {"ok": True,
-                      "data": {**file, "total_lines": 1, "lines": [{"number": 1, "text": "evidence"}], "eof": True}}}}
+                      "data": {**file, "total_lines": 1, "start_line": 1, "lines": ["evidence"], "eof": True}}}}
                      for file in review["review_files"]]
             events = events[:-1] + reads + events[-1:]
             events[-1]["data"]["reply"] = review["result"]["reply"]

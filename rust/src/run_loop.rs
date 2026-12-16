@@ -644,7 +644,8 @@ impl Session {
                     self.record_result(call, tools::fail(code, &message));
                     continue;
                 }
-                if flag(&self.state["plan"]) && string(&spec.unwrap()["effect"]) != "read" {
+                let reads = string(&spec.unwrap()["effect"]) == "read";
+                if flag(&self.state["plan"]) && !reads {
                     self.record_result(call,tools::fail("plan_mode",&format!("{name} is refused in plan mode, which only the user can end. Put the change in the plan; to see a command's output, ask the user to run it with !.")));
                     continue;
                 }
@@ -736,7 +737,9 @@ impl Session {
                             "",
                         );
                     }
-                    if name == "exec" && string(&outcome["code"]) == "timeout" {
+                    if matches!(name, "exec" | "edit_file" | "write_file")
+                        && string(&outcome["code"]) == "timeout"
+                    {
                         self.not_executed(
                             &calls[index + 1..],
                             "exec timed out; inspect its uncertain effects before retrying",
@@ -752,6 +755,12 @@ impl Session {
                         ),
                         "",
                     );
+                }
+                // Calls run in order, so a change or command after a failed one may depend on it.
+                if !reads && !flag(&outcome["ok"]) && index + 1 < calls.len() {
+                    let reason = format!("{name} ({}) failed earlier in this response; the calls after it did not run. Read its result, then send what still applies.", string(&outcome["code"]));
+                    self.not_executed(&calls[index + 1..], &reason);
+                    break;
                 }
             }
         }
@@ -1019,6 +1028,16 @@ impl Session {
                         .as_array_mut()
                         .unwrap()
                         .push(ordered_effect_record(effect));
+                }
+            } else if string(&call["name"]) == "edit_file" && data["files"].is_array() {
+                for file in data["files"].as_array().unwrap() {
+                    let mut changed = effect.clone();
+                    changed["path"] = file["path"].clone();
+                    changed["operation"] = file["operation"].clone();
+                    self.state["effects"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(ordered_effect_record(changed));
                 }
             } else {
                 self.state["effects"]
@@ -2840,9 +2859,13 @@ mod boundary_tests {
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .find(|event| event["type"] == "model.requested")
             .unwrap();
+        let viewed: Vec<Value> = interrupted_history
+            .into_iter()
+            .map(crate::outcome_view::view)
+            .collect();
         assert_eq!(
-            &request["data"]["history"].as_array().unwrap()[..interrupted_history.len()],
-            interrupted_history.as_slice()
+            &request["data"]["history"].as_array().unwrap()[..viewed.len()],
+            viewed.as_slice()
         );
         assert!(request["data"]["instructions"]
             .as_str()
@@ -3319,6 +3342,40 @@ mod boundary_tests {
         );
     }
     #[test]
+    fn a_failed_change_or_command_stops_the_rest_of_its_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let call = |id: &str, name: &str, args: &Value| json!({"kind":"tool_call","call":{"call_id":id,"name":name,"arguments":types::json_string(args)}});
+        let check = json!({"argv":["sh","-c","cat f >> log; test -s f"],"cwd":"."});
+        let responses = json!([
+            {"blocks":[call("w","write_file",&json!({"path":"f","content":"v1"})),call("t1","exec",&check)]},
+            {"blocks":[call("e","edit_file",&json!({"path":"f","old_text":"absent","new_text":"x"})),call("t2","exec",&check)]},
+            {"blocks":[call("empty","write_file",&json!({"path":"f","content":""})),call("t3","exec",&check),call("r","read_file",&json!({"path":"f"}))]},
+            {"blocks":[{"kind":"text","text":"done"}]}
+        ]);
+        let mut session = scripted(&dir, responses, json!({}));
+        assert_eq!(session.submit("task")["status"], "completed");
+        let codes: Vec<&str> = session
+            .history
+            .iter()
+            .filter(|entry| entry["tool"].is_object())
+            .map(|entry| string(&entry["tool"]["outcome"]["code"]))
+            .collect();
+        let expected = [
+            "ok",
+            "ok",
+            "edit_not_found",
+            "not_executed",
+            "ok",
+            "command_failed",
+            "not_executed",
+        ];
+        assert_eq!(codes, expected);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("log")).unwrap(),
+            "v1"
+        );
+    }
+    #[test]
     fn final_reply_is_allowed_on_the_last_step() {
         let dir = tempfile::tempdir().unwrap();
         let mut session = scripted(
@@ -3404,9 +3461,10 @@ mod boundary_tests {
                     finished = true;
                 }
                 if event["type"] == "model.requested" && event["step"] == 2 {
+                    let viewed = crate::outcome_view::view(session.history[2].clone());
                     assert_eq!(
                         types::json_string(&event["data"]["history"][2]["tool"]["outcome"]),
-                        encoded
+                        types::json_string(&viewed["tool"]["outcome"])
                     );
                     followup = true;
                 }

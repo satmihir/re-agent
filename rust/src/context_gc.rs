@@ -196,11 +196,8 @@ fn results(accepted: &[Value], paths: &Value) -> (Vec<ResultRecord>, i64, bool) 
                 if record.path.is_empty()
                     || !valid_digest(&read["sha256"])
                     || lines.is_empty()
-                    || lines.iter().enumerate().any(|(i, l)| {
-                        number(&l["number"]) < 1
-                            || (i > 0
-                                && number(&l["number"]) != number(&lines[i - 1]["number"]) + 1)
-                    })
+                    || number(&read["start_line"]) < 1
+                    || !lines.iter().all(Value::is_string)
                 {
                     continue;
                 }
@@ -233,10 +230,10 @@ fn results(accepted: &[Value], paths: &Value) -> (Vec<ResultRecord>, i64, bool) 
     (records, step, pending.is_empty())
 }
 fn range(read: &Value) -> (i64, i64) {
-    let lines = read["lines"].as_array().unwrap();
+    let start = number(&read["start_line"]);
     (
-        number(&lines[0]["number"]),
-        number(&lines[lines.len() - 1]["number"]),
+        start,
+        start + read["lines"].as_array().unwrap().len() as i64 - 1,
     )
 }
 fn drop_record(record: &ResultRecord, reason: &str, step: i64) -> Value {
@@ -400,11 +397,12 @@ fn experiments(
                 .as_array_mut()
                 .unwrap()
                 .push(json!(id));
-            for line in read["lines"].as_array().unwrap() {
+            let start = number(&read["start_line"]);
+            for (i, text) in read["lines"].as_array().unwrap().iter().enumerate() {
                 lines
                     .entry(result.path.clone())
                     .or_default()
-                    .insert(number(&line["number"]), line["text"].clone());
+                    .insert(start + i as i64, text.clone());
             }
             consolidated.insert(id.to_owned(), result.path.clone());
         } else if steps - *last.get(&result.path).unwrap_or(&0) < age {
@@ -999,7 +997,7 @@ mod tests {
             true,
             "ok",
             "",
-            json!({"sha256":"0".repeat(64),"lines":[{"number":1,"text":"old"}]}),
+            json!({"sha256":"0".repeat(64),"start_line":1,"lines":["old"]}),
             "none",
         );
         session

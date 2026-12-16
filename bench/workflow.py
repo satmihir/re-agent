@@ -109,15 +109,12 @@ def trace(review, candidate, version=1):
                 need(path in expected and data.get("sha256") == expected[path],
                      "reviewer read live bytes outside or different from checkpoint")
                 total = data.get("total_lines")
-                lines = data.get("lines")
-                need(type(total) is int and total >= 0 and isinstance(lines, list) and
+                lines, start = data.get("lines"), data.get("start_line")
+                need(type(total) is int and total >= 0 and isinstance(lines, list) and type(start) is int and
                      totals.get(path, total) == total, "invalid or inconsistent read coverage")
                 totals[path] = total
-                coverage = observed.setdefault(path, set())
-                for line in lines:
-                    number = line.get("number")
-                    need(type(number) is int and 1 <= number <= total, "invalid read line number")
-                    coverage.add(number)
+                need(lines == [] or 1 <= start and start + len(lines) - 1 <= total, "invalid read line number")
+                observed.setdefault(path, set()).update(range(start, start + len(lines)))
         need(set(observed) == set(expected) and all(len(observed[path]) == totals[path] for path in observed),
              "reviewer did not inspect every selected file completely")
         terminal = events[-1]["data"]

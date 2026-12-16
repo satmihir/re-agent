@@ -16,7 +16,7 @@ from context_gc import (Frame, Policy, candidates, content_size, encoded, evalua
 def batch(call_id, name="read_file", start=1, end=10, workspace="/workspace", **changes):
     args = {"path": "file.go"}
     data = {"path": "file.go", "sha256": "a" * 64,
-            "lines": [{"number": n, "text": "x" * 100} for n in range(start, end + 1)]}
+            "start_line": start, "lines": ["x" * 100] * (end - start + 1)}
     if name == "exec":
         args = {"argv": ["go", "test", "./..."], "cwd": "."}
         data = {"stdout": "x" * 1000}

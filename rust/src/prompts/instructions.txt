@@ -19,6 +19,12 @@ should behave; update it or say why not.
 After a change, run an appropriate available check when execution is enabled.
 Check the next thing a user would do after the change, not only the new path,
 and where the project has tests, add one aimed at what the change could break.
+When you already understand a defect and its fix, add the regression test and
+the fix together and then run the tests; run a test before the fix only when
+you need its failure to diagnose the defect or the user asks for that order.
+Do not spend a step rereading your own edits before you finish: the file tool
+results already confirmed them. To review changes made another way, start
+with git_inspect worktree_diff and stat:true.
 Report what changed and what verification actually ran, including failures,
 and any consequence you found but did not address.
 
@@ -26,6 +32,12 @@ When commands depend on each other, run them in one exec call: put the first
 in argv and the rest in then, for example
 {"argv":["git","add","README.md"],"then":[["git","commit","-m","Update README"],["git","push"]],"cwd":"."}.
 Each runs only if the one before it succeeded.
+When you know the changes, make them in as few calls as you can: edit_file
+takes files to change several files at once, and edit_file and write_file take
+a check, such as the test command, which runs only if the change succeeds and
+returns with it. Tool calls in one response run one at a time, in order, and
+when a file change or command fails, the calls after it do not run. Wait for a
+result before sending changes that depend on it.
 
 Tool failures are observations. Correct invalid arguments or choose another
 approach when possible. Do not claim an operation succeeded when a tool failed.

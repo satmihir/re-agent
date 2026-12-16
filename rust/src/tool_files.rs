@@ -29,19 +29,57 @@ fn path(args: &Value) -> &str {
     args["path"].as_str().unwrap_or("")
 }
 
-fn read_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, Value> {
-    let start = optional_int(args, "start_line", 1, 1)?;
-    let limit = optional_int(args, "max_lines", 250, 1)?;
-    let abs = ws.resolve(path(args))?;
-    let snap = match read_snapshot(&abs) {
-        Ok(snap) => snap,
+/// paths reads a call's `paths` argument: 1 to 20 workspace-relative strings.
+fn paths(args: &Value) -> Result<Vec<String>, Value> {
+    let items = args["paths"]
+        .as_array()
+        .filter(|p| !p.is_empty() && p.len() <= 20)
+        .ok_or_else(|| {
+            fail(
+                "invalid_arguments",
+                "paths must be an array of 1 to 20 strings",
+            )
+        })?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            p.as_str().map(String::from).ok_or_else(|| {
+                fail(
+                    "invalid_arguments",
+                    &format!("paths[{i}]: path must be a string"),
+                )
+            })
+        })
+        .collect()
+}
+
+fn snapshot(ws: &mut Workspace, config: &Value, p: &str) -> Result<(PathBuf, Snapshot), Value> {
+    let abs = ws.resolve(p)?;
+    match read_snapshot(&abs) {
+        Ok(snap) => Ok((abs, snap)),
         Err(bad) => {
             if config["agents"].as_bool().unwrap_or(false) && bad["code"] == "not_found" {
                 ws.seen.remove(&missing_path(&abs));
             }
-            return Err(bad);
+            Err(bad)
         }
-    };
+    }
+}
+
+fn read_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, Value> {
+    let limit = optional_int(args, "max_lines", 250, 1)?;
+    if args.get("paths").is_some() {
+        if args.get("path").is_some() || args.get("start_line").is_some() {
+            return Err(fail(
+                "invalid_arguments",
+                "pass path, with start_line if needed, or paths, which reads each file from line 1",
+            ));
+        }
+        return read_files(ws, config, &paths(args)?, limit);
+    }
+    let start = optional_int(args, "start_line", 1, 1)?;
+    let (abs, snap) = snapshot(ws, config, path(args))?;
     let total = snap.lines.len();
     if start > total && !(start == 1 && total == 0) {
         return Err(fail(
@@ -53,7 +91,7 @@ fn read_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, 
     let build = |n: usize| {
         let end = start - 1 + n;
         json!({"path":ws.relative(&abs),"sha256":snap.sha256,"size_bytes":snap.content.len(),"total_lines":total,
-            "lines":snap.lines.iter().skip(start-1).take(n).enumerate().map(|(i,s)|json!({"number":start+i,"text":s})).collect::<Vec<_>>(),
+            "start_line":start,"lines":&snap.lines[start-1..end],
             "next_line":if end<total {Some(end+1)}else{None},"eof":end==total})
     };
     let shown = fit_elements(ws, count, build);
@@ -66,6 +104,57 @@ fn read_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, 
     let mut out = workspace_outcome(ws, build(shown), "none");
     out["truncated"] = json!(start - 1 + shown < total);
     ws.remember(&abs, &snap.sha256);
+    Ok(out)
+}
+
+/// read_files reads several files from line 1 into one result, in order while they fit. Each
+/// shown file's digest is recorded as a read; files that do not fit are listed, never dropped.
+fn read_files(
+    ws: &mut Workspace,
+    config: &Value,
+    requested: &[String],
+    limit: usize,
+) -> Result<Value, Value> {
+    let mut found = vec![];
+    let mut errors = vec![];
+    for p in requested {
+        match snapshot(ws, config, p) {
+            Ok(file) => found.push(file),
+            Err(bad) => errors.push(json!({"path":p,"code":bad["code"],"message":bad["message"]})),
+        }
+    }
+    let mut files = vec![];
+    let mut omitted = vec![];
+    let mut complete = true;
+    for (i, (abs, snap)) in found.iter().enumerate() {
+        let total = snap.lines.len();
+        let entry = |n: usize| {
+            json!({"path":ws.relative(abs),"sha256":snap.sha256,"size_bytes":snap.content.len(),"total_lines":total,
+            "start_line":1,"lines":&snap.lines[..n],"next_line":if n<total {Some(n+1)}else{None},"eof":n==total})
+        };
+        // Reserving every later path as omitted keeps the final result within the bound.
+        let later = found[i + 1..].iter().map(|(abs, _)| ws.relative(abs));
+        let bound: Vec<String> = omitted.iter().cloned().chain(later).collect();
+        let shown = fit_elements(ws, total.min(limit), |n| {
+            let shown = [files.as_slice(), &[entry(n)]].concat();
+            json!({"files":shown,"errors":errors,"omitted":bound})
+        });
+        if shown == 0 && total > 0 {
+            omitted.push(ws.relative(abs));
+            complete = false;
+            continue;
+        }
+        complete &= shown == total;
+        files.push(entry(shown));
+    }
+    for (abs, snap) in &found {
+        if !omitted.contains(&ws.relative(abs)) {
+            ws.remember(abs, &snap.sha256);
+        }
+    }
+    let data = json!({"files":files,"errors":errors,"omitted":omitted});
+    let mut out = workspace_outcome(ws, data, "none");
+    out["truncated"] = json!(!complete);
     Ok(out)
 }
 
@@ -251,33 +340,13 @@ fn search_text(ws: &Workspace, args: &Value) -> Result<Value, Value> {
             "provide exactly one of path or paths",
         ));
     }
-    let mut paths = vec![path(args).to_string()];
-    if has_paths {
-        let paths_raw = args["paths"]
-            .as_array()
-            .filter(|p| !p.is_empty() && p.len() <= 20)
-            .ok_or_else(|| {
-                fail(
-                    "invalid_arguments",
-                    "paths must be an array of 1 to 20 strings",
-                )
-            })?;
-        paths.clear();
-        for (i, p) in paths_raw.iter().enumerate() {
-            paths.push(
-                p.as_str()
-                    .ok_or_else(|| {
-                        fail(
-                            "invalid_arguments",
-                            &format!("paths[{i}]: path must be a string"),
-                        )
-                    })?
-                    .into(),
-            );
-        }
-    }
+    let requested = if has_paths {
+        paths(args)?
+    } else {
+        vec![path(args).to_string()]
+    };
     let mut targets = vec![];
-    for (i, p) in paths.iter().enumerate() {
+    for (i, p) in requested.iter().enumerate() {
         let target: Result<(PathBuf, bool), Value> = (|| {
             let abs = ws.resolve(p)?;
             let info = fs::metadata(&abs).map_err(os_outcome)?;
@@ -649,14 +718,21 @@ fn normalize(text: &str) -> (String, Vec<usize>) {
     }
     (String::from_utf8(normalized).unwrap(), offsets)
 }
-fn edit_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, Value> {
+/// A checked edit of one file, ready to publish.
+struct PlannedEdit {
+    abs: PathBuf,
+    mode: u32,
+    snap: Snapshot,
+    after: String,
+    counts: Vec<usize>,
+    skipped: Vec<String>,
+    appended: usize,
+}
+
+/// plan_edit applies one file's edits in memory after the digest, match and size checks.
+fn plan_edit(ws: &Workspace, args: &Value) -> Result<PlannedEdit, Value> {
     let expected = expected(args)?;
     let (edits, append, multi) = changes(args)?;
-    let publication = ws.publish_mu.clone();
-    let _guard = publication.lock().unwrap();
-    if crate::cancellation::cancelled(config) {
-        return Err(fail("not_executed", "cancelled before file publication"));
-    }
     let abs = ws.resolve(path(args))?;
     let info = fs::symlink_metadata(&abs).map_err(os_outcome)?;
     if info.file_type().is_symlink() {
@@ -749,7 +825,28 @@ fn edit_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, 
     if after.contains('\0') {
         return Err(fail("binary_file", "the result would contain NUL bytes"));
     }
-    publish(&abs, after.as_bytes(), info.permissions().mode(), false)?;
+    Ok(PlannedEdit {
+        abs,
+        mode: info.permissions().mode(),
+        snap,
+        after,
+        counts,
+        skipped,
+        appended: append.len(),
+    })
+}
+
+fn publish_edit(ws: &mut Workspace, config: &Value, plan: PlannedEdit) -> Result<Value, Value> {
+    let PlannedEdit {
+        abs,
+        mode,
+        snap,
+        after,
+        counts,
+        skipped,
+        appended,
+    } = plan;
+    publish(&abs, after.as_bytes(), mode, false)?;
     let sha = digest(after.as_bytes());
     crate::file_diff::capture(
         ws,
@@ -771,11 +868,91 @@ fn edit_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, 
     if !skipped.is_empty() {
         data["skipped_edits"] = json!(skipped);
     }
-    if !append.is_empty() {
-        data["appended_bytes"] = json!(append.len());
+    if appended > 0 {
+        data["appended_bytes"] = json!(appended);
     }
     ws.remember(&abs, &sha);
-    Ok(workspace_outcome(ws, data, "applied"))
+    Ok(data)
+}
+
+fn edit_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, Value> {
+    let publication = ws.publish_mu.clone();
+    let _guard = publication.lock().unwrap();
+    if crate::cancellation::cancelled(config) {
+        return Err(fail("not_executed", "cancelled before file publication"));
+    }
+    let Some(files) = args.get("files") else {
+        let plan = plan_edit(ws, args)?;
+        let data = publish_edit(ws, config, plan)?;
+        return Ok(workspace_outcome(ws, data, "applied"));
+    };
+    let single = [
+        "path",
+        "old_text",
+        "new_text",
+        "edits",
+        "append_text",
+        "expected_sha256",
+    ];
+    if single.iter().any(|key| args.get(*key).is_some()) {
+        return Err(fail(
+            "invalid_arguments",
+            "files replaces path and the edit fields; put each file's edits in its entry",
+        ));
+    }
+    let entries = files
+        .as_array()
+        .filter(|f| !f.is_empty() && f.len() <= 20)
+        .ok_or_else(|| {
+            fail(
+                "invalid_arguments",
+                "files must be an array of 1 to 20 entries",
+            )
+        })?;
+    // Every file is checked before any is published, so a refusal changes nothing.
+    let mut plans: Vec<PlannedEdit> = vec![];
+    for (i, entry) in entries.iter().enumerate() {
+        let plan = plan_edit(ws, entry).map_err(|mut bad| {
+            let message = format!(
+                "files[{i}] ({}): {}",
+                path(entry),
+                bad["message"].as_str().unwrap_or("")
+            );
+            bad["message"] = json!(message);
+            bad
+        })?;
+        let canonical = fs::canonicalize(&plan.abs).map_err(os_outcome)?;
+        if plans
+            .iter()
+            .any(|p| fs::canonicalize(&p.abs).ok().as_ref() == Some(&canonical))
+        {
+            return Err(fail(
+                "invalid_arguments",
+                &format!("files[{i}]: the file appears twice; put all its edits in one entry"),
+            ));
+        }
+        plans.push(plan);
+    }
+    let total = plans.len();
+    let mut published = vec![];
+    for plan in plans {
+        match publish_edit(ws, config, plan) {
+            Ok(data) => published.push(data),
+            Err(bad) if published.is_empty() => return Err(bad),
+            Err(bad) => {
+                let count = published.len();
+                let mut out = workspace_outcome(ws, json!({"files":published}), "applied");
+                out["ok"] = json!(false);
+                out["code"] = bad["code"].clone();
+                out["message"] = json!(format!(
+                    "{} after {count} of {total} files were changed",
+                    bad["message"].as_str().unwrap_or("")
+                ));
+                return Ok(out);
+            }
+        }
+    }
+    Ok(workspace_outcome(ws, json!({"files":published}), "applied"))
 }
 
 fn delete_path(ws: &Workspace, p: &str) -> Result<PathBuf, Value> {
