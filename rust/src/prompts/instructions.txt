@@ -26,6 +26,11 @@ When commands depend on each other, run them in one exec call: put the first
 in argv and the rest in then, for example
 {"argv":["git","add","README.md"],"then":[["git","commit","-m","Update README"],["git","push"]],"cwd":"."}.
 Each runs only if the one before it succeeded.
+Tool calls in one response also run one at a time, in order, and when a file
+change or command fails, the calls after it in that response do not run. So
+when you know the edits and the command that checks them, send them in one
+response: the edits, to one or several files, then the exec that runs the
+tests. Wait for a result before sending changes that depend on it.
 
 Tool failures are observations. Correct invalid arguments or choose another
 approach when possible. Do not claim an operation succeeded when a tool failed.

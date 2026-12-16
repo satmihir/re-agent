@@ -644,7 +644,8 @@ impl Session {
                     self.record_result(call, tools::fail(code, &message));
                     continue;
                 }
-                if flag(&self.state["plan"]) && string(&spec.unwrap()["effect"]) != "read" {
+                let reads = string(&spec.unwrap()["effect"]) == "read";
+                if flag(&self.state["plan"]) && !reads {
                     self.record_result(call,tools::fail("plan_mode",&format!("{name} is refused in plan mode, which only the user can end. Put the change in the plan; to see a command's output, ask the user to run it with !.")));
                     continue;
                 }
@@ -752,6 +753,12 @@ impl Session {
                         ),
                         "",
                     );
+                }
+                // Calls run in order, so a change or command after a failed one may depend on it.
+                if !reads && !flag(&outcome["ok"]) && index + 1 < calls.len() {
+                    let reason = format!("{name} ({}) failed earlier in this response; the calls after it did not run. Read its result, then send what still applies.", string(&outcome["code"]));
+                    self.not_executed(&calls[index + 1..], &reason);
+                    break;
                 }
             }
         }
@@ -3316,6 +3323,40 @@ mod boundary_tests {
         assert_eq!(
             session.history[2]["tool"]["outcome"]["code"],
             "not_executed"
+        );
+    }
+    #[test]
+    fn a_failed_change_or_command_stops_the_rest_of_its_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let call = |id: &str, name: &str, args: &Value| json!({"kind":"tool_call","call":{"call_id":id,"name":name,"arguments":types::json_string(args)}});
+        let check = json!({"argv":["sh","-c","cat f >> log; test -s f"],"cwd":"."});
+        let responses = json!([
+            {"blocks":[call("w","write_file",&json!({"path":"f","content":"v1"})),call("t1","exec",&check)]},
+            {"blocks":[call("e","edit_file",&json!({"path":"f","old_text":"absent","new_text":"x"})),call("t2","exec",&check)]},
+            {"blocks":[call("empty","write_file",&json!({"path":"f","content":""})),call("t3","exec",&check),call("r","read_file",&json!({"path":"f"}))]},
+            {"blocks":[{"kind":"text","text":"done"}]}
+        ]);
+        let mut session = scripted(&dir, responses, json!({}));
+        assert_eq!(session.submit("task")["status"], "completed");
+        let codes: Vec<&str> = session
+            .history
+            .iter()
+            .filter(|entry| entry["tool"].is_object())
+            .map(|entry| string(&entry["tool"]["outcome"]["code"]))
+            .collect();
+        let expected = [
+            "ok",
+            "ok",
+            "edit_not_found",
+            "not_executed",
+            "ok",
+            "command_failed",
+            "not_executed",
+        ];
+        assert_eq!(codes, expected);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("log")).unwrap(),
+            "v1"
         );
     }
     #[test]
