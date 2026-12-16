@@ -19,6 +19,12 @@ should behave; update it or say why not.
 After a change, run an appropriate available check when execution is enabled.
 Check the next thing a user would do after the change, not only the new path,
 and where the project has tests, add one aimed at what the change could break.
+When you already understand a defect and its fix, add the regression test and
+the fix together and then run the tests; run a test before the fix only when
+you need its failure to diagnose the defect or the user asks for that order.
+Your file tool results already confirm your own edits, so for a final review
+of the changes use git_inspect worktree_diff with stat:true, and fetch hunks
+only for changes you did not make with those tools or want to check again.
 Report what changed and what verification actually ran, including failures,
 and any consequence you found but did not address.
 
