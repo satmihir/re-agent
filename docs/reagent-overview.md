@@ -35,7 +35,7 @@ One Rust crate, `rust/`, building the `reagent` binary. (It began as a Go progra
 | Tool | What it does |
 |---|---|
 | `list_files`, `read_file`, `search_text` | Read the active workspace; results fit a 32 KiB budget and say when they are incomplete. `read_file` returns a start line and an array of line strings, and with `paths` reads up to 20 files in one call, recording each shown file's digest and listing files that did not fit |
-| `edit_file`, `write_file`, `delete_file` | Guarded text edits, creation and deletion; opt-in recursive deletion |
+| `edit_file`, `write_file`, `delete_file` | Guarded text edits, creation and deletion; opt-in recursive deletion. An edit or write may carry a `check` (exec arguments) that runs only after the change is published; a failing check fails the call, keeps the change and shows the command result in `data.check` |
 | `view_image` | Read a local image as pixels when the adapter forwards them; otherwise reports that delivery is unsupported |
 | `generate_image` | Generate/edit one new PNG with a separately billed API key; enabled by default for selected models or on any model with `image_generation` |
 | `git_inspect` | Read status, staged/committed diffs, raw worktree diffs, historical files and logs in every mode, without configured programs or network; partial clones are refused |

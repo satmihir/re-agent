@@ -11,6 +11,7 @@
       }, "required": ["old_text", "new_text"], "additionalProperties": false
     }},
     "append_text": {"type": "string", "description": "Text added after all replacements; no automatic newline."},
+    "check": {"type": "object", "description": "Optional command to run after the change is published, such as the tests, with exec's argv, then, cwd and timeout_ms. It runs only if the change succeeds; its result is data.check, and a failing check marks this result failed while the change stays published.", "properties": {"argv": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "then": {"type": "array", "maxItems": 7, "items": {"type": "array", "items": {"type": "string"}, "minItems": 1}}, "cwd": {"type": "string"}, "timeout_ms": {"type": "integer", "minimum": 1}}, "required": ["argv", "cwd"], "additionalProperties": false},
     "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
   "required": ["path"],

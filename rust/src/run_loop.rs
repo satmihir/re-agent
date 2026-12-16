@@ -737,7 +737,9 @@ impl Session {
                             "",
                         );
                     }
-                    if name == "exec" && string(&outcome["code"]) == "timeout" {
+                    if matches!(name, "exec" | "edit_file" | "write_file")
+                        && string(&outcome["code"]) == "timeout"
+                    {
                         self.not_executed(
                             &calls[index + 1..],
                             "exec timed out; inspect its uncertain effects before retrying",

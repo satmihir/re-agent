@@ -13,12 +13,7 @@ pub(crate) fn view(mut entry: Value) -> Value {
     let Some(outcome) = outcome else {
         return entry;
     };
-    if outcome.get("message").is_some_and(|m| m == "") {
-        outcome.shift_remove("message");
-    }
-    if outcome.get("truncated").is_some_and(|t| t == false) {
-        outcome.shift_remove("truncated");
-    }
+    envelope(outcome);
     if !matches!(name.as_str(), "exec" | "edit_file" | "write_file") {
         return entry;
     }
@@ -33,14 +28,14 @@ pub(crate) fn view(mut entry: Value) -> Value {
         return entry;
     };
     match name.as_str() {
-        "exec" => match data.get_mut("steps").and_then(Value::as_array_mut) {
-            Some(steps) => steps
-                .iter_mut()
-                .filter_map(Value::as_object_mut)
-                .for_each(command),
-            None => command(data),
-        },
+        "exec" => commands(data),
         "edit_file" | "write_file" => {
+            if let Some(check) = data.get_mut("check").and_then(Value::as_object_mut) {
+                envelope(check);
+                if let Some(data) = check.get_mut("data").and_then(Value::as_object_mut) {
+                    commands(data);
+                }
+            }
             // The model read the before digest, and one edit's count already appears in edits.
             data.shift_remove("before_sha256");
             if data.get("changed").is_some_and(|c| c == true) {
@@ -57,6 +52,26 @@ pub(crate) fn view(mut entry: Value) -> Value {
         _ => {}
     }
     entry
+}
+
+fn envelope(outcome: &mut Map<String, Value>) {
+    if outcome.get("message").is_some_and(|m| m == "") {
+        outcome.shift_remove("message");
+    }
+    if outcome.get("truncated").is_some_and(|t| t == false) {
+        outcome.shift_remove("truncated");
+    }
+}
+
+/// commands compacts exec data: one command, or a chain's steps.
+fn commands(data: &mut Map<String, Value>) {
+    match data.get_mut("steps").and_then(Value::as_array_mut) {
+        Some(steps) => steps
+            .iter_mut()
+            .filter_map(Value::as_object_mut)
+            .for_each(command),
+        None => command(data),
+    }
 }
 
 /// command drops one command's default metadata, keeping argv, exit_code and any output.
