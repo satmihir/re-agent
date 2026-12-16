@@ -36,22 +36,32 @@ pub(crate) fn view(mut entry: Value) -> Value {
                     commands(data);
                 }
             }
-            // The model read the before digest, and one edit's count already appears in edits.
-            data.shift_remove("before_sha256");
-            if data.get("changed").is_some_and(|c| c == true) {
-                data.shift_remove("changed");
-            }
-            if data
-                .get("edit_counts")
-                .and_then(Value::as_array)
-                .is_some_and(|c| c.len() == 1)
-            {
-                data.shift_remove("edit_counts");
+            receipt(data);
+            if let Some(files) = data.get_mut("files").and_then(Value::as_array_mut) {
+                files
+                    .iter_mut()
+                    .filter_map(Value::as_object_mut)
+                    .for_each(receipt);
             }
         }
         _ => {}
     }
     entry
+}
+
+/// receipt drops the before digest, which the model read, and a lone edit count already in edits.
+fn receipt(data: &mut Map<String, Value>) {
+    data.shift_remove("before_sha256");
+    if data.get("changed").is_some_and(|c| c == true) {
+        data.shift_remove("changed");
+    }
+    if data
+        .get("edit_counts")
+        .and_then(Value::as_array)
+        .is_some_and(|c| c.len() == 1)
+    {
+        data.shift_remove("edit_counts");
+    }
 }
 
 fn envelope(outcome: &mut Map<String, Value>) {

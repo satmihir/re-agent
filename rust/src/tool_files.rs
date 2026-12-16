@@ -718,14 +718,21 @@ fn normalize(text: &str) -> (String, Vec<usize>) {
     }
     (String::from_utf8(normalized).unwrap(), offsets)
 }
-fn edit_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, Value> {
+/// A checked edit of one file, ready to publish.
+struct PlannedEdit {
+    abs: PathBuf,
+    mode: u32,
+    snap: Snapshot,
+    after: String,
+    counts: Vec<usize>,
+    skipped: Vec<String>,
+    appended: usize,
+}
+
+/// plan_edit applies one file's edits in memory after the digest, match and size checks.
+fn plan_edit(ws: &Workspace, args: &Value) -> Result<PlannedEdit, Value> {
     let expected = expected(args)?;
     let (edits, append, multi) = changes(args)?;
-    let publication = ws.publish_mu.clone();
-    let _guard = publication.lock().unwrap();
-    if crate::cancellation::cancelled(config) {
-        return Err(fail("not_executed", "cancelled before file publication"));
-    }
     let abs = ws.resolve(path(args))?;
     let info = fs::symlink_metadata(&abs).map_err(os_outcome)?;
     if info.file_type().is_symlink() {
@@ -818,7 +825,28 @@ fn edit_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, 
     if after.contains('\0') {
         return Err(fail("binary_file", "the result would contain NUL bytes"));
     }
-    publish(&abs, after.as_bytes(), info.permissions().mode(), false)?;
+    Ok(PlannedEdit {
+        abs,
+        mode: info.permissions().mode(),
+        snap,
+        after,
+        counts,
+        skipped,
+        appended: append.len(),
+    })
+}
+
+fn publish_edit(ws: &mut Workspace, config: &Value, plan: PlannedEdit) -> Result<Value, Value> {
+    let PlannedEdit {
+        abs,
+        mode,
+        snap,
+        after,
+        counts,
+        skipped,
+        appended,
+    } = plan;
+    publish(&abs, after.as_bytes(), mode, false)?;
     let sha = digest(after.as_bytes());
     crate::file_diff::capture(
         ws,
@@ -840,11 +868,91 @@ fn edit_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, 
     if !skipped.is_empty() {
         data["skipped_edits"] = json!(skipped);
     }
-    if !append.is_empty() {
-        data["appended_bytes"] = json!(append.len());
+    if appended > 0 {
+        data["appended_bytes"] = json!(appended);
     }
     ws.remember(&abs, &sha);
-    Ok(workspace_outcome(ws, data, "applied"))
+    Ok(data)
+}
+
+fn edit_file(ws: &mut Workspace, config: &Value, args: &Value) -> Result<Value, Value> {
+    let publication = ws.publish_mu.clone();
+    let _guard = publication.lock().unwrap();
+    if crate::cancellation::cancelled(config) {
+        return Err(fail("not_executed", "cancelled before file publication"));
+    }
+    let Some(files) = args.get("files") else {
+        let plan = plan_edit(ws, args)?;
+        let data = publish_edit(ws, config, plan)?;
+        return Ok(workspace_outcome(ws, data, "applied"));
+    };
+    let single = [
+        "path",
+        "old_text",
+        "new_text",
+        "edits",
+        "append_text",
+        "expected_sha256",
+    ];
+    if single.iter().any(|key| args.get(*key).is_some()) {
+        return Err(fail(
+            "invalid_arguments",
+            "files replaces path and the edit fields; put each file's edits in its entry",
+        ));
+    }
+    let entries = files
+        .as_array()
+        .filter(|f| !f.is_empty() && f.len() <= 20)
+        .ok_or_else(|| {
+            fail(
+                "invalid_arguments",
+                "files must be an array of 1 to 20 entries",
+            )
+        })?;
+    // Every file is checked before any is published, so a refusal changes nothing.
+    let mut plans: Vec<PlannedEdit> = vec![];
+    for (i, entry) in entries.iter().enumerate() {
+        let plan = plan_edit(ws, entry).map_err(|mut bad| {
+            let message = format!(
+                "files[{i}] ({}): {}",
+                path(entry),
+                bad["message"].as_str().unwrap_or("")
+            );
+            bad["message"] = json!(message);
+            bad
+        })?;
+        let canonical = fs::canonicalize(&plan.abs).map_err(os_outcome)?;
+        if plans
+            .iter()
+            .any(|p| fs::canonicalize(&p.abs).ok().as_ref() == Some(&canonical))
+        {
+            return Err(fail(
+                "invalid_arguments",
+                &format!("files[{i}]: the file appears twice; put all its edits in one entry"),
+            ));
+        }
+        plans.push(plan);
+    }
+    let total = plans.len();
+    let mut published = vec![];
+    for plan in plans {
+        match publish_edit(ws, config, plan) {
+            Ok(data) => published.push(data),
+            Err(bad) if published.is_empty() => return Err(bad),
+            Err(bad) => {
+                let count = published.len();
+                let mut out = workspace_outcome(ws, json!({"files":published}), "applied");
+                out["ok"] = json!(false);
+                out["code"] = bad["code"].clone();
+                out["message"] = json!(format!(
+                    "{} after {count} of {total} files were changed",
+                    bad["message"].as_str().unwrap_or("")
+                ));
+                return Ok(out);
+            }
+        }
+    }
+    Ok(workspace_outcome(ws, json!({"files":published}), "applied"))
 }
 
 fn delete_path(ws: &Workspace, p: &str) -> Result<PathBuf, Value> {

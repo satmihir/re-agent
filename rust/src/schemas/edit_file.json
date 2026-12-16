@@ -11,9 +11,9 @@
       }, "required": ["old_text", "new_text"], "additionalProperties": false
     }},
     "append_text": {"type": "string", "description": "Text added after all replacements; no automatic newline."},
+    "files": {"type": "array", "minItems": 1, "maxItems": 20, "description": "Instead of path and the edit fields: one entry per file, each with those fields. Every file is checked before any is changed, and none changes if one fails.", "items": {"type": "object", "properties": {"path": {"type": "string"}, "expected_sha256": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}, "edits": {"type": "array", "minItems": 1, "items": {"type": "object", "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}}, "required": ["old_text", "new_text"], "additionalProperties": false}}, "append_text": {"type": "string"}}, "required": ["path"], "additionalProperties": false}},
     "check": {"type": "object", "description": "Optional command to run after the change is published, such as the tests, with exec's argv, then, cwd and timeout_ms. It runs only if the change succeeds; its result is data.check, and a failing check marks this result failed while the change stays published.", "properties": {"argv": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "then": {"type": "array", "maxItems": 7, "items": {"type": "array", "items": {"type": "string"}, "minItems": 1}}, "cwd": {"type": "string"}, "timeout_ms": {"type": "integer", "minimum": 1}}, "required": ["argv", "cwd"], "additionalProperties": false},
     "workspace": {"type": "string", "description": "Optional exact absolute root of an approved workspace to use for this call instead of the active workspace; relative paths and cwd are resolved inside it. Omit to use the active workspace."}
   },
-  "required": ["path"],
   "additionalProperties": false
 }

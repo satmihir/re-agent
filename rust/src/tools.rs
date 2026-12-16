@@ -3154,6 +3154,37 @@ mod tests {
     }
 
     #[test]
+    fn multi_file_edits_change_every_file_or_none() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a"), "a1\n").unwrap();
+        fs::write(root.path().join("b"), "b1\n").unwrap();
+        let config = json!({"workspace":root.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        execute(&mut state, &config, "read_file", r#"{"paths":["a","b"]}"#).unwrap();
+        let edit = |b_old: &str| {
+            json!({"files":[{"path":"a","old_text":"a1","new_text":"a2"},{"path":"b","edits":[{"old_text":b_old,"new_text":"b2"}]}],
+                "check":{"argv":["sh","-c","cat a b"],"cwd":"."}})
+            .to_string()
+        };
+        let refused = execute(&mut state, &config, "edit_file", &edit("absent")).unwrap();
+        assert_eq!(refused["code"], "edit_not_found");
+        assert!(refused["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("files[1] (b): edits[0]: "));
+        let read = |name: &str| fs::read_to_string(root.path().join(name)).unwrap();
+        assert_eq!((read("a"), read("b")), ("a1\n".into(), "b1\n".into()));
+        let changed = execute(&mut state, &config, "edit_file", &edit("b1")).unwrap();
+        assert_eq!(changed["ok"], true, "{changed}");
+        assert_eq!(changed["data"]["files"][1]["path"], "b");
+        assert_eq!(changed["data"]["check"]["data"]["stdout"], "a2\nb2\n");
+        let twice = json!({"files":[{"path":"a","old_text":"a2","new_text":"x"},{"path":"./a","old_text":"a2","new_text":"y"}]});
+        let duplicate = execute(&mut state, &config, "edit_file", &twice.to_string()).unwrap();
+        assert_eq!(duplicate["code"], "invalid_arguments");
+        assert_eq!(read("a"), "a2\n");
+    }
+
+    #[test]
     fn withheld_aliases_and_recursive_delete_are_guarded() {
         use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();

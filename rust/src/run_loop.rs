@@ -1029,6 +1029,16 @@ impl Session {
                         .unwrap()
                         .push(ordered_effect_record(effect));
                 }
+            } else if string(&call["name"]) == "edit_file" && data["files"].is_array() {
+                for file in data["files"].as_array().unwrap() {
+                    let mut changed = effect.clone();
+                    changed["path"] = file["path"].clone();
+                    changed["operation"] = file["operation"].clone();
+                    self.state["effects"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(ordered_effect_record(changed));
+                }
             } else {
                 self.state["effects"]
                     .as_array_mut()
