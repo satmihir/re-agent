@@ -20,7 +20,11 @@ pub fn build_context(config: &Value, scope: Value, history: &[Value], tools: Val
     req["history"] = if history.is_empty() {
         Value::Null
     } else {
-        history.to_vec().into()
+        history
+            .iter()
+            .cloned()
+            .map(crate::outcome_view::view)
+            .collect()
     };
     req["tools"] = tools;
     if let Some(prefix) = config.get("agent_prefix").filter(|v| v.is_object()) {

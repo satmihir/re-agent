@@ -2847,9 +2847,13 @@ mod boundary_tests {
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .find(|event| event["type"] == "model.requested")
             .unwrap();
+        let viewed: Vec<Value> = interrupted_history
+            .into_iter()
+            .map(crate::outcome_view::view)
+            .collect();
         assert_eq!(
-            &request["data"]["history"].as_array().unwrap()[..interrupted_history.len()],
-            interrupted_history.as_slice()
+            &request["data"]["history"].as_array().unwrap()[..viewed.len()],
+            viewed.as_slice()
         );
         assert!(request["data"]["instructions"]
             .as_str()
@@ -3445,9 +3449,10 @@ mod boundary_tests {
                     finished = true;
                 }
                 if event["type"] == "model.requested" && event["step"] == 2 {
+                    let viewed = crate::outcome_view::view(session.history[2].clone());
                     assert_eq!(
                         types::json_string(&event["data"]["history"][2]["tool"]["outcome"]),
-                        encoded
+                        types::json_string(&viewed["tool"]["outcome"])
                     );
                     followup = true;
                 }

@@ -43,6 +43,8 @@ One Rust crate, `rust/`, building the `reagent` binary. (It began as a Go progra
 | `exec_job` | In interactive chat, list background commands, inspect one by ID, or request cancellation |
 | `recall` | With `--context-gc`, retrieve a dropped tool outcome by its original call ID, in every mode and for agents |
 | `request_workspace_access`, `switch_workspace` | Ask the human for another root, and move to it; an approved root can also be used per call without moving (below) |
+
+Requests show tool outcomes without default-valued fields (`outcome_view.rs`): an empty message, `truncated: false`, and for `exec` the resolved executable, cwd, default timeout, untruncated byte counts and null or false flags; for edits and writes the before digest and a lone edit count. Failures, signals, timeouts, truncation and replaced encoding are never defaults, so they always show. Transcripts, traces and checkpoints keep the full outcome.
 | `spawn`, `send`, `wait`, `threads`, `cancel`, `dismiss`, `reset` | Concurrent agents (default on) with per-spawn read/write authority, operated only by their parent |
 | `ask_parent` | Child only, with `--agent-questions`: pause the current Run for a reply from its direct parent |
 | `load_skill` | Only when the pinned instructions list skills: return a listed skill's `SKILL.md` body and folder, reread from the active workspace and home |
