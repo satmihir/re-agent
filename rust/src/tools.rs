@@ -3022,6 +3022,39 @@ mod tests {
     }
 
     #[test]
+    fn multi_file_read_records_shown_files_and_lists_the_rest() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a"), "a1\na2\n").unwrap();
+        fs::write(
+            root.path().join("big"),
+            format!("{}\n", "x".repeat(200)).repeat(250),
+        )
+        .unwrap();
+        fs::write(root.path().join("c"), "c1\n").unwrap();
+        let config = json!({"workspace":root.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let args = r#"{"paths":["a","missing","big","c"]}"#;
+        let read = execute(&mut state, &config, "read_file", args).unwrap();
+        assert!(crate::types::json_string(&read).len() <= crate::workspace::MAX_RESULT_BYTES);
+        assert_eq!(read["truncated"], true);
+        let data = &read["data"];
+        assert_eq!(data["files"][0]["lines"], json!(["a1", "a2"]));
+        assert_eq!(data["files"][0]["eof"], true);
+        assert_eq!(data["files"][1]["path"], "big");
+        assert_eq!(data["files"][1]["eof"], false);
+        assert_eq!(data["errors"][0]["path"], "missing");
+        assert_eq!(data["errors"][0]["code"], "not_found");
+        assert_eq!(data["omitted"], json!(["c"]));
+        let edit = |path: &str, old: &str| {
+            json!({"path":path,"old_text":old,"new_text":"new"}).to_string()
+        };
+        let edited = execute(&mut state, &config, "edit_file", &edit("a", "a2")).unwrap();
+        assert_eq!(edited["ok"], true);
+        let refused = execute(&mut state, &config, "edit_file", &edit("c", "c1")).unwrap();
+        assert_eq!(refused["code"], "invalid_arguments");
+    }
+
+    #[test]
     fn withheld_aliases_and_recursive_delete_are_guarded() {
         use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();

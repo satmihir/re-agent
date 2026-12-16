@@ -34,7 +34,7 @@ One Rust crate, `rust/`, building the `reagent` binary. (It began as a Go progra
 
 | Tool | What it does |
 |---|---|
-| `list_files`, `read_file`, `search_text` | Read the active workspace; results fit a 32 KiB budget and say when they are incomplete |
+| `list_files`, `read_file`, `search_text` | Read the active workspace; results fit a 32 KiB budget and say when they are incomplete. `read_file` returns a start line and an array of line strings, and with `paths` reads up to 20 files in one call, recording each shown file's digest and listing files that did not fit |
 | `edit_file`, `write_file`, `delete_file` | Guarded text edits, creation and deletion; opt-in recursive deletion |
 | `view_image` | Read a local image as pixels when the adapter forwards them; otherwise reports that delivery is unsupported |
 | `generate_image` | Generate/edit one new PNG with a separately billed API key; enabled by default for selected models or on any model with `image_generation` |
