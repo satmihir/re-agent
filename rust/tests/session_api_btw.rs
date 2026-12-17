@@ -401,7 +401,9 @@ fn isolated_with_auth(name: &str, replies: Vec<Reply>, chatgpt: bool) -> Option<
     }
     let mut child = command.spawn().unwrap();
     // Debug-build staging of these multi-megabyte prefixes is not a latency assertion.
-    let seconds = if name == "omitted_native_payload_does_not_fill_the_capture_and_oversized_visible_latest_source_rejects_without_fallback" {
+    let seconds = if name
+        == "oversized_native_and_visible_latest_sources_reject_without_fallback_or_model_work"
+    {
         600
     } else {
         45
@@ -451,6 +453,186 @@ fn checkpoint(api: &SessionApi) -> PathBuf {
     reagent::checkpoint::directory(&api.get_snapshot().unwrap().session.session_id)
         .unwrap()
         .join("checkpoint.json")
+}
+
+fn serialized_prefix(request: &Value, history_items: usize) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "model":request["model"],
+        "instructions":request["instructions"],
+        "tools":request["tools"],
+        "input":&request["input"].as_array().unwrap()[..history_items],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn settled_questions_reuse_the_serialized_native_prefix_without_granting_tools_or_mutating_main() {
+    let calls = Reply {
+        body: response(json!([
+            {"type":"reasoning","id":"native-prefix","encrypted_content":"NATIVE_PREFIX_SENTINEL","summary":[]},
+            tool("historical-read", "read_file", json!({"path":"evidence"}))
+        ])),
+        held: None,
+        terminal_before_hold: false,
+    };
+    let writes = || Reply {
+        body: response(json!([
+            tool(
+                "write",
+                "write_file",
+                json!({"path":"forbidden","content":"main only"})
+            ),
+            tool(
+                "exec",
+                "exec",
+                json!({"argv":["/bin/sh","-c",": > exec-sentinel"],"cwd":"."})
+            )
+        ])),
+        held: None,
+        terminal_before_hold: false,
+    };
+    let mut forbidden = writes();
+    forbidden.body["output"].as_array_mut().unwrap().extend([
+        tool("image", "generate_image", json!({"prompt":"must not run","output_path":"forbidden.png"})),
+        tool("child", "spawn", json!({"task":"must not run","authority":"read","context":{"brief":"Do not create this child."}})),
+    ]);
+    let Some(root) = isolated(
+        "settled_questions_reuse_the_serialized_native_prefix_without_granting_tools_or_mutating_main",
+        vec![calls, answer("ACCEPTED_HISTORY_ANSWER"), answer("BTW ANSWER"), forbidden, writes(), answer("MAIN CONTINUED")],
+    ) else { return; };
+    std::fs::write(root.join("AGENTS.md"), "FROZEN_PREFIX_INSTRUCTIONS").unwrap();
+    std::fs::write(root.join("evidence"), "HISTORICAL_TOOL_OUTPUT").unwrap();
+    let api = open_session(SessionOptions {
+        workspace: root.clone(),
+        model: Some("gpt-6.1-sol".into()),
+        reasoning_effort: Some("high".into()),
+        agents: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let seed = message(&api, "seed", b"native seed\xff");
+    assert_eq!(seed.result.as_ref().unwrap().status, "completed");
+    let before = api.get_snapshot().unwrap();
+    assert!(before.context.settled);
+    let entries = serde_json::to_value(api.read_entries(None, 100).unwrap().entries).unwrap();
+    let saved = std::fs::read(checkpoint(&api)).unwrap();
+    let question = ask(&api, "question", b"IDENTICAL_FOLLOWUP");
+    let rejected = ask(&api, "forbidden-question", b"IDENTICAL_FOLLOWUP");
+    assert_eq!(question.result.as_ref().unwrap().reply, b"BTW ANSWER");
+    assert_eq!(question.result.as_ref().unwrap().usage.input_tokens, 11);
+    assert_eq!(rejected.result.as_ref().unwrap().status, "protocol_error");
+    assert_eq!(rejected.result.as_ref().unwrap().usage.input_tokens, 11);
+    assert_eq!(rejected.tool_calls, 0);
+    for side in [&question, &rejected] {
+        assert_ne!(side.run.session.session_id, before.session.session_id);
+        assert_ne!(side.run.session.instance_id, before.session.instance_id);
+        assert_ne!(side.run.run_id, seed.run.run_id);
+        assert_ne!(side.trace_path, seed.trace_path);
+        assert_eq!(side.source.as_ref().unwrap().session, before.session);
+        assert_eq!(
+            side.source.as_ref().unwrap().entry_count,
+            before.context.entry_count
+        );
+        assert_question_trace_is_not_resumable(side);
+    }
+    assert_ne!(question.run.session, rejected.run.session);
+    assert!(!root.join("forbidden").exists());
+    assert!(!root.join("exec-sentinel").exists());
+    assert!(!root.join("forbidden.png").exists());
+    assert!(api.read_agents(None, 100).unwrap().agents.is_empty());
+    assert_eq!(std::fs::read(checkpoint(&api)).unwrap(), saved);
+    let after = api.get_snapshot().unwrap();
+    assert_eq!(after.session, before.session);
+    assert_eq!(after.context, before.context);
+    assert_eq!(after.usage, before.usage);
+    assert_eq!(after.last_trace, before.last_trace);
+    assert_eq!(after.blocked, before.blocked);
+    assert_eq!(after.ordinary_user_turns, before.ordinary_user_turns);
+    assert_eq!(
+        serde_json::to_value(api.read_entries(None, 100).unwrap().entries).unwrap(),
+        entries
+    );
+
+    let continued = message(&api, "continue", b"IDENTICAL_FOLLOWUP");
+    assert_eq!(continued.result.as_ref().unwrap().reply, b"MAIN CONTINUED");
+    assert_eq!(continued.tool_calls, 2);
+    assert_eq!(std::fs::read(root.join("forbidden")).unwrap(), b"main only");
+    assert!(root.join("exec-sentinel").exists());
+    let normal = request(&root, 4);
+    let normal_input = normal["input"].as_array().unwrap();
+    let history_items = normal_input.len() - 1;
+    let prefix = serialized_prefix(&normal, history_items);
+    assert!(normal_input[..history_items]
+        .iter()
+        .any(|item| item["type"] == "reasoning"));
+    assert!(normal_input[..history_items]
+        .iter()
+        .any(|item| item["type"] == "function_call_output"));
+    for index in [2, 3] {
+        let side = request(&root, index);
+        assert_eq!(serialized_prefix(&side, history_items), prefix);
+        assert_eq!(side["prompt_cache_key"], normal["prompt_cache_key"]);
+        assert!(side["prompt_cache_key"].is_string());
+        let input = side["input"].as_array().unwrap();
+        assert_eq!(input.len(), history_items + 2);
+        assert!(input[history_items]
+            .to_string()
+            .contains("Isolated BTW question"));
+        assert_eq!(input[history_items]["role"], "user");
+        assert_eq!(
+            input.last().unwrap()["content"][0]["text"],
+            "IDENTICAL_FOLLOWUP"
+        );
+        for expected in [
+            "NATIVE_PREFIX_SENTINEL",
+            "HISTORICAL_TOOL_OUTPUT",
+            "ACCEPTED_HISTORY_ANSWER",
+            "native seed\u{fffd}",
+        ] {
+            assert!(side.to_string().contains(expected), "missing {expected}");
+        }
+        for name in ["write_file", "exec", "generate_image", "spawn"] {
+            assert!(side["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == name));
+        }
+    }
+    api.close().unwrap();
+}
+
+#[test]
+fn empty_source_questions_preserve_the_serialized_instruction_and_tool_prefix() {
+    let Some(root) = isolated(
+        "empty_source_questions_preserve_the_serialized_instruction_and_tool_prefix",
+        vec![answer("aside"), answer("main")],
+    ) else {
+        return;
+    };
+    let api = live(&root);
+    let before = api.get_snapshot().unwrap();
+    let question = ask(&api, "question", b"same question");
+    assert_eq!(question.source.as_ref().unwrap().entry_count, 0);
+    assert_ne!(question.run.session, before.session);
+    assert_eq!(api.get_snapshot().unwrap().usage, before.usage);
+    assert!(api.read_entries(None, 100).unwrap().entries.is_empty());
+    assert_eq!(
+        message(&api, "main", b"same question")
+            .result
+            .unwrap()
+            .reply,
+        b"main"
+    );
+    let side = request(&root, 0);
+    let normal = request(&root, 1);
+    assert_eq!(serialized_prefix(&side, 0), serialized_prefix(&normal, 0));
+    assert!(!side["tools"].as_array().unwrap().is_empty());
+    assert_eq!(side["input"].as_array().unwrap().len(), 2);
+    assert!(side["input"][0]
+        .to_string()
+        .contains("Isolated BTW question"));
+    api.close().unwrap();
 }
 
 #[test]
@@ -508,17 +690,17 @@ fn question_during_unsettled_tool_batch_uses_full_earlier_prefix_and_main_contin
     let encoded = question.to_string();
     assert_eq!(question["model"], "gpt-6.1-sol");
     assert_eq!(question["reasoning"]["effort"], "high");
-    assert!(question["tools"].as_array().is_none_or(Vec::is_empty));
+    assert_eq!(question["tools"], request(&root, 1)["tools"]);
     for expected in [
         "FULL_HISTORY_TAIL",
-        "c2VlZP8=",
+        "seed\u{fffd}",
+        "NATIVE_SENTINEL",
         "ONLY_QUESTION_SENTINEL",
         "FROZEN_PROJECT_SENTINEL",
     ] {
         assert!(encoded.contains(expected), "missing {expected}");
     }
     for absent in [
-        "NATIVE_SENTINEL",
         "READ_RESULT_NOT_IN_CAPTURE",
         "EVENTUAL_TOOL_OUTPUT",
         "CHANGED_PROJECT_SENTINEL",
@@ -1115,8 +1297,7 @@ fn captured_source_publication_stamp_is_the_exact_matching_event_stamp() {
 }
 
 #[test]
-fn omitted_native_payload_does_not_fill_the_capture_and_oversized_visible_latest_source_rejects_without_fallback(
-) {
+fn oversized_native_and_visible_latest_sources_reject_without_fallback_or_model_work() {
     fn large_message(api: &SessionApi, id: &str, bytes: &[u8]) -> RunInfo {
         let run = api
             .send_message(id, bytes, PlanMode::Keep)
@@ -1127,7 +1308,16 @@ fn omitted_native_payload_does_not_fill_the_capture_and_oversized_visible_latest
     }
     let mut native = answer("visible seed");
     native.body["output"].as_array_mut().unwrap().insert(0, json!({"type":"reasoning","id":"large-native","encrypted_content":"n".repeat(12<<20),"summary":[]}));
-    let Some(root) = isolated("omitted_native_payload_does_not_fill_the_capture_and_oversized_visible_latest_source_rejects_without_fallback", vec![native,answer("question answer"),answer("v".repeat(11<<20).as_str()),answer("ordinary next")]) else { return; };
+    let Some(root) = isolated(
+        "oversized_native_and_visible_latest_sources_reject_without_fallback_or_model_work",
+        vec![
+            native,
+            answer("v".repeat(11 << 20).as_str()),
+            answer("ordinary next"),
+        ],
+    ) else {
+        return;
+    };
     let api = open_session(SessionOptions {
         workspace: root.clone(),
         model: Some("gpt-6.1-sol".into()),
@@ -1144,12 +1334,17 @@ fn omitted_native_payload_does_not_fill_the_capture_and_oversized_visible_latest
             .status,
         "completed"
     );
+    let before = api.get_snapshot().unwrap();
     assert_eq!(
-        ask(&api, "question", b"question").result.unwrap().reply,
-        b"question answer"
+        api.ask("native-too-large", b"question").unwrap_err().code,
+        "context_too_large"
     );
-    assert!(!request(&root, 1).to_string().contains("large-native"));
-    assert!(request(&root, 1).to_string().len() < 32 << 10);
+    assert_eq!(
+        api.get_command("native-too-large").unwrap_err().code,
+        "not_found"
+    );
+    assert_eq!(api.get_snapshot().unwrap().revision, before.revision);
+    assert!(!root.join("request-1.json").exists());
     // The enclosing subprocess bounds staging of large prefixes, not the small-control helper.
     api.change_session(
         "reset-native",
@@ -1330,5 +1525,55 @@ fn cancellation_before_http_body_completion_has_no_validated_terminal_usage_boun
     assert_question_trace_is_not_resumable(&question);
     assert_eq!(api.get_snapshot().unwrap().usage.input_tokens, 0);
     assert_eq!(std::fs::read(checkpoint(&api)).ok(), parent.ok());
+    api.close().unwrap();
+}
+
+#[test]
+fn a_question_from_plan_mode_keeps_the_prefix_without_announcing_a_tool_permission_transition() {
+    let Some(root) = isolated(
+        "a_question_from_plan_mode_keeps_the_prefix_without_announcing_a_tool_permission_transition",
+        vec![answer("seed"), answer("aside"), answer("normal")],
+    ) else {
+        return;
+    };
+    let api = live(&root);
+    let run = api
+        .send_message("seed", b"seed", PlanMode::On)
+        .unwrap()
+        .run
+        .unwrap();
+    wait(&api, &run);
+    let before = api.get_snapshot().unwrap();
+    let entries = api.read_entries(None, 100).unwrap().entries;
+    let saved = std::fs::read(checkpoint(&api)).unwrap();
+    assert_eq!(
+        ask(&api, "aside", b"same question").result.unwrap().reply,
+        b"aside"
+    );
+    let after = api.get_snapshot().unwrap();
+    assert_eq!(after.plan, before.plan);
+    assert_eq!(after.usage, before.usage);
+    assert_eq!(api.read_entries(None, 100).unwrap().entries, entries);
+    assert_eq!(std::fs::read(checkpoint(&api)).unwrap(), saved);
+    assert_eq!(
+        message(&api, "normal", b"same question")
+            .result
+            .unwrap()
+            .reply,
+        b"normal"
+    );
+    let side = request(&root, 1);
+    let normal = request(&root, 2);
+    let history_items = normal["input"].as_array().unwrap().len() - 1;
+    assert_eq!(
+        serialized_prefix(&side, history_items),
+        serialized_prefix(&normal, history_items)
+    );
+    assert_eq!(
+        side["input"].as_array().unwrap().last().unwrap()["content"],
+        json!([{"type":"input_text","text":"same question"}])
+    );
+    assert!(!side.to_string().contains("plan mode ended"));
+    assert_eq!(api.get_snapshot().unwrap().plan, before.plan);
     api.close().unwrap();
 }

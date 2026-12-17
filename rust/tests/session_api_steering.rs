@@ -1,4 +1,3 @@
-use base64::{engine::general_purpose::STANDARD, Engine};
 use reagent::session_api::*;
 use serde_json::{json, Value};
 use std::{
@@ -567,9 +566,7 @@ fn encoded_followup_keeps_evidence_and_fifo_bytes_while_btw_captures_only_publis
         .run
         .unwrap();
     assert_eq!(wait(&api, &btw).result.unwrap().reply, b"BTW_BEFORE");
-    assert!(!request(&root, 3)
-        .to_string()
-        .contains(&STANDARD.encode(b"FIRST_LITERAL\xff\0")));
+    assert!(!request(&root, 3).to_string().contains("FIRST_LITERAL"));
     std::fs::write(root.join("two.release"), b"").unwrap();
     wait_file(&root.join("request-5.json"));
     assert_eq!(command(&api, "first").state, CommandState::Applied);
@@ -596,7 +593,7 @@ fn encoded_followup_keeps_evidence_and_fifo_bytes_while_btw_captures_only_publis
         .unwrap();
     wait_file(&root.join("request-6.json"));
     let captured = request(&root, 6).to_string();
-    assert!(captured.contains(&STANDARD.encode(b"FIRST_LITERAL\xff\0")));
+    assert!(captured.contains("FIRST_LITERAL\u{fffd}\\u0000"));
     assert!(captured.contains("SECOND_LITERAL"));
     let captured_source = api.get_run(&btw).unwrap().source.unwrap();
     assert_eq!(captured_source.session, before.session);

@@ -207,11 +207,10 @@ fn a_paused_search_turn_continues_without_new_input_and_reports_its_sources() {
     // An isolated question never searches.
     let question = api.ask("aside", b"aside?").unwrap().run.unwrap();
     api.wait_run(&question).unwrap();
-    assert!(
-        request(&root, 3)["tools"].is_null(),
-        "{}",
-        request(&root, 3)
-    );
+    let aside = request(&root, 3);
+    assert!(aside["tools"].is_null(), "{aside}");
+    assert!(aside["messages"].to_string().contains("ENC-A"));
+    assert!(aside["messages"].to_string().contains("IDX"));
     api.close().unwrap();
 }
 
