@@ -108,7 +108,9 @@ fn anthropic_headers<'a>(
     bearer: bool,
     token: &str,
 ) -> http::RequestBuilder<'a> {
-    let request = if bearer {
+    let request = if token.is_empty() {
+        request
+    } else if bearer {
         request.bearer_auth(token)
     } else {
         request.header("x-api-key", token)
@@ -237,8 +239,11 @@ impl Transport {
         summary_deadline: Option<Instant>,
     ) -> Result<(u16, Vec<u8>), ModelError> {
         let provider = s(&self.config, "provider").to_owned();
-        let proxied = self.config["proxied"].as_bool().unwrap_or(false);
-        let endpoint = if provider == "anthropic" {
+        // Gemini has no proxy route, whatever the config says.
+        let proxied = self.config["proxied"] == true && provider != "gemini";
+        let endpoint = if proxied {
+            std::env::var("API_PROXY_URL").unwrap_or_default()
+        } else if provider == "anthropic" {
             format!(
                 "{}/messages",
                 base("REAGENT_ANTHROPIC_BASE_URL", ANTHROPIC_BASE)
@@ -251,8 +256,6 @@ impl Transport {
                     "https://generativelanguage.googleapis.com/v1beta"
                 )
             )
-        } else if provider == "openai" && proxied {
-            std::env::var("API_PROXY_URL").unwrap_or_default()
         } else if provider == "openai" {
             format!(
                 "{}/responses",
@@ -292,7 +295,7 @@ impl Transport {
         summary_deadline: Option<Instant>,
     ) -> Result<(u16, Vec<u8>), ModelError> {
         let provider = s(&self.config, "provider").to_owned();
-        let proxied = self.config["proxied"].as_bool().unwrap_or(false);
+        let proxied = self.config["proxied"] == true && provider != "gemini";
         let chatgpt = provider == "openai" && s(&self.config, "auth_mode") == "chatgpt";
         let reserve_annotation = crate::suggest_reply::reserves_name(request);
         let stream = body["stream"] == true || (provider == "openai" && (proxied || chatgpt));
@@ -332,7 +335,7 @@ impl Transport {
             let mut token = if chatgpt {
                 crate::auth::token_until(false, "", self.cancellation.clone(), summary_deadline)
                     .map_err(|m| self.credential_error(&m, summary_deadline))?
-            } else if provider == "openai" && proxied {
+            } else if proxied {
                 String::new()
             } else if let Some(command) = &command {
                 crate::credential_command::token(
@@ -490,7 +493,7 @@ impl Transport {
                                 // A 401 means the token expired: fetch a new one and resend once.
                                 if status == 401
                                     && !refreshed
-                                    && (command.is_some()
+                                    && ((command.is_some() && !proxied)
                                         || (chatgpt && !terminal_code(&provider_code(&raw))))
                                 {
                                     refreshed = true;

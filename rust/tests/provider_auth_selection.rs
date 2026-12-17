@@ -32,6 +32,125 @@ fn proxy_and_anthropic_do_not_use_saved_chatgpt_credentials() {
 }
 
 #[test]
+fn anthropic_proxy_receives_the_messages_request_without_a_credential() {
+    for key in [Some("dummy-key"), None] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, headers, body) = request(&listener);
+            respond(&mut stream, true, None);
+            (headers, body)
+        });
+        let trace = root.join("events.jsonl");
+        let mut command = command(&root, &endpoint, "claude-sonnet-5-5", &trace);
+        command
+            .env_remove("ANTHROPIC_API_KEY")
+            .env("API_PROXY_PROVIDER", "anthropic")
+            .env("API_PROXY_URL", format!("{endpoint}/run/7/v1/messages"))
+            .args(["--reasoning-effort", "medium"]);
+        if let Some(key) = key {
+            command.env("ANTHROPIC_API_KEY", key);
+        }
+        let output = command.arg("hello").output().unwrap();
+        let (headers, body) = server.join().unwrap();
+        assert!(
+            output.status.success(),
+            "{key:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"ok\n");
+        assert!(headers.starts_with("post /run/7/v1/messages "), "{headers}");
+        assert!(headers.contains("anthropic-version: 2023-06-01\r\n"));
+        assert!(!headers.contains("x-api-key:"), "{headers}");
+        assert!(!headers.contains("authorization:"), "{headers}");
+        assert_eq!(body["model"], "claude-sonnet-5-5");
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["output_config"], json!({"effort":"medium"}));
+        assert!(body.get("thinking").is_none(), "{body}");
+        assert_trace(&trace, "proxy");
+    }
+}
+
+#[test]
+fn a_proxy_serves_only_the_provider_it_names() {
+    for (proxy, route) in [("anthropic", "key"), ("openai", "anthropic")] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let anthropic = route == "anthropic";
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, headers, body) = request(&listener);
+            respond(&mut stream, anthropic, None);
+            (headers, body)
+        });
+        let trace = root.join("events.jsonl");
+        let output = command(&root, &endpoint, model(anthropic), &trace)
+            .env("API_PROXY_PROVIDER", proxy)
+            .env("API_PROXY_URL", format!("{endpoint}/proxy"))
+            .arg("hello")
+            .output()
+            .unwrap();
+        let (headers, body) = server.join().unwrap();
+        assert!(
+            output.status.success(),
+            "{proxy}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_request(&headers, &body, route);
+        assert_trace(&trace, "key");
+    }
+}
+
+#[test]
+fn proxy_settings_are_checked_before_any_request() {
+    for (provider, url, message) in [
+        (
+            "anthropic",
+            "",
+            "API_PROXY_PROVIDER is set but API_PROXY_URL is not",
+        ),
+        (
+            "",
+            "http://127.0.0.1:1/v1/messages",
+            "set it to openai or anthropic",
+        ),
+        (
+            "gemini",
+            "http://127.0.0.1:1/v1/messages",
+            "\"gemini\" is not supported",
+        ),
+        (
+            "anthropic",
+            "127.0.0.1:1/v1/messages",
+            "must be a full http or https URL",
+        ),
+        (
+            "anthropic",
+            "ftp://127.0.0.1/v1/messages",
+            "must be a full http or https URL",
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let trace = root.join("events.jsonl");
+        let output = command(&root, "http://127.0.0.1:1", "claude-sonnet-5-5", &trace)
+            .env("API_PROXY_PROVIDER", provider)
+            .env("API_PROXY_URL", url)
+            .arg("hello")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{provider} {url}: {stderr}");
+        assert!(stderr.contains(message), "{provider} {url}: {stderr}");
+    }
+}
+
+#[test]
 fn anthropic_sends_exactly_one_auth_header_and_redacts_an_echoed_credential() {
     // None leaves a variable unset; an empty value must count as unset too.
     for (key, token, header) in [
