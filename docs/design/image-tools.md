@@ -55,12 +55,22 @@ requested operation." No retries, API-key fallback, or artifact publication
 occurred. This establishes rejection of that credential/operation, not a blanket
 claim about all ChatGPT integrations.
 
-The implementation uses the documented public Images API contract with
-`gpt-image-2.5-flare`, JSON generation, multipart editing, and PNG output. The
-approved dependency is `image` 0.25.10 with PNG, JPEG, and WebP enabled. Local HTTP
-fixtures verify those shapes and structured image continuation; they do not
-establish live model/account access. Codex source is evidence of its own contract,
-not proof that it applies here.
+The implementation uses `gpt-image-2.6-flare`, retaining the Flare variant.
+On 2026-12-18, OpenAI's [model page](https://developers.openai.com/api/docs/models/gpt-image-2.6-flare)
+confirmed that exact identifier and support for both Images API endpoints.
+The [generation](https://developers.openai.com/api/reference/resources/images/methods/generate)
+and [editing](https://developers.openai.com/api/reference/resources/images/methods/edit)
+references retain JSON generation, multipart `image[]` editing, `n: 1`, automatic
+quality and size, PNG output, and base64 `data[].b64_json` responses.
+The [2.6 guide](https://developers.openai.com/api/docs/guides/image-generation#gpt-image-26)
+documents `complexity` as optional, defaulting to `high`; re:agent leaves it
+omitted. Complexity controls, markup, SVG, and GIF output are not exposed.
+The 2.6 upgrade is documentation-verified, not live-verified for generation,
+editing, account access, or custom gateways; the earlier probes above used 2.5.
+The approved dependency remains `image` 0.25.10 with PNG, JPEG, and WebP enabled.
+Local HTTP fixtures verify request shapes and structured image continuation;
+they do not establish live model/account access. Codex source is evidence of its
+own contract, not proof that it applies here.
 
 ## Tool contracts
 

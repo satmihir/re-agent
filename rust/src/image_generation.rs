@@ -7,7 +7,7 @@ use std::{
 };
 
 /// MODEL is the harness-owned Images API model, independent of inference authentication.
-pub(crate) const MODEL: &str = "gpt-image-2.5-flare";
+pub(crate) const MODEL: &str = "gpt-image-2.6-flare";
 /// MAX_IMAGE_BYTES bounds compressed source and generated image bytes.
 pub(crate) const MAX_IMAGE_BYTES: usize = 20 << 20;
 /// MAX_REFERENCE_BYTES bounds the aggregate original reference snapshots.
@@ -143,7 +143,7 @@ fn request_body(
     prompt: &str,
     references: &[Prepared],
 ) -> Result<(&'static str, String, Vec<u8>), Value> {
-    // Public Images API reference, verified 2026-11-13:
+    // Public Images API reference, verified 2026-12-18:
     // https://developers.openai.com/api/reference/resources/images/methods/{generate,edit}
     // GPT image models return b64_json; response_format is a retired-model option.
     if references.is_empty() {
