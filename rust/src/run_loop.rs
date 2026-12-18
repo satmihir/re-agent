@@ -246,13 +246,16 @@ impl Session {
         if !roster.is_null() {
             user["roster"] = roster;
         }
-        let marker = plan_marker(
-            &self.history,
-            flag(&self.state["plan"]),
-            string(&self.state["compacted_plan"]),
-        );
-        if !marker.is_empty() {
-            user["plan"] = json!(marker);
+        // A side question does not transition the captured conversation's plan mode.
+        if !flag(&self.config["btw"]) {
+            let marker = plan_marker(
+                &self.history,
+                flag(&self.state["plan"]),
+                string(&self.state["compacted_plan"]),
+            );
+            if !marker.is_empty() {
+                user["plan"] = json!(marker);
+            }
         }
         if let Some(note) = crate::session_api::message_note(self) {
             user["note"] = json!(note);

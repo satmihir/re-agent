@@ -228,7 +228,7 @@ fn a_chat_makes_an_image_in_its_folder_reports_it_and_continues_to_a_reply() {
     let replies = vec![
         draw(),
         Reply::Text("Here is your boat."),
-        Reply::Text("aside"),
+        draw(),
         Reply::Text("later"),
     ];
     let Some(root) = isolated(
@@ -311,14 +311,15 @@ fn a_chat_makes_an_image_in_its_folder_reports_it_and_continues_to_a_reply() {
         .unwrap()
         .run
         .unwrap();
-    api.wait_run(&question).unwrap();
+    let result = api.wait_run(&question).unwrap().result.unwrap();
+    assert_eq!(result.status, "protocol_error");
+    assert_eq!(result.tool_calls, 0);
+    assert_eq!(images(&root), saved);
+    assert!(!root.join("image-1.json").exists());
     let aside = request(&root, "chat-2.json");
-    assert!(
-        aside["tools"]
-            .as_array()
-            .is_none_or(|tools| tools.is_empty()),
-        "{aside}"
-    );
+    assert_eq!(aside["instructions"], first["instructions"]);
+    assert_eq!(aside["tools"], first["tools"]);
+    assert!(aside.to_string().contains("input_image"));
     api.close().unwrap();
 
     let api = resume_session(&id).unwrap();

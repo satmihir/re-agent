@@ -153,20 +153,27 @@ and the same immutable source identity atomically before publishing a queued Run
 A changed source returns explicit `busy`, not an older capture or an internal retry.
 New IDs are blocked after persistence failure; retained exact retries remain readable.
 
-The main owner publishes an immutable full-visible-history/configuration capture
+The main owner publishes an immutable native request-history/configuration capture
 or an explicit unavailable latest source at settled boundaries, separate from bounded
-public Entry projections. Frozen configuration plus labelled source storage fits a
-10 MiB construction allowance. A capped streaming encoder borrows visible fields,
-never clones native payloads just to omit them, and stops allocating source bytes
-at the cap while still validating the whole settled tool/uncertainty graph. A
-successful capture is complete and lossless; overflow is `context_too_large`, never
-a truncated inference prefix. This bounds added serialized capture storage, not the
-main history/GC originals, graph-validation table, all pre-existing observation
-allocations, process RSS or owner latency; those remain proportional to source data. During an
+public Entry projections. The capture uses the normal request's GC/handoff view,
+with the same pinned instructions and ordered function declarations. Native items,
+including reasoning/signatures and admitted historical image references, remain
+unchanged so the shared prefix can reuse provider input caches. The BTW isolation
+directive and new question follow that prefix, rather than changing the system prompt.
+Hosted search is still withheld, so a search-enabled parent's full tool prefix differs.
+Prefix parity and matching cache-affinity keys do not prove a live cache hit.
+
+Frozen configuration plus serialized history fits a 10 MiB construction allowance,
+now including native payloads. The whole settled tool/uncertainty graph is validated
+before bounded serialization. Overflow is `context_too_large`, never a truncated
+prefix or a native-free fallback. This bounds retained serialized capture storage,
+not temporary request projections, the main history/GC originals, graph-validation
+table, process RSS or owner latency. During an
 unsettled accepted tool batch, admission captures the identified earlier prefix;
 when that batch settles with unknown/failed outcomes, the latest prefix replaces
 it even if handoff validation now rejects it. No older-safe fallback is retained.
-Metadata and rate-only updates reuse immutable labelled history; configuration
+Metadata and rate-only updates reuse immutable serialized history; GC/handoff
+changes invalidate the capture even without an accepted-history rewrite. Configuration
 changes reuse it while its construction allowance still fits (or rebuild a previously
 unavailable capture if that allowance changes). Admission calibration participates
 in capture identity even when a rejected response appended no assistant Entry.
@@ -174,18 +181,20 @@ Source publication uses the matching event's actual stamp, including its clock s
 RunInfo
 source metadata identifies the source opening, publication revision/cursor/time,
 history generation/length and Run/Step, plus admission time and pending activity.
-Native reasoning/signatures are omitted; invalid ordinary strings and opaque JSON
-are explicitly base64-labelled, never passed off as repaired originals.
+Internal byte-valued strings and opaque JSON retain their original representation;
+provider encoding follows the same byte-compatibility rules as normal follow-ups.
 
 Each worker exclusively owns a fresh ephemeral Session/Provider, counters, call IDs,
 GC and tool state, reusing the ordinary loop. Frozen instructions/workspace observations
 are retained without new workspace reads, Git probes or instruction repinning.
+Historical images use the ordinary provider encoder and private image cache.
 The source model/effort is fixed and Auto disabled. Scripted questions clone loaded
 immutable responses at the source cursor without rereading or consuming the main
 script. Existing uncertainty, encoded-byte and estimated-window checks reject unsafe
-or oversized captures; no trimming, tool queries or main compaction occurs. Tool
-specs are empty and emitted ToolCalls fail before any call executes, with a second
-dispatch guard. This is not read-only delegation and creates no agent-tree delivery.
+or oversized captures; no trimming, tool queries or main compaction occurs. Frozen
+function declarations are wire-only: the worker remains tool-free, with no host
+handlers, image-generation permission or agent tree. Emitted ToolCalls fail before
+any call executes, with a second dispatch guard. This is not read-only delegation.
 
 Only the BTW Run retains its result, trace and usage; question work never mutates
 the main transcript, evidence, checkpoint, projections, model or root/router/tree
@@ -256,7 +265,8 @@ Applied user Entries, and original API conversation Entries, carry optional
 historical identity, not authority. Steers leave `user.source` empty and retain plan
 transition markers; agent deliveries keep their existing untrusted labels. Public
 Entry projections retain attribution after resume. Ordinary encoders ignore this
-metadata, while handoff/BTW labelled history retains it as data. New API-attributed
+metadata, while labeled handoffs retain it as data. BTW retains the same internal
+Entries, but its ordinary provider encoder likewise omits attribution. New API-attributed
 invalid-UTF-8 text has a checkpoint-only base64 `text_bytes` sidecar so restore keeps
 literal bytes; runtime/provider history has no sidecar and provider JSON uses its
 normal UTF-8 repair. Old records without attribution retain their existing v2
