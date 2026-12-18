@@ -138,12 +138,23 @@ fn generated_and_edited_artifacts_are_pixels_in_the_next_chatgpt_request() {
                 if index == 1 {
                     assert!(headers.starts_with("post /images/generations "));
                     let body: Value = serde_json::from_slice(&bytes).unwrap();
-                    assert_eq!(body["model"], "gpt-image-2.5-flare");
-                    assert_eq!(body["n"], 1);
-                    assert_eq!(body["output_format"], "png");
+                    assert_eq!(
+                        body,
+                        json!({"model":"gpt-image-2.6-flare","prompt":"a blue circle","n":1,"quality":"auto","size":"auto","output_format":"png"})
+                    );
                 } else {
                     assert!(headers.starts_with("post /images/edits "));
                     assert!(headers.contains("content-type: multipart/form-data;"));
+                    let multipart = String::from_utf8_lossy(&bytes);
+                    for (name, value) in [
+                        ("model", "gpt-image-2.6-flare"),
+                        ("n", "1"),
+                        ("quality", "auto"),
+                        ("size", "auto"),
+                        ("output_format", "png"),
+                    ] {
+                        assert!(multipart.contains(&format!("name=\"{name}\"\r\n\r\n{value}\r\n")));
+                    }
                     assert!(bytes
                         .windows(generated_reply.len())
                         .any(|part| part == generated_reply));
