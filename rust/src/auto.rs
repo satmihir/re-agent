@@ -15,11 +15,8 @@ fn available(session: &Session, provider: &str) -> bool {
         return false;
     }
     provider::has_credential(provider)
-        || (provider == "openai"
-            && (!std::env::var("API_PROXY_URL")
-                .unwrap_or_default()
-                .is_empty()
-                || text(&session.state, "auto_openai_auth") == "chatgpt"))
+        || provider::proxied(provider)
+        || (provider == "openai" && text(&session.state, "auto_openai_auth") == "chatgpt")
 }
 fn route(id: &str, model: &str, effort: &str) -> Value {
     let capability = match model {
@@ -254,10 +251,7 @@ fn stage(session: &Session, route: &Value) -> Result<Candidate, String> {
     if config["fast"] == true && !catalog::supports_fast(&config) {
         config["fast"] = json!(false);
     }
-    let proxied = config["provider"] == "openai"
-        && !std::env::var("API_PROXY_URL")
-            .unwrap_or_default()
-            .is_empty();
+    let proxied = provider::proxied(text(&config, "provider"));
     config["proxied"] = json!(proxied);
     config["auth_mode"] = json!(if proxied {
         "proxy"

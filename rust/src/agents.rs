@@ -641,7 +641,10 @@ fn spawn(s: &mut Session, a: &Value) -> Value {
     // Admission collects Git evidence; unrelated children must remain able to stop.
     let mut c = child_config(s, a, authority);
     if text(&c["provider"]) != text(&s.config["provider"]) && text(&c["scripted"]).is_empty() {
-        c["auth_mode"] = if c["provider"] == "openai" {
+        let proxied = crate::provider::proxied(text(&c["provider"]));
+        c["auth_mode"] = if proxied {
+            json!("proxy")
+        } else if c["provider"] == "openai" {
             match crate::provider::openai_auth_mode(&c) {
                 Ok(mode) => json!(mode),
                 Err(error) => return fail("spawn_denied", &error),
@@ -649,7 +652,7 @@ fn spawn(s: &mut Session, a: &Value) -> Value {
         } else {
             json!("key")
         };
-        c["proxied"] = json!(c["auth_mode"] == "proxy");
+        c["proxied"] = json!(proxied);
     }
     let (history, prompt, mode) = match context::prepare(s, &mut c, a, authority) {
         Ok(v) => v,

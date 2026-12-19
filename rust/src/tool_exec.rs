@@ -101,7 +101,132 @@ pub fn execute_in_region(
         Ok(prepared) => prepared,
         Err(v) => return Ok(v),
     };
-    prepared.execute(config, &crate::cancellation::token(config), region, None)
+    let (dir, commands) = (prepared.dir.clone(), prepared.commands.clone());
+    let outcome = prepared.execute(config, &crate::cancellation::token(config), region, None)?;
+    remember_shown(workspace, &dir, &commands, &outcome);
+    Ok(outcome)
+}
+
+/// remember_shown records as read each workspace file a command named whose whole content its
+/// output shows, as `cat` or `cat -n` print it, so an edit after a shell read is not refused.
+fn remember_shown(
+    workspace: &mut Workspace,
+    dir: &Path,
+    commands: &[Vec<String>],
+    outcome: &Value,
+) {
+    let mut output = String::new();
+    collect_stdout(outcome, &mut output);
+    if output.is_empty() {
+        return;
+    }
+    let mut named = vec![];
+    for word in commands.iter().flatten() {
+        for token in word.split(|c: char| c.is_whitespace() || "'\"`;|&<>()$".contains(c)) {
+            named.extend(expand(dir, token));
+        }
+    }
+    named.sort();
+    named.dedup();
+    for path in named.into_iter().take(64) {
+        let Ok(canonical) = std::fs::canonicalize(&path) else {
+            continue;
+        };
+        if !canonical.starts_with(&workspace.root) || !canonical.is_file() {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&canonical) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        if text.is_empty() || bytes.len() > 1 << 20 {
+            continue;
+        }
+        let numbered = || {
+            text.lines()
+                .enumerate()
+                .all(|(i, line)| output.contains(&format!("{:>6}\t{line}", i + 1)))
+        };
+        if output.contains(text) || numbered() {
+            workspace.remember(&canonical, &crate::workspace::digest(&bytes));
+        }
+    }
+}
+
+fn collect_stdout(value: &Value, into: &mut String) {
+    match value {
+        Value::Object(map) => {
+            for (key, v) in map {
+                match v.as_str() {
+                    Some(text) if key == "stdout" => into.push_str(text),
+                    _ => collect_stdout(v, into),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| collect_stdout(v, into)),
+        _ => {}
+    }
+}
+
+/// expand resolves one shell word against the command's directory, with a single `*` in its last
+/// component matched against that directory's entries.
+fn expand(dir: &Path, token: &str) -> Vec<PathBuf> {
+    if token.is_empty() || token.starts_with('-') {
+        return vec![];
+    }
+    let path = dir.join(token);
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return vec![];
+    };
+    let Some((prefix, suffix)) = name.split_once('*') else {
+        return vec![path];
+    };
+    if suffix.contains('*')
+        || token
+            .strip_suffix(name)
+            .is_none_or(|head| head.contains('*'))
+    {
+        return vec![];
+    }
+    let parent = path.parent().unwrap_or(dir);
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return vec![];
+    };
+    entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            n.len() >= prefix.len() + suffix.len()
+                && n.starts_with(prefix)
+                && n.ends_with(suffix)
+                && !n.starts_with('.')
+        })
+        .map(|n| parent.join(n))
+        .collect()
+}
+
+/// repair_argv rewrites the two string-argv slips models make: the argument vector sent as JSON
+/// text, and the executable alone in argv with its whole command repeated as then[0]. Other shapes
+/// are left for the decoder to refuse.
+pub(crate) fn repair_argv(arguments: &str) -> Option<String> {
+    let mut args: Value = serde_json::from_str(arguments).ok()?;
+    let argv = args.get("argv")?.as_str()?.to_owned();
+    if let Ok(Value::Array(list)) = serde_json::from_str::<Value>(&argv) {
+        if list.is_empty() || !list.iter().all(Value::is_string) {
+            return None;
+        }
+        args["argv"] = Value::Array(list);
+        return Some(args.to_string());
+    }
+    let then = args.get_mut("then")?.as_array_mut()?;
+    if then.first()?.get(0)?.as_str()? != argv {
+        return None;
+    }
+    let first = then.remove(0);
+    args["argv"] = first;
+    Some(args.to_string())
 }
 
 /// A validated exec chain with owned arguments and workspace paths.

@@ -140,7 +140,10 @@ next message picks up where it stopped.
 | `--scripted FILE` | Replay recorded model responses instead of calling a provider. |
 
 To route OpenAI requests through a proxy that speaks the Responses API, set
-`API_PROXY_URL` to its full endpoint and `API_PROXY_PROVIDER=openai`. Exit
+`API_PROXY_URL` to its full endpoint and `API_PROXY_PROVIDER=openai`. For a
+proxy that speaks the Anthropic Messages API, set `API_PROXY_PROVIDER=anthropic`
+and `API_PROXY_URL` to its full endpoint, such as
+`http://127.0.0.1:8080/run/1/v1/messages`. Exit
 codes are 0 for a completed run, 1 for one that did not complete, and 2 for a
 bad invocation.
 
@@ -224,10 +227,14 @@ recorded under the catalog id. Request bodies in traces show the name actually
 sent. ChatGPT plan and `API_PROXY_URL` requests do not use the base URL, so they
 never get a prefix; Gemini has none. Empty values mean no prefix.
 
-`API_PROXY_URL` remains a **full OpenAI endpoint**, not a base URL. Together
-with `API_PROXY_PROVIDER=openai`, it takes precedence over the OpenAI base URL,
-uses streaming, and receives no provider API key. It does not reroute Anthropic,
-Jev or OAuth traffic; ChatGPT auth cannot be combined with it.
+`API_PROXY_URL` is a **full endpoint**, not a base URL, for the one provider
+named by `API_PROXY_PROVIDER` (`openai` or `anthropic`). It takes precedence
+over that provider's base URL, uses streaming, and receives no provider
+credential: the proxy supplies its own, so no key needs to be set, and one that
+is set (a dummy is fine) is not sent. Other providers, Jev and OAuth keep their
+own endpoints and credentials; ChatGPT auth cannot be combined with an OpenAI
+proxy. A proxied Anthropic run never asks `/models` for an unlisted model's
+output limit.
 
 `REAGENT_RESPONSE_HEADER_TIMEOUT` and `REAGENT_RESPONSE_IDLE_TIMEOUT` accept
 whole integer seconds from **1 to 3600**, defaulting to **600** and **300**.

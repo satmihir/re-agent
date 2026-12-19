@@ -545,7 +545,7 @@ impl Chat {
             self.say("a scripted run replays recorded responses, so it has no model to choose");
             return Ok(());
         }
-        let available = json!({"openai":crate::provider::has_credential("openai") || matches!(snapshot.auth_mode.as_str(), "proxy" | "chatgpt"), "anthropic":crate::provider::has_credential("anthropic"), "gemini":crate::provider::has_credential("gemini")});
+        let available = json!({"openai":crate::provider::has_credential("openai") || crate::provider::proxied("openai") || snapshot.auth_mode == "chatgpt", "anthropic":crate::provider::has_credential("anthropic") || crate::provider::proxied("anthropic"), "gemini":crate::provider::has_credential("gemini")});
         let (id, history) = if arg.is_empty() {
             let catalog = crate::catalog::models();
             let models = catalog.as_array().unwrap();

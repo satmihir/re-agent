@@ -35,7 +35,9 @@ impl Transport {
         mut trace: Option<&mut crate::trace::Trace>,
         deadline: Option<Instant>,
     ) {
+        // A proxy stands in for one endpoint only, so there is no models API to ask.
         if s(&self.config, "provider") != "anthropic"
+            || self.config["proxied"] == true
             || !crate::catalog::model_info(s(request, "model")).is_null()
         {
             return;

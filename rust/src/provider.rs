@@ -96,9 +96,7 @@ pub(crate) fn openai_auth_mode(config: &Value) -> Result<&'static str, String> {
     if !matches!(choice.as_str(), "auto" | "key" | "chatgpt") {
         return Err("--openai-auth must be auto, key or chatgpt".into());
     }
-    let proxied = !std::env::var("API_PROXY_URL")
-        .unwrap_or_default()
-        .is_empty();
+    let proxied = proxied("openai");
     if choice == "chatgpt" {
         if proxied {
             return Err("ChatGPT auth cannot be combined with API_PROXY_URL".into());
@@ -112,6 +110,14 @@ pub(crate) fn openai_auth_mode(config: &Value) -> Result<&'static str, String> {
         return Ok("chatgpt");
     }
     Ok("key")
+}
+
+/// Reports whether `provider`'s requests go to API_PROXY_URL instead of its own endpoint.
+pub(crate) fn proxied(provider: &str) -> bool {
+    !std::env::var("API_PROXY_URL")
+        .unwrap_or_default()
+        .is_empty()
+        && std::env::var("API_PROXY_PROVIDER").unwrap_or_default() == provider
 }
 
 /// Names the one environment variable that authenticates `provider`, with its value; empty means none.
@@ -251,23 +257,24 @@ pub fn configure(config: &mut Value) -> Result<(), String> {
         (true, false) => return Err("API_PROXY_PROVIDER is set but API_PROXY_URL is not".into()),
         (false, true) => {
             return Err(
-                "API_PROXY_URL is set but API_PROXY_PROVIDER is not; set it to openai".into(),
+                "API_PROXY_URL is set but API_PROXY_PROVIDER is not; set it to openai or anthropic"
+                    .into(),
             )
         }
         (false, false) => {
-            if proxy_provider != "openai" {
+            if !matches!(proxy_provider.as_str(), "openai" | "anthropic") {
                 return Err(format!(
-                    "API_PROXY_PROVIDER {:?} is not supported; only openai is",
+                    "API_PROXY_PROVIDER {:?} is not supported; use openai or anthropic",
                     proxy_provider
                 ));
             }
             if !valid_http_endpoint(&endpoint) {
-                return Err("API_PROXY_URL must be a full http or https URL, such as http://localhost:8080/v1/responses".into());
+                return Err("API_PROXY_URL must be a full http or https URL, such as http://localhost:8080/v1/responses or http://localhost:8080/v1/messages".into());
             }
         }
         _ => {}
     }
-    let proxied = provider == "openai" && !endpoint.is_empty();
+    let proxied = proxied(&provider);
     config["proxied"] = json!(proxied);
     let mode = if provider == "gemini" {
         "key"
@@ -280,6 +287,8 @@ pub fn configure(config: &mut Value) -> Result<(), String> {
     }
     config["auth_mode"] = json!(if scripted {
         ""
+    } else if proxied {
+        "proxy"
     } else if provider == "anthropic" {
         "key"
     } else {
