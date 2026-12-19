@@ -738,6 +738,10 @@ pub fn execute_in_region(
     } else {
         spec.unwrap()["input_schema"].clone()
     };
+    let repaired = (name == "exec")
+        .then(|| crate::tool_exec::repair_argv(arguments))
+        .flatten();
+    let arguments = repaired.as_deref().unwrap_or(arguments);
     let args = match decode_arguments(arguments, &schema) {
         Ok(args) => args,
         Err(bad) => return Ok(bad),
@@ -1939,6 +1943,69 @@ mod tests {
             std::fs::read_to_string(directory.path().join("good")).unwrap(),
             "after"
         );
+    }
+
+    #[test]
+    fn exec_output_showing_a_whole_file_counts_as_reading_it() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(directory.path().join("a.py"), "one\ntwo\n").unwrap();
+        fs::write(directory.path().join("b.py"), "three\nfour\n").unwrap();
+        fs::write(directory.path().join("c.txt"), "five\nsix\n").unwrap();
+        let config = json!({"workspace":directory.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let edit = |state: &mut ToolState, path: &str, old: &str| {
+            let arguments = json!({"path":path,"old_text":old,"new_text":"changed"}).to_string();
+            execute(state, &config, "edit_file", &arguments).unwrap()
+        };
+        let shown = execute(
+            &mut state,
+            &config,
+            "exec",
+            r#"{"argv":["sh","-c","cat *.py; cat -n c.txt"],"cwd":"."}"#,
+        )
+        .unwrap();
+        assert_eq!(shown["ok"], true, "{shown}");
+        assert_eq!(edit(&mut state, "a.py", "one")["ok"], true);
+        assert_eq!(edit(&mut state, "b.py", "four")["ok"], true);
+        assert_eq!(edit(&mut state, "c.txt", "six")["ok"], true);
+        fs::write(directory.path().join("d.py"), "seven\neight\n").unwrap();
+        execute(
+            &mut state,
+            &config,
+            "exec",
+            r#"{"argv":["head","-1","d.py"],"cwd":"."}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            edit(&mut state, "d.py", "seven"),
+            fail(
+                "invalid_arguments",
+                "read the file before changing it (read_file records what you have seen)"
+            )
+        );
+    }
+
+    #[test]
+    fn exec_accepts_the_string_argv_shapes_models_send() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = json!({"workspace":directory.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        for arguments in [
+            r#"{"argv":"sh","then":[["sh","-c","echo hi"]],"cwd":"."}"#,
+            r#"{"argv":"[\"sh\",\"-c\",\"echo hi\"]","cwd":"."}"#,
+        ] {
+            let result = execute(&mut state, &config, "exec", arguments).unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(result["data"]["stdout"], "hi\n", "{result}");
+        }
+        let result = execute(
+            &mut state,
+            &config,
+            "exec",
+            r#"{"argv":"echo hi","cwd":"."}"#,
+        )
+        .unwrap();
+        assert_eq!(result["code"], "invalid_arguments", "{result}");
     }
 
     #[test]
