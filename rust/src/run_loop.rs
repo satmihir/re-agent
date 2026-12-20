@@ -230,6 +230,12 @@ impl Session {
         }
         self.trace.write("run.started", 0, header);
         let mut snapshot_config = self.config.clone();
+        snapshot_config["snapshot_shell_allowed"] = json!(
+            !flag(&self.config["tool_free"])
+                && !flag(&self.config["no_exec"])
+                && !flag(&self.config["read_only"])
+                && !flag(&self.state["plan"])
+        );
         let foreign = self.config["workspace"] != self.state["launch"];
         snapshot_config["read_only"] = json!(
             flag(&self.config["agent_snapshot_refs_only"])
@@ -959,7 +965,17 @@ impl Session {
             view
         }
     }
-    pub(crate) fn record_result(&mut self, call: &Value, outcome: Value) {
+    pub(crate) fn record_result(&mut self, call: &Value, mut outcome: Value) {
+        // Keep the producer's proof decision inside the opaque data that survives checkpoints.
+        if string(&call["name"]) == "exec" && outcome["ok"] == true {
+            if let Some(evidence) = outcome["read_evidence"].as_bool() {
+                if crate::raw::bytes(&outcome["data"]).is_none() {
+                    if let Some(data) = outcome["data"].as_object_mut() {
+                        data.insert("read_evidence".into(), json!(evidence));
+                    }
+                }
+            }
+        }
         // Rebuild the envelope in Go ToolOutcome declaration order before publishing it.
         let workspace = if string(&outcome["workspace"]).is_empty() {
             &self.config["workspace"]
@@ -1266,6 +1282,13 @@ pub fn preview(config: &Value, prompt: &str) -> Result<Value, String> {
 pub fn preview_bytes(config: &Value, prompt: &[u8]) -> Result<Value, String> {
     // Go's preview probes full status even when the eventual run cannot write.
     let mut snapshot_config = config.clone();
+    snapshot_config["snapshot_shell_allowed"] = json!(
+        !flag(&config["tool_free"])
+            && !flag(&config["no_exec"])
+            && !flag(&config["read_only"])
+            && !flag(&config["plan"])
+            && !plan_requested(&String::from_utf8_lossy(prompt))
+    );
     snapshot_config["read_only"] = json!(false);
     snapshot_config["plan"] = json!(false);
     let mut user = json!({"text":crate::raw::string(prompt),"workspace":crate::workspace::snapshot(&snapshot_config)});
@@ -1584,6 +1607,76 @@ mod boundary_tests {
         }
         Session::new(config).unwrap()
     }
+    #[test]
+    fn path_hint_follows_actual_shell_permissions_in_requests() {
+        const CHILD: &str = "REAGENT_TEST_PATH_HINT";
+        if std::env::var_os(CHILD).is_some() {
+            let dir = tempfile::tempdir().unwrap();
+            for (extra, allowed) in [
+                (json!({}), true),
+                (json!({"no_exec":true}), false),
+                (json!({"read_only":true}), false),
+                (json!({"plan":true}), false),
+            ] {
+                let mut session = scripted(
+                    &dir,
+                    json!([{"blocks":[{"kind":"text","text":"done"}]}]),
+                    extra,
+                );
+                assert_eq!(session.submit("task")["status"], "completed");
+                let state = &session.history[0]["user"]["workspace"];
+                assert_eq!(state.get("path_commands").is_some(), allowed, "{state}");
+                if allowed {
+                    assert!(state["path_commands"]["found"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("node")));
+                    assert!(state["path_commands"]["not_found"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("python3")));
+                }
+            }
+            let mut config = json!({"workspace":dir.path(),"provider":"openai","model":"test","no_project_instructions":true});
+            assert!(
+                types::json_string(&preview(&config, "task").unwrap()).contains("path_commands")
+            );
+            config["no_exec"] = json!(true);
+            assert!(
+                !types::json_string(&preview(&config, "task").unwrap()).contains("path_commands")
+            );
+            config["no_exec"] = json!(false);
+            assert!(
+                !types::json_string(&preview(&config, "/plan").unwrap()).contains("path_commands")
+            );
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let path = tempfile::tempdir().unwrap();
+        std::fs::write(path.path().join("node"), "#!/bin/sh\nexit 99\n").unwrap();
+        std::fs::set_permissions(
+            path.path().join("node"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "run_loop::boundary_tests::path_hint_follows_actual_shell_permissions_in_requests",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("PATH", path.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     #[test]
     fn child_run_headers_record_kind_but_root_headers_do_not() {
         for kind in [None, Some("task"), Some("teammate")] {
@@ -3308,6 +3401,9 @@ mod boundary_tests {
                     let result = session.submit("task");
                     assert_eq!(result["status"], "completed");
                     let snapshot = &session.history[0]["user"]["workspace"];
+                    if read_only || plan {
+                        assert!(snapshot.get("path_commands").is_none(), "{snapshot}");
+                    }
                     assert_eq!(snapshot["workspace"], session.config["workspace"]);
                     assert_eq!(
                         snapshot["counts"].is_string(),
@@ -3378,6 +3474,84 @@ mod boundary_tests {
             "v1"
         );
     }
+    #[test]
+    fn exec_pass_output_is_shaped_only_without_read_evidence() {
+        let output: String = (0..128)
+            .map(|i| format!("PASS case-{i:05} expected=5 actual=5 repeated verification record for this fixture\n"))
+            .collect();
+        let generated = "i=0; while [ $i -lt 128 ]; do printf 'PASS case-%05d expected=5 actual=5 repeated verification record for this fixture\\n' \"$i\"; i=$((i+1)); done";
+        for (command, expected_evidence, expected_edit, expected_shaped) in [
+            (
+                generated.to_string(),
+                Some(false),
+                "invalid_arguments",
+                true,
+            ),
+            ("cat proof.txt".to_string(), Some(true), "ok", false),
+            (
+                format!("{generated}; exit 1"),
+                None,
+                "invalid_arguments",
+                false,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("proof.txt"), &output).unwrap();
+            let exec = json!({"kind":"tool_call","call":{"call_id":"exec","name":"exec","arguments":json!({"command":command}).to_string()}});
+            let edit = json!({"kind":"tool_call","call":{"call_id":"edit","name":"edit_file","arguments":json!({"path":"proof.txt","old_text":"case-00000","new_text":"case-changed"}).to_string()}});
+            let mut session = scripted(
+                &dir,
+                json!([
+                    {"blocks":[exec]}, {"blocks":[edit]}, {"blocks":[{"kind":"text","text":"done"}]}
+                ]),
+                json!({}),
+            );
+            let result = session.submit("verify");
+            assert_eq!(result["status"], "completed");
+            let stored = &session.history[2]["tool"]["outcome"];
+            assert_eq!(stored["data"]["stdout"], output);
+            assert_eq!(
+                stored["data"].get("read_evidence").and_then(Value::as_bool),
+                expected_evidence
+            );
+            assert_eq!(
+                session.history[4]["tool"]["outcome"]["code"], expected_edit,
+                "{}",
+                session.history[4]
+            );
+            let trace = std::fs::read_to_string(string(&result["trace_path"])).unwrap();
+            let mut found = false;
+            let mut recorded = false;
+            for line in trace.lines() {
+                let event: Value = serde_json::from_str(line).unwrap();
+                if event["type"] == "tool.finished" && event["step"] == 1 {
+                    assert_eq!(event["data"]["outcome"]["data"]["stdout"], output);
+                    assert_eq!(
+                        event["data"]["outcome"]["data"]
+                            .get("read_evidence")
+                            .and_then(Value::as_bool),
+                        expected_evidence
+                    );
+                    recorded = true;
+                }
+                if event["type"] == "model.requested" && event["step"] == 2 {
+                    let data = &event["data"]["history"][2]["tool"]["outcome"]["data"];
+                    let visible = data["stdout"].as_str().unwrap();
+                    assert_eq!(
+                        visible.contains("repetitive passing records omitted"),
+                        expected_shaped
+                    );
+                    assert_eq!(data.get("read_evidence"), None);
+                    if !expected_shaped {
+                        assert_eq!(visible, output);
+                    }
+                    found = true;
+                }
+            }
+            assert!(found && recorded);
+        }
+    }
+
     #[test]
     fn final_reply_is_allowed_on_the_last_step() {
         let dir = tempfile::tempdir().unwrap();

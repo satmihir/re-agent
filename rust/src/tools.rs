@@ -418,7 +418,15 @@ fn build_specs(config: &Value) -> Value {
     if config["no_exec"] == true {
         specs.retain(|s| s["name"] != "exec");
     }
-    specs.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    specs.sort_by(|a, b| {
+        let key = |v: &Value| {
+            (
+                v["name"] != "exec",
+                v["name"].as_str().unwrap_or("").to_owned(),
+            )
+        };
+        key(a).cmp(&key(b))
+    });
     Value::Array(specs)
 }
 
@@ -1400,7 +1408,7 @@ mod tests {
                                 .iter()
                                 .map(|spec| spec["name"].as_str().unwrap()),
                         );
-                        expected.sort();
+                        expected.sort_by_key(|name| (*name != "exec", *name));
                         let actual: Vec<_> = declarations
                             .as_array()
                             .unwrap()
@@ -1983,6 +1991,112 @@ mod tests {
                 "read the file before changing it (read_file records what you have seen)"
             )
         );
+    }
+
+    #[test]
+    fn exec_reads_count_for_file_names_with_spaces_and_quotes() {
+        let directory = tempfile::tempdir().unwrap();
+        let names = [
+            "module notes.rs",
+            "owner's-module.rs",
+            "a b.rs",
+            "it's x.rs",
+            "c\\d e.rs",
+        ];
+        for name in names {
+            fs::write(directory.path().join(name), "one\ntwo\n").unwrap();
+        }
+        let config = json!({"workspace":directory.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let shows = [
+            json!({"argv":["cat","module notes.rs"],"cwd":"."}),
+            json!({"argv":["cat","-n","owner's-module.rs"],"cwd":"."}),
+            json!({"argv":["sh","-c","cat 'a b.rs'; cat \"it's x.rs\""],"cwd":"."}),
+            json!({"argv":["sh","-c","cat c\\\\d\\ e.rs"],"cwd":"."}),
+        ];
+        for show in shows {
+            let shown = execute(&mut state, &config, "exec", &show.to_string()).unwrap();
+            assert_eq!(shown["ok"], true, "{shown}");
+        }
+        for name in names {
+            let arguments = json!({"path":name,"old_text":"one","new_text":"changed"}).to_string();
+            let edited = execute(&mut state, &config, "edit_file", &arguments).unwrap();
+            assert_eq!(edited["ok"], true, "{name}: {edited}");
+        }
+    }
+
+    #[test]
+    fn shell_command_uses_exec_gates_and_records_visible_file_evidence() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir(directory.path().join("nested")).unwrap();
+        fs::write(directory.path().join("nested/file"), "one\ntwo\n").unwrap();
+        fs::write(directory.path().join("nested/hidden"), "three\nfour\n").unwrap();
+        let config = json!({"workspace":directory.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let shown = execute(
+            &mut state,
+            &config,
+            "exec",
+            r#"{"command":"cat nested/file; head -1 nested/hidden"}"#,
+        )
+        .unwrap();
+        assert_eq!(shown["ok"], true, "{shown}");
+        assert_eq!(shown["data"]["cwd"], ".");
+        for (path, old, expected) in [
+            ("nested/file", "one", true),
+            ("nested/hidden", "three", false),
+        ] {
+            let args = json!({"path":path,"old_text":old,"new_text":"changed"}).to_string();
+            let result = execute(&mut state, &config, "edit_file", &args).unwrap();
+            assert_eq!(result["ok"], expected, "{result}");
+        }
+        for args in [
+            json!({}),
+            json!({"command":""}),
+            json!({"command":null}),
+            json!({"command":"touch tripwire", "argv":["true"]}),
+            json!({"command":"touch tripwire", "then":[]}),
+            json!({"command":"touch tripwire\u{0}"}),
+            json!({"command":"touch tripwire", "cwd":"../escape"}),
+        ] {
+            let result = execute(&mut state, &config, "exec", &args.to_string()).unwrap();
+            assert_eq!(result["ok"], false, "{args}: {result}");
+            assert_eq!(result["effect"], "none", "{args}: {result}");
+            assert!(!directory.path().join("tripwire").exists());
+        }
+        let checked = execute(
+            &mut state,
+            &config,
+            "write_file",
+            r#"{"path":"not-created","content":"x","check":{"command":"true"}}"#,
+        )
+        .unwrap();
+        assert_eq!(checked["ok"], false, "{checked}");
+        assert!(!directory.path().join("not-created").exists());
+        let leading_dash = execute(
+            &mut state,
+            &config,
+            "exec",
+            r#"{"command":"-not-a-command"}"#,
+        )
+        .unwrap();
+        assert_eq!(leading_dash["data"]["exit_code"], 127, "{leading_dash}");
+        for restriction in [
+            json!({"workspace":directory.path(), "read_only":true}),
+            json!({"workspace":directory.path(), "plan":true}),
+            json!({"workspace":directory.path(), "no_exec":true}),
+        ] {
+            let mut restricted = ToolState::new(&restriction).unwrap();
+            let result = execute(
+                &mut restricted,
+                &restriction,
+                "exec",
+                r#"{"command":"touch tripwire"}"#,
+            )
+            .unwrap();
+            assert_eq!(result["ok"], false, "{result}");
+            assert!(!directory.path().join("tripwire").exists());
+        }
     }
 
     #[test]

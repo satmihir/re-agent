@@ -1519,6 +1519,52 @@ mod tests {
     }
 
     #[test]
+    fn exec_evidence_survives_checkpoint_and_controls_the_resumed_view() {
+        let stdout: String = (0..128)
+            .map(|i| format!("PASS case-{i:05} expected=5 actual=5 repeated verification record for this fixture\n"))
+            .collect();
+        for evidence in [Some(false), Some(true), None] {
+            let mut data = json!({"argv":["check"],"exit_code":0,"signal":null,"termination_reason":null,
+                "stdout":stdout,"stderr":"","stdout_truncated":false,"stderr_truncated":false,
+                "output_may_be_incomplete":false,"encoding_replaced":false});
+            if let Some(evidence) = evidence {
+                data["read_evidence"] = json!(evidence);
+            }
+            let bytes = crate::types::json_bytes(&data);
+            let mut original = cp();
+            original["seen"]["c"] = json!(true);
+            original["history"].as_array_mut().unwrap().extend([
+                json!({"kind":"assistant","assistant":{"blocks":[{"kind":"tool_call","call":{"call_id":"c","name":"exec","arguments":"{}"}}]}}),
+                json!({"kind":"tool","tool":{"call_id":"c","name":"exec","outcome":{"ok":true,"code":"ok","message":"",
+                "data":crate::raw::new(&bytes),"truncated":false,"effect":"none"}}})
+            ]);
+            let saved = envelope(&original).unwrap();
+            let restored = parse("0123456789abcdef", &saved).unwrap();
+            let entry = &restored["history"][2];
+            assert_eq!(
+                crate::raw::bytes(&entry["tool"]["outcome"]["data"]).unwrap(),
+                bytes
+            );
+            let request = crate::context::build_context(
+                &json!({}),
+                json!({}),
+                restored["history"].as_array().unwrap(),
+                json!([]),
+            );
+            let data = &request["history"][2]["tool"]["outcome"]["data"];
+            assert!(data.get("read_evidence").is_none());
+            let visible = data["stdout"].as_str().unwrap();
+            assert_eq!(
+                visible.contains("repetitive passing records omitted"),
+                evidence == Some(false)
+            );
+            if evidence != Some(false) {
+                assert_eq!(visible, stdout);
+            }
+        }
+    }
+
+    #[test]
     fn all_raw_checkpoint_fields_preserve_original_bytes_without_sidecars() {
         let bytes = b" { \"text\" : \"\\u003c\xff\", \"n\":1.00e+02 } ";
         let wrapped = crate::raw::new(bytes);

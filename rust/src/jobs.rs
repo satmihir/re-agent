@@ -115,7 +115,7 @@ impl Jobs {
         config: &Value,
         args: &Value,
     ) -> Result<Value, String> {
-        let prepared = match tool_exec::prepare(workspace, args, 3_600_000) {
+        let prepared = match tool_exec::prepare_exec(workspace, args, 3_600_000) {
             Ok(prepared) => prepared,
             Err(result) => return Ok(result),
         };

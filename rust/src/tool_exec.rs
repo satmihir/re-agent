@@ -23,7 +23,7 @@ pub(crate) use crate::errors::stable_io as stable;
 pub(crate) const LIMIT: usize = 32 << 10;
 
 pub fn spec() -> Value {
-    json!({"name":"exec","description":"Run a foreground command given as an explicit argument vector, in a workspace directory. No shell is inserted, so arguments are passed literally; invoke a shell explicitly if you need one. Captures bounded stdout and stderr and the exit status. To run dependent commands in one call, put the first command's whole argument vector in argv and the commands after it in then, for example argv [\"git\",\"add\",\"a.txt\"] and then [[\"git\",\"commit\",\"-m\",\"Add a\"]]: each runs only if the one before it succeeded, like && in a shell, and every step is reported. Commands run with the host user's authority and may read, write, and use the network. A timed-out command leaves uncertain effects; inspect before retrying. The remaining then commands do not run, but the next model step sees the timeout. Unavailable in read-only mode.","input_schema":{"type":"object","properties":{"argv":{"type":"array","items":{"type":"string"},"minItems":1,"description":"The first or only command: its executable followed by its literal arguments, such as [\"git\",\"status\"]. Always an array, also when then is given."},"then":{"type":"array","maxItems":7,"items":{"type":"array","items":{"type":"string"},"minItems":1},"description":"Commands to run after argv, each an argument vector like argv, in order and in the same cwd, each only if the previous command exited successfully."},"cwd":{"type":"string","description":"Existing workspace-relative directory, or . for the root."},"timeout_ms":{"type":"integer","minimum":1,"description":"Milliseconds each command may run. Defaults to 120000; values below 10000 are raised to 10000."}},"required":["argv","cwd"],"additionalProperties":false},"effect":"exec"})
+    json!({"name":"exec","description":"Run a foreground shell command string, or an explicit argument vector, in a workspace directory. command runs through /bin/sh -c; argv passes arguments literally without a shell. Supply exactly one of command or argv. Captures bounded stdout and stderr and the exit status. To run dependent commands in one call, put the first command's whole argument vector in argv and the commands after it in then, for example argv [\"git\",\"add\",\"a.txt\"] and then [[\"git\",\"commit\",\"-m\",\"Add a\"]]: each runs only if the one before it succeeded, like && in a shell, and every step is reported. Commands run with the host user's authority and may read, write, and use the network. A timed-out command leaves uncertain effects; inspect before retrying. The remaining then commands do not run, but the next model step sees the timeout. Unavailable in read-only mode.","input_schema":{"type":"object","properties":{"command":{"type":"string","description":"Shell command; cannot be combined with argv or then."},"argv":{"type":"array","items":{"type":"string"},"minItems":1,"description":"The first or only command: its executable followed by its literal arguments, such as [\"git\",\"status\"]. Always an array, also when then is given."},"then":{"type":"array","maxItems":7,"items":{"type":"array","items":{"type":"string"},"minItems":1},"description":"Commands to run after argv, each an argument vector like argv, in order and in the same cwd, each only if the previous command exited successfully."},"cwd":{"type":"string","description":"Existing workspace-relative directory; defaults to the workspace root."},"timeout_ms":{"type":"integer","minimum":1,"description":"Milliseconds each command may run. Defaults to 120000; values below 10000 are raised to 10000."}},"additionalProperties":false},"effect":"exec"})
 }
 
 pub(crate) fn integer(args: &Value, name: &str, default: i64, min: i64) -> Result<i64, Value> {
@@ -97,13 +97,14 @@ pub fn execute_in_region(
     args: &Value,
     region: Option<&crate::terminal::RegionHandle>,
 ) -> Result<Value, String> {
-    let prepared = match prepare(workspace, args, 120_000) {
+    let prepared = match prepare_exec(workspace, args, 120_000) {
         Ok(prepared) => prepared,
         Err(v) => return Ok(v),
     };
     let (dir, commands) = (prepared.dir.clone(), prepared.commands.clone());
-    let outcome = prepared.execute(config, &crate::cancellation::token(config), region, None)?;
-    remember_shown(workspace, &dir, &commands, &outcome);
+    let mut outcome =
+        prepared.execute(config, &crate::cancellation::token(config), region, None)?;
+    outcome["read_evidence"] = json!(remember_shown(workspace, &dir, &commands, &outcome));
     Ok(outcome)
 }
 
@@ -114,16 +115,18 @@ fn remember_shown(
     dir: &Path,
     commands: &[Vec<String>],
     outcome: &Value,
-) {
+) -> bool {
     let mut output = String::new();
     collect_stdout(outcome, &mut output);
     if output.is_empty() {
-        return;
+        return false;
     }
+    let mut remembered = false;
     let mut named = vec![];
     for word in commands.iter().flatten() {
-        for token in word.split(|c: char| c.is_whitespace() || "'\"`;|&<>()$".contains(c)) {
-            named.extend(expand(dir, token));
+        named.extend(expand(dir, word));
+        for token in shell_words(word) {
+            named.extend(expand(dir, &token));
         }
     }
     named.sort();
@@ -151,8 +154,10 @@ fn remember_shown(
         };
         if output.contains(text) || numbered() {
             workspace.remember(&canonical, &crate::workspace::digest(&bytes));
+            remembered = true;
         }
     }
+    remembered
 }
 
 fn collect_stdout(value: &Value, into: &mut String) {
@@ -168,6 +173,40 @@ fn collect_stdout(value: &Value, into: &mut String) {
         Value::Array(items) => items.iter().for_each(|v| collect_stdout(v, into)),
         _ => {}
     }
+}
+
+/// shell_words splits a command line into the words a shell would pass, honouring single and
+/// double quotes and backslash escapes, and breaking at whitespace and at `;|&<>()$` and backticks
+/// outside quotes. It expands nothing; a word it cannot read is only a file it does not name.
+fn shell_words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote) = (vec![], String::new(), None::<char>);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => match chars.next() {
+                Some(n @ ('"' | '\\' | '$' | '`')) => word.push(n),
+                Some(n) => {
+                    word.push('\\');
+                    word.push(n);
+                }
+                None => word.push('\\'),
+            },
+            (Some(_), c) => word.push(c),
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => word.extend(chars.next()),
+            (None, c) if c.is_whitespace() || ";|&<>()$`".contains(c) => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            (None, c) => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 /// expand resolves one shell word against the command's directory, with a single `*` in its last
@@ -237,6 +276,34 @@ pub(crate) struct PreparedExec {
     cwd: String,
     commands: Vec<Vec<String>>,
     timeout: u64,
+}
+
+/// Normalize the exec interface before applying the shared command validation.
+pub(crate) fn prepare_exec(
+    workspace: &Workspace,
+    args: &Value,
+    timeout: i64,
+) -> Result<PreparedExec, Value> {
+    keys(args, &["argv", "command", "then", "cwd", "timeout_ms"])?;
+    let mut normalized = args.clone();
+    if let Some(value) = args.get("command") {
+        if args.get("argv").is_some() || args.get("then").is_some() {
+            return Err(fail(
+                "invalid_arguments",
+                "command cannot be combined with argv or then",
+            ));
+        }
+        let command = value
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| fail("invalid_arguments", "command must be a nonempty string"))?;
+        normalized.as_object_mut().unwrap().remove("command");
+        normalized["argv"] = json!(["/bin/sh", "-c", "--", command]);
+    }
+    if args.get("cwd").is_none() {
+        normalized["cwd"] = json!(".");
+    }
+    prepare(workspace, &normalized, timeout)
 }
 
 /// Validate every command and resolve its working directory before admitting the exec.

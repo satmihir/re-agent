@@ -494,11 +494,64 @@ pub fn message_time() -> Value {
     time
 }
 
+fn path_commands(path: Option<&std::ffi::OsStr>) -> Option<Value> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    let path = path.filter(|p| !p.is_empty())?;
+    let dirs: Vec<_> = std::env::split_paths(path).collect();
+    if dirs.is_empty() || dirs.iter().any(|dir| !dir.is_absolute()) {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    for name in [
+        "python3", "python", "node", "rg", "git", "cargo", "npm", "pytest",
+    ] {
+        let mut exists = false;
+        for dir in &dirs {
+            let candidate = dir.join(name);
+            match std::fs::metadata(&candidate) {
+                Ok(metadata)
+                    if metadata.is_file() && metadata.permissions().mode() & 0o111 != 0 =>
+                {
+                    let c = std::ffi::CString::new(candidate.as_os_str().as_bytes()).ok()?;
+                    if unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0 {
+                        exists = true;
+                        break;
+                    }
+                    if std::io::Error::last_os_error().kind()
+                        != std::io::ErrorKind::PermissionDenied
+                    {
+                        return None;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+        }
+        if exists {
+            found.push(name);
+        } else {
+            missing.push(name);
+        }
+    }
+    Some(
+        json!({"found":found,"not_found":missing,"note":"PATH lookup at message time; availability may change"}),
+    )
+}
+
+/// Collects a bounded workspace state for a message.
 pub fn snapshot(config: &Value) -> Value {
     use chrono::{DateTime, Local};
     let root = config["workspace"].as_str().unwrap_or(".");
     let (date, zone) = local_date_zone(Local::now().timestamp() as libc::time_t);
     let mut state = json!({"kind":"workspace_state", "workspace":root});
+    if config["snapshot_shell_allowed"] == true {
+        if let Some(commands) = path_commands(std::env::var_os("PATH").as_deref()) {
+            state["path_commands"] = commands;
+        }
+    }
     if !date.is_empty() {
         state["date"] = json!(date);
     }
@@ -688,6 +741,33 @@ pub fn fit_elements(workspace: &Workspace, total: usize, build: impl Fn(usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_command_hints_are_bounded_conservative_and_never_run_programs() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let script = root.join("node");
+        fs::write(&script, "#!/bin/sh\ntouch should-not-exist\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&script, root.join("python3")).unwrap();
+        fs::write(root.join("python"), "not executable").unwrap();
+        fs::set_permissions(root.join("python"), fs::Permissions::from_mode(0o644)).unwrap();
+        let result = path_commands(Some(root.as_os_str())).unwrap();
+        assert_eq!(result["found"], json!(["python3", "node"]));
+        assert!(result["not_found"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("python")));
+        assert!(!root.join("should-not-exist").exists());
+        assert!(path_commands(None).is_none());
+        assert!(path_commands(Some(std::ffi::OsStr::new(""))).is_none());
+        assert!(path_commands(Some(std::ffi::OsStr::new(".:/usr/bin"))).is_none());
+        assert!(path_commands(Some(std::ffi::OsStr::new(":/usr/bin"))).is_none());
+        let loop_path = root.join("rg");
+        symlink("rg", &loop_path).unwrap();
+        assert!(path_commands(Some(root.as_os_str())).is_none());
+    }
 
     #[test]
     fn inherited_git_stdout_does_not_defeat_probe_deadline() {
