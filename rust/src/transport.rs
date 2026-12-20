@@ -586,8 +586,8 @@ impl Transport {
                 && (crate::openai::stream_shaped(&raw) || (status == 200 && raw.is_empty()));
             let (mut stream_reason, stream_usage) = if anthropic_stream {
                 crate::anthropic::transient(&raw, reserve_annotation)
-            } else if status == 200 && stream && provider == "openai" && (overnight || chatgpt) {
-                crate::openai::transient(&raw, !overnight)
+            } else if status == 200 && stream && provider == "openai" {
+                crate::openai::transient(&raw, overnight)
             } else {
                 (String::new(), usage_zero(false))
             };
@@ -625,7 +625,10 @@ impl Transport {
                     return Err(error);
                 }
             }
-            if anthropic_stream && (!overnight || status != 200) {
+            // Without a window only an overload is retried; a stream that just stops is not.
+            if anthropic_stream
+                && (status != 200 || (!overnight && stream_reason != "provider stream overload"))
+            {
                 stream_reason.clear();
             }
             let retry_http = (status == 429 || (500..=599).contains(&status))
@@ -649,7 +652,9 @@ impl Transport {
                 if attempt >= 2 {
                     return Ok((status, raw));
                 }
-                if !stream_reason.is_empty() && stream_usage["known"] == true {
+                if anthropic_stream {
+                    self.retain_stream_usage(&stream_usage);
+                } else if !stream_reason.is_empty() && stream_usage["known"] == true {
                     usage_add(&mut self.retry_usage, &stream_usage);
                     self.reported_retries += 1;
                 }
