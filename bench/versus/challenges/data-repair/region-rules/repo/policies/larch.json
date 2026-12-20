@@ -1,0 +1,8 @@
+{
+  "region": "Larch",
+  "service": "larch-trunk",
+  "notes": "Intercity trunk service; aerosols excluded from mixed loads.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":32000, "max_length_mm":1400, "excluded_goods":["aerosols"], "blocked_prefixes":["L99"], "allowed_prefixes":[]}
+  ]
+}

@@ -1,0 +1,191 @@
+diff --git a/stock/quantity.py b/stock/quantity.py
+--- a/stock/quantity.py
++++ b/stock/quantity.py
+@@ -1,15 +1,34 @@
+ """Validation at operation boundaries."""
++from decimal import Decimal
++import re
+ 
+ 
+ def integer(value, *, zero=False, signed=False):
+-    if isinstance(value, bool):
+-        raise ValueError('quantity must be a whole number')
+-    if isinstance(value, str):
+-        if not value or value.strip() != value or not value.lstrip('-').isdigit():
+-            raise ValueError('quantity must be a whole number')
+-        value = int(value)
+-    if not isinstance(value, int):
+-        raise ValueError('quantity must be a whole number')
++    if isinstance(value, bool) or not isinstance(value, (int, str, Decimal)):
++        raise ValueError('quantity must be a decimal number')
++    text = str(value)
++    if not re.fullmatch(r'-?[0-9]+(?:[.][0-9]{1,3})?', text):
++        raise ValueError('quantity must be a decimal number')
++    value = Decimal(text)
+     if (not signed and value < 0) or (not zero and value == 0):
+         raise ValueError('quantity out of range')
+     return value
++
++
++def wire(value):
++    if value == 0:
++        return '0'
++    text = format(value, 'f')
++    if '.' in text:
++        text = text.rstrip('0').rstrip('.')
++    return text
++
++
++def wire_result(value):
++    if isinstance(value, Decimal):
++        return wire(value)
++    if isinstance(value, list):
++        return [wire_result(v) for v in value]
++    if isinstance(value, dict):
++        return {k: wire_result(v) for k, v in value.items()}
++    return value
+diff --git a/stock/inventory.py b/stock/inventory.py
+--- a/stock/inventory.py
++++ b/stock/inventory.py
+@@ -1,4 +1,5 @@
+ """Mutable inventory, indexed by warehouse and product identifier."""
++from decimal import Decimal
+ from .quantity import integer
+ 
+ 
+@@ -8,10 +9,10 @@
+         self.reserved = {}
+ 
+     def get(self, warehouse, sku):
+-        return self.on_hand.get((warehouse, sku), 0)
++        return self.on_hand.get((warehouse, sku), Decimal(0))
+ 
+     def claims(self, warehouse, sku):
+-        return self.reserved.get((warehouse, sku), 0)
++        return self.reserved.get((warehouse, sku), Decimal(0))
+ 
+     def set_counts(self, warehouse, sku, on_hand, reserved=0):
+         on_hand = integer(on_hand, zero=True)
+diff --git a/stock/reorder.py b/stock/reorder.py
+--- a/stock/reorder.py
++++ b/stock/reorder.py
+@@ -1,4 +1,5 @@
+ """Reorder shortfalls use available stock, not physical stock."""
++from decimal import Decimal
+ from .quantity import integer
+ from .availability import available
+ 
+@@ -5,4 +6,4 @@
+ 
+ def shortfall(inventory, warehouse, sku, minimum):
+     minimum = integer(minimum, zero=True)
+-    return max(0, minimum - available(inventory, warehouse, sku))
++    return max(Decimal(0), minimum - available(inventory, warehouse, sku))
+diff --git a/stock/packing.py b/stock/packing.py
+--- a/stock/packing.py
++++ b/stock/packing.py
+@@ -1,4 +1,5 @@
+ """Compare a proposed packing list with an order's requirements."""
++from decimal import Decimal
+ from .quantity import integer
+ 
+ 
+@@ -8,4 +9,4 @@
+     actual = {sku: integer(qty) for sku, qty in packed.items()}
+     if required != actual:
+         raise ValueError('packing list does not match order')
+-    return sum(actual.values())
++    return sum(actual.values(), Decimal(0))
+diff --git a/stock/snapshot.py b/stock/snapshot.py
+--- a/stock/snapshot.py
++++ b/stock/snapshot.py
+@@ -1,4 +1,5 @@
+ """JSON-compatible inventory snapshots."""
+ import json
++from .quantity import wire
+ from .inventory import Inventory
+ 
+@@ -5,7 +6,7 @@
+ 
+ def dump(inventory):
+     return {'version': 1, 'stock': [
+-        {'warehouse': w, 'sku': s, 'on_hand': inventory.get(w, s), 'reserved': inventory.claims(w, s)}
++        {'warehouse': w, 'sku': s, 'on_hand': wire(inventory.get(w, s)), 'reserved': wire(inventory.claims(w, s))}
+         for w, s in sorted(inventory.on_hand)]}
+ 
+ 
+diff --git a/stock/movements.py b/stock/movements.py
+--- a/stock/movements.py
++++ b/stock/movements.py
+@@ -4,7 +4,7 @@
+ from .receiving import receive
+ from .adjustments import adjust
+ from .transfer import transfer
+-from .quantity import integer
++from .quantity import integer, wire
+ 
+ FIELDS = ('action', 'warehouse', 'sku', 'quantity', 'destination')
+ 
+@@ -36,6 +36,6 @@
+     writer.writeheader()
+     for movement in movements:
+         row = dict(movement)
+-        row['quantity'] = integer(row['quantity'], signed=row['action'] == 'adjust')
++        row['quantity'] = wire(integer(row['quantity'], signed=row['action'] == 'adjust'))
+         writer.writerow(row)
+     return stream.getvalue()
+diff --git a/stock/__main__.py b/stock/__main__.py
+--- a/stock/__main__.py
++++ b/stock/__main__.py
+@@ -2,6 +2,7 @@
+ import json
+ import sys
+ from . import snapshot
++from .quantity import wire_result
+ from .receiving import receive
+ from .reservations import reserve, release
+ from .allocation import allocate
+@@ -26,7 +27,7 @@
+         if action not in functions:
+             raise ValueError('unknown action')
+         result = functions[action](inventory, request['warehouse'], request['sku'], request['quantity'])
+-    return {'snapshot': snapshot.dump(inventory), 'result': result}
++    return {'snapshot': snapshot.dump(inventory), 'result': wire_result(result)}
+ 
+ 
+ def main():
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # Stock counts
+ 
+-A small warehouse inventory library. Stock is stored by `(warehouse, sku)`; a reservation is a claim against stock at that location. Available-to-promise is on-hand less reserved. Operations are in the `stock` package and work with `Inventory` objects. Counts are whole units.
++A small warehouse inventory library. Stock is stored by `(warehouse, sku)`; a reservation is a claim against stock at that location. Available-to-promise is on-hand less reserved. Operations are in the `stock` package and work with `Inventory` objects. Quantities use exact Decimal arithmetic with at most three decimal places.
+ 
+ - `receive`, `reserve`, `release`, `allocate`, `transfer`, and `adjust` mutate stock. Availability prevents consuming reserved stock. `ship_reserved` consumes a reservation and on-hand together. Transfer moves only available stock.
+ - `split` takes several positive quantities from one source into distinct destinations; `pack` checks a packing list against an order; `fulfil` reserves what's available and reports a backorder for the rest.
+@@ -8,4 +8,6 @@
+ - `movements` imports and exports CSV movements with header `action,warehouse,sku,quantity,destination` (`receive`, `adjust`, or `transfer`). `snapshot` stores inventory as JSON arrays of `{warehouse, sku, on_hand, reserved}` rows. A legacy snapshot is included under `tests/data`.
+ - `python -m stock` accepts one JSON request on stdin with `snapshot` (the snapshot object), `action`, and operation-specific fields. It emits a JSON object containing the updated snapshot and a result. Supported actions: receive, reserve, release, allocate, transfer, adjust, stocktake, report.
+ 
++Pass integer, Decimal or plain decimal string quantities (e.g. `1.250`); floats and more than three decimal places are rejected. JSON and CSV quantities are canonical strings such as `1.25` or `0`; legacy integer snapshots still load. Transfers and CSV batches are atomic. Unit prices are integer cents and valuation returns exact Decimal cents, without rounding.
++
+ Run the existing tests offline with `python -m pytest -q`.
+diff --git a/tests/test_fraction_example.py b/tests/test_fraction_example.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_fraction_example.py
+@@ -0,0 +1,12 @@
++from decimal import Decimal
++from stock import Inventory, snapshot
++from stock.receiving import receive
++from stock.transfer import transfer
++
++
++def test_fractional_transfer_round_trip():
++    inventory = Inventory()
++    receive(inventory, 'a', 'grain', '1.250')
++    transfer(inventory, 'a', 'b', 'grain', '0.125')
++    assert snapshot.loads(snapshot.dumps(inventory)).get('a', 'grain') == Decimal('1.125')
++    assert snapshot.dump(inventory)['stock'][1]['on_hand'] == '0.125'

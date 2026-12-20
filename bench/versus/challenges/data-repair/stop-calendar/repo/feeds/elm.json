@@ -1,0 +1,13 @@
+{
+  "operator": "Elm",
+  "routes": [
+    {"route": "E3", "service": "E_MILL", "time": "06:10", "description": "Mill district - Elm square"},
+    {"route": "E5", "service": "E_SAT", "time": "10:05", "description": "Saturday shopping bus"},
+    {"route": "E12", "service": "E_TERM", "time": "15:45", "description": "High school shuttle"}
+  ],
+  "services": {
+    "E_MILL": {"start": "2026-09-01", "end": "2027-06-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2027-01-01": 2, "2027-03-19": 2}},
+    "E_SAT": {"start": "2026-09-01", "end": "2027-06-30", "weekdays": [5], "exceptions": {"2026-12-26": 2}},
+    "E_TERM": {"start": "2026-09-02", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2}}
+  }
+}

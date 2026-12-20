@@ -1,0 +1,1 @@
+{"locale":"en-AU","domain":"inventory","fallback":"en-US","entries":{"available":{"text":"Available from {store}."},"delivery":{"variable":"method","select":{"pickup":"Collect in store","other":"Delivery available"}}},"groups":{"stock":{"notice":"Stock may change."}}}

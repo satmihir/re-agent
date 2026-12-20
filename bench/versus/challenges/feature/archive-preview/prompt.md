@@ -1,0 +1,3 @@
+Our operators want to see what a snapshot would contain before creating it. Please add a `--preview` option to `python -m archive_tool SOURCE DESTINATION`. It should print the same JSON inventory a normal invocation would print for that source and destination, using the same selection rules, ordering and validation, but must not create, truncate, or otherwise modify the destination or its parent directories. This includes when the destination already exists. Normal invocations must continue to create archives as before.
+
+Please run the integration tests and add coverage for the new mode, including filesystem edge cases.

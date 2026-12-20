@@ -1,0 +1,13 @@
+{
+  "operator": "Bay",
+  "routes": [
+    {"route": "B4", "service": "B_LOCAL", "time": "06:40", "description": "Ferry terminal, via Old Quay"},
+    {"route": "B4W", "service": "B_SUN", "time": "09:30", "description": "Sunday ferry connection"},
+    {"route": "B11", "service": "B_SCHOOL", "time": "15:10", "description": "College return"}
+  ],
+  "services": {
+    "B_LOCAL": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4,5], "exceptions": {"2026-12-25": 1, "2027-01-01": 2}},
+    "B_SUN": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [6], "exceptions": {"2027-01-01": 1}},
+    "B_SCHOOL": {"start": "2026-09-01", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2}}
+  }
+}

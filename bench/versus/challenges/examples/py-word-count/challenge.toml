@@ -1,0 +1,6 @@
+id = "py-word-count"
+category = "examples"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 120
+summary = "word_count splits on single spaces, so runs of whitespace add words"

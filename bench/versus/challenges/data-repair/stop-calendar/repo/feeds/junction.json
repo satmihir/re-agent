@@ -1,0 +1,13 @@
+{
+  "operator": "Junction",
+  "routes": [
+    {"route": "J6", "service": "J_RAIL", "time": "06:05", "description": "Rail interchange to Westfield"},
+    {"route": "J6W", "service": "J_WEEKEND", "time": "09:05", "description": "Weekend interchange"},
+    {"route": "J8", "service": "J_LATE", "time": "21:00", "description": "Evening station connection"}
+  ],
+  "services": {
+    "J_RAIL": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2027-01-01": 1, "2027-02-15": 2}},
+    "J_WEEKEND": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [5,6], "exceptions": {"2027-01-01": 1}},
+    "J_LATE": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [3,4,5], "exceptions": {"2026-12-31": 2}}
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "prefix": "/depot",
+  "routes": [
+    { "name": "home", "path": "/" },
+    { "name": "inventory", "path": "/inventory" },
+    { "name": "item", "path": "/items/:id" },
+    { "name": "shelf", "path": "/shelves/:zone/:code" }
+  ]
+}

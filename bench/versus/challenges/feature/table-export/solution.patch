@@ -1,0 +1,76 @@
+diff --git a/manifest.js b/manifest.js
+--- a/manifest.js
++++ b/manifest.js
+@@ -1,5 +1,12 @@
+ // Format records for dispatch. The input is already parsed by the caller.
+-export function renderManifest(records) {
++export function renderManifest(records, {format = 'json'} = {}) {
+   if (!Array.isArray(records)) throw new Error('manifest must be an array');
+-  return JSON.stringify(records, null, 2) + '\n';
++  if (format === 'json') return JSON.stringify(records, null, 2) + '\n';
++  if (format !== 'csv') throw new Error(`unsupported format: ${format}`);
++  const columns = ['id', 'destination', 'packages'];
++  const escape = value => {
++    const text = value == null ? '' : String(value);
++    return /[,"\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
++  };
++  return [columns.join(','), ...records.map(record => columns.map(key => escape(record[key])).join(','))].join('\n') + '\n';
+ }
+diff --git a/cli.js b/cli.js
+--- a/cli.js
++++ b/cli.js
+@@ -2,9 +2,12 @@ import { readFileSync } from 'node:fs';
+ import { renderManifest } from './manifest.js';
+ 
+ function main(args) {
+-  if (args.length !== 1) throw new Error('usage: node cli.js manifest.json');
++  if (args.length !== 1 && !(args.length === 3 && args[1] === '--format')) {
++    throw new Error('usage: node cli.js manifest.json [--format json|csv]');
++  }
++  const format = args.length === 3 ? args[2] : 'json';
+   const records = JSON.parse(readFileSync(args[0], 'utf8'));
+-  process.stdout.write(renderManifest(records));
++  process.stdout.write(renderManifest(records, {format}));
+ }
+ 
+ try {
+diff --git a/test/csv-export.test.js b/test/csv-export.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/csv-export.test.js
+@@ -0,0 +1,35 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { renderManifest } from '../manifest.js';
++
++test('CSV library escapes fields and retains empty values and order', () => {
++  const records = [{id: 'A', destination: 'Dock "A", east', packages: 2},
++    {id: null, destination: 'north\nsouth'}, {id: 0, destination: 'plain', packages: 0}];
++  assert.equal(renderManifest(records, {format: 'csv'}),
++    'id,destination,packages\nA,"Dock ""A"", east",2\n,"north\nsouth",\n0,plain,0\n');
++  assert.equal(renderManifest([], {format: 'csv'}), 'id,destination,packages\n');
++  assert.equal(renderManifest(records), renderManifest(records, {format: 'json'}));
++  assert.throws(() => renderManifest(records, {format: 'xml'}));
++});
++
++test('CLI selects CSV and reports bad or missing formats without stdout', () => {
++  const dir = mkdtempSync(join(tmpdir(), 'manifest-'));
++  try {
++    const file = join(dir, 'manifest.json');
++    writeFileSync(file, JSON.stringify([{id: 'X', destination: 'A,B', packages: 1}]));
++    const cli = (...args) => spawnSync(process.execPath, ['cli.js', file, ...args], {encoding: 'utf8'});
++    const csv = cli('--format', 'csv');
++    assert.equal(csv.status, 0, csv.stderr);
++    assert.equal(csv.stdout, 'id,destination,packages\nX,"A,B",1\n');
++    assert.equal(cli().stdout, cli('--format', 'json').stdout);
++    for (const bad of [cli('--format'), cli('--format', 'xml')]) {
++      assert.notEqual(bad.status, 0);
++      assert.equal(bad.stdout, '');
++      assert.ok(bad.stderr.trim());
++    }
++  } finally { rmSync(dir, {recursive: true, force: true}); }
++});

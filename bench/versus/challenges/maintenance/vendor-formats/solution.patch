@@ -1,0 +1,195 @@
+diff --git a/adapters/orchard.js b/adapters/orchard.js
+--- a/adapters/orchard.js
++++ b/adapters/orchard.js
+@@ -2,5 +2,5 @@
+ export function adapt(input) {
+   const { sku, cents, discountBps = 0 } = input;
+-  const priceCents = Math.round(cents * (1 - Math.trunc(discountBps / 100) / 100));
++  const priceCents = Math.floor((cents * (10000 - discountBps) + 5000) / 10000);
+   return { sku, priceCents, currency: 'USD' };
+ }
+diff --git a/adapters/boreal.js b/adapters/boreal.js
+--- a/adapters/boreal.js
++++ b/adapters/boreal.js
+@@ -3,5 +3,5 @@ export function adapt(input) {
+   const { sku, at, units } = input;
+   const instant = new Date(at);
+   if (Number.isNaN(instant.valueOf())) throw new Error('invalid timestamp');
+-  return { sku, day: at.slice(0, 10), units };
++  return { sku, day: instant.toISOString().slice(0, 10), units };
+ }
+diff --git a/adapters/cedar.js b/adapters/cedar.js
+--- a/adapters/cedar.js
++++ b/adapters/cedar.js
+@@ -1,6 +1,21 @@
+ // Cedar emits one UTF-8 CSV row per product: sku,title,stock.
+ export function adapt(line) {
+-  const fields = line.split(',');
++  const fields = [];
++  let field = '', quoted = false;
++  for (let i = 0; i < line.length; i++) {
++    const ch = line[i];
++    if (ch === '"') {
++      if (quoted && line[i + 1] === '"') {
++        field += '"';
++        i++;
++      } else {
++        quoted = !quoted;
++      }
++    } else if (ch === ',' && !quoted) {
++      fields.push(field); field = '';
++    } else field += ch;
++  }
++  fields.push(field);
+   if (fields.length !== 3) throw new Error('expected three fields');
+   const [sku, title, stock] = fields;
+   return { sku, title, stock: Number(stock) };
+diff --git a/adapters/delta.js b/adapters/delta.js
+--- a/adapters/delta.js
++++ b/adapters/delta.js
+@@ -2,5 +2,5 @@
+ export function adapt(input) {
+   const products = new Map(input.products.map(p => [p.id, p.sku]));
+   return input.lines.map(line => {
+-    const sku = line.sku || products.get(line.id);
++    const sku = line.sku || products.get(line.productId);
+     if (!sku) throw new Error('missing product');
+diff --git a/adapters/elm.js b/adapters/elm.js
+--- a/adapters/elm.js
++++ b/adapters/elm.js
+@@ -1,5 +1,15 @@
+ // Elm sends tags separated by pipes; backslash quotes a literal pipe or backslash.
+ export function adapt(input) {
+-  const tags = input.tags ? input.tags.split('|') : [];
++  const tags = [];
++  if (input.tags) {
++    let tag = '';
++    for (let i = 0; i < input.tags.length; i++) {
++      const ch = input.tags[i];
++      if (ch === '\\') tag += input.tags[++i];
++      else if (ch === '|') { tags.push(tag); tag = ''; }
++      else tag += ch;
++    }
++    tags.push(tag);
++  }
+   return { sku: input.sku, tags };
+ }
+diff --git a/adapters/fjord.js b/adapters/fjord.js
+--- a/adapters/fjord.js
++++ b/adapters/fjord.js
+@@ -2,4 +2,5 @@
+ export function adapt(input) {
+   const { sku, amount, currency } = input;
+-  return { sku, amountMajor: amount / 100, currency };
++  const scale = currency === 'JPY' ? 1 : currency === 'KWD' ? 1000 : 100;
++  return { sku, amountMajor: amount / scale, currency };
+ }
+diff --git a/adapters/grove.js b/adapters/grove.js
+--- a/adapters/grove.js
++++ b/adapters/grove.js
+@@ -2,7 +2,7 @@
+ export function adapt(rows) {
+   const groups = new Map();
+   for (const { sku, site, units } of rows) {
+-    const key = `${sku}:${site}`;
++    const key = JSON.stringify([sku, site]);
+     const item = groups.get(key) || { sku, site, units: 0 };
+     item.units += units;
+     groups.set(key, item);
+diff --git a/adapters/harbor.js b/adapters/harbor.js
+--- a/adapters/harbor.js
++++ b/adapters/harbor.js
+@@ -1,5 +1,5 @@
+ // Harbor sends a slash-delimited catalog hierarchy, root first.
+ export function adapt(input) {
+   const path = input.category.split('/').map(s => s.trim()).filter(Boolean);
+-  return { sku: input.sku, category: path[0] ?? '', path };
++  return { sku: input.sku, category: path.at(-1) ?? '', path };
+ }
+diff --git a/adapters/iris.js b/adapters/iris.js
+--- a/adapters/iris.js
++++ b/adapters/iris.js
+@@ -1,6 +1,8 @@
+ // Iris accounting exports use parentheses for negative amounts and commas for grouping.
+ export function adapt(input) {
+-  const amount = Number(input.amount.replaceAll(',', ''));
++  const text = input.amount.replaceAll(',', '');
++  const negative = text.startsWith('(') && text.endsWith(')');
++  const amount = Number(negative ? text.slice(1, -1) : text);
+   if (!Number.isFinite(amount)) throw new Error('invalid amount');
+-  return { invoice: input.invoice, cents: Math.round(amount * 100) };
++  return { invoice: input.invoice, cents: (negative ? -1 : 1) * Math.round(amount * 100) };
+ }
+diff --git a/adapters/juniper.js b/adapters/juniper.js
+--- a/adapters/juniper.js
++++ b/adapters/juniper.js
+@@ -2,7 +2,8 @@
+ export function adapt(rows) {
+   const bySku = new Map();
+   for (const row of rows) {
+-    bySku.set(row.sku, { sku: row.sku, units: row.units });
++    const previous = bySku.get(row.sku);
++    bySku.set(row.sku, { sku: row.sku, units: (previous?.units ?? 0) + row.units });
+   }
+   return [...bySku.values()];
+ }
+diff --git a/test/vendor-regressions.test.js b/test/vendor-regressions.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/vendor-regressions.test.js
+@@ -0,0 +1,38 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { convert } from '../index.js';
++
++test('Orchard fractional discount preserves basis points', () => {
++  assert.equal(convert('orchard', {sku:'P', cents:1995, discountBps:1250}).priceCents, 1746);
++});
++test('Boreal offset crossing midnight uses UTC date', () => {
++  assert.equal(convert('boreal', {sku:'B', at:'2026-01-01T00:30:00+02:00', units:1}).day, '2025-12-31');
++});
++test('Cedar quoted Unicode title and doubled quotes', () => {
++  assert.deepEqual(convert('cedar', 'C1,"Café, ""Large""",7'), {sku:'C1', title:'Café, "Large"', stock:7});
++});
++test('Delta order line resolves productId', () => {
++  assert.deepEqual(convert('delta', {products:[{id:'p1',sku:'D1'}],lines:[{productId:'p1',quantity:2}]}), [{sku:'D1',quantity:2}]);
++});
++test('Elm escaped pipe is not a delimiter', () => {
++  assert.deepEqual(convert('elm', {sku:'E', tags:'red\\|blue|green'}).tags, ['red|blue','green']);
++});
++test('Fjord respects minor unit scale', () => {
++  assert.equal(convert('fjord', {sku:'F', amount:1250, currency:'JPY'}).amountMajor, 1250);
++  assert.equal(convert('fjord', {sku:'F', amount:1250, currency:'KWD'}).amountMajor, 1.25);
++});
++test('Grove does not merge ambiguous textual composite keys', () => {
++  assert.deepEqual(convert('grove', [{sku:'a:b',site:'c',units:1},{sku:'a',site:'b:c',units:2}]),
++                   [{sku:'a:b',site:'c',units:1},{sku:'a',site:'b:c',units:2}]);
++});
++test('Harbor category is the leaf of the retained path', () => {
++  assert.deepEqual(convert('harbor', {sku:'H',category:' Home / Kitchen / Cups '}),
++                   {sku:'H',category:'Cups',path:['Home','Kitchen','Cups']});
++});
++test('Iris accounting parentheses denote credits', () => {
++  assert.equal(convert('iris', {invoice:'I',amount:'(1,234.50)'}).cents, -123450);
++});
++test('Juniper accumulates bins and retains first-seen ordering', () => {
++  assert.deepEqual(convert('juniper', [{sku:'J',units:3},{sku:'K',units:4},{sku:'J',units:-1}]),
++                   [{sku:'J',units:2},{sku:'K',units:4}]);
++});
+diff --git a/HANDOFF.md b/HANDOFF.md
+new file mode 100644
+--- /dev/null
++++ b/HANDOFF.md
+@@ -0,0 +1,12 @@
++# Vendor compatibility handoff
++
++`node --test` passes; `vendor-regressions.test.js` covers each reported case.
++* Orchard: fractional basis points retained and rounded once in cents.
++* Boreal: timestamps grouped by UTC date across offsets.
++* Cedar: quoted Unicode fields and doubled quotes parsed correctly.
++* Delta: product references resolved using the line's productId.
++* Elm: escaped delimiters and backslashes decoded before splitting.
++* Fjord: JPY, KWD and standard two-place currencies use their own scale.
++* Grove: SKU/site pairs no longer collide when they contain colons.
++* Harbor: leaf category selected while preserving root-first path.
++* Iris: accounting parentheses produce negative cents; Juniper: bins summed in first-seen SKU order.

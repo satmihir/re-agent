@@ -1,0 +1,6 @@
+id = "note-indent"
+category = "local-fix"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 900
+summary = "Preserve indentation in multiline note exports"

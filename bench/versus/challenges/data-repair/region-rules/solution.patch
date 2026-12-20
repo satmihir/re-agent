@@ -1,0 +1,48 @@
+diff --git a/policies/alder.json b/policies/alder.json
+--- a/policies/alder.json
++++ b/policies/alder.json
+@@ -3,6 +3,7 @@
+   "service": "alder-parcel",
+   "notes": "Domestic road service; lithium batteries require a specialist carrier.",
+   "versions": [
+-    {"from":"2024-01-01", "max_weight_g":20000, "max_length_mm":1200, "excluded_goods":["batteries","aerosols"], "blocked_prefixes":["A9"], "allowed_prefixes":[]}
++    {"from":"2024-01-01", "max_weight_g":20000, "max_length_mm":1200, "excluded_goods":["batteries","aerosols"], "blocked_prefixes":["A9"], "allowed_prefixes":[]},
++    {"from":"2026-06-01", "max_weight_g":30000, "max_length_mm":1200, "excluded_goods":["batteries","aerosols"], "blocked_prefixes":["A9"], "allowed_prefixes":[]}
+   ]
+ }
+diff --git a/policies/briar.json b/policies/briar.json
+--- a/policies/briar.json
++++ b/policies/briar.json
+@@ -3,6 +3,7 @@
+   "service": "briar-road",
+   "notes": "Rural route; dangerous and temperature-controlled consignments excluded.",
+   "versions": [
+-    {"from":"2024-01-01", "max_weight_g":25000, "max_length_mm":1000, "excluded_goods":["perfume","explosives","frozen"], "blocked_prefixes":["B70","B71"], "allowed_prefixes":[]}
++    {"from":"2024-01-01", "max_weight_g":25000, "max_length_mm":1000, "excluded_goods":["perfume","explosives","frozen"], "blocked_prefixes":["B70","B71"], "allowed_prefixes":[]},
++    {"from":"2026-07-01", "max_weight_g":25000, "max_length_mm":1000, "excluded_goods":["explosives","frozen"], "blocked_prefixes":["B70","B71"], "allowed_prefixes":[]}
+   ]
+ }
+diff --git a/policies/cobalt.json b/policies/cobalt.json
+--- a/policies/cobalt.json
++++ b/policies/cobalt.json
+@@ -3,6 +3,7 @@
+   "service": "cobalt-depot",
+   "notes": "Depot distribution; certain coastal postcode areas are outside the route.",
+   "versions": [
+-    {"from":"2024-01-01", "max_weight_g":15000, "max_length_mm":900, "excluded_goods":["live-animals","aerosols"], "blocked_prefixes":["C1","C9"], "allowed_prefixes":[]}
++    {"from":"2024-01-01", "max_weight_g":15000, "max_length_mm":900, "excluded_goods":["live-animals","aerosols"], "blocked_prefixes":["C1","C9"], "allowed_prefixes":[]},
++    {"from":"2026-05-15", "max_weight_g":15000, "max_length_mm":900, "excluded_goods":["live-animals","aerosols"], "blocked_prefixes":["C1","C9"], "allowed_prefixes":["C14"]}
+   ]
+ }
+diff --git a/policies/delta.json b/policies/delta.json
+--- a/policies/delta.json
++++ b/policies/delta.json
+@@ -3,6 +3,7 @@
+   "service": "delta-line",
+   "notes": "Small parcel sortation; avoid oversize items and pressurized containers.",
+   "versions": [
+-    {"from":"2024-01-01", "max_weight_g":18000, "max_length_mm":1200, "excluded_goods":["aerosols"], "blocked_prefixes":["D8"], "allowed_prefixes":[]}
++    {"from":"2024-01-01", "max_weight_g":18000, "max_length_mm":1200, "excluded_goods":["aerosols"], "blocked_prefixes":["D8"], "allowed_prefixes":[]},
++    {"from":"2026-08-01", "max_weight_g":18000, "max_length_mm":1000, "excluded_goods":["aerosols"], "blocked_prefixes":["D8"], "allowed_prefixes":[]}
+   ]
+ }

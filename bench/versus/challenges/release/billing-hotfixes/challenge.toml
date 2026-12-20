@@ -1,0 +1,6 @@
+id = "billing-hotfixes"
+category = "release"
+base = "python"
+test = "python -m unittest discover -s tests -v"
+timeout_secs = 180
+summary = "Repair independent invoicing and settlement maintenance regressions"

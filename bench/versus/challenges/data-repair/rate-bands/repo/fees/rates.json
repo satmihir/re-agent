@@ -1,0 +1,101 @@
+{
+  "currency": "minor units",
+  "regions": [
+    {"region":"Alder","description":"Coastal settlement district; small enterprise adjustment.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":29},{"start":1000000,"bps":26},{"start":5000000,"bps":22},{"start":20000000,"bps":18}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":38},{"start":1000000,"bps":34},{"start":5000000,"bps":29},{"start":20000000,"bps":25}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":17},{"start":1000000,"bps":14},{"start":5000000,"bps":11},{"start":20000000,"bps":9}]}]}}},
+    {"region":"Briar","description":"Agricultural exchange and cooperative districts.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":30},{"start":1000000,"bps":27},{"start":5000000,"bps":24},{"start":20000000,"bps":20}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":39},{"start":1000000,"bps":35},{"start":5000000,"bps":30},{"start":20000000,"bps":26}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":18},{"start":1000000,"bps":15},{"start":5000000,"bps":12},{"start":20000000,"bps":9}]}]}}},
+    {"region":"Cairn","description":"Upland clearing; regional clearinghouse schedule.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":32},{"start":1000000,"bps":28},{"start":5000000,"bps":24},{"start":20000000,"bps":21}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":42},{"start":1000000,"bps":37},{"start":5000000,"bps":32},{"start":20000000,"bps":27}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":20},{"start":1000000,"bps":16},{"start":5000000,"bps":13},{"start":20000000,"bps":10}]}]}}},
+    {"region":"Dale","description":"Rural network; standard settlement terms.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":28},{"start":1000000,"bps":25},{"start":5000000,"bps":21},{"start":20000000,"bps":18}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":36},{"start":1000000,"bps":33},{"start":5000000,"bps":28},{"start":20000000,"bps":24}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":16},{"start":1000000,"bps":13},{"start":5000000,"bps":10},{"start":20000000,"bps":8}]}]}}},
+    {"region":"Estuary","description":"Harbor and inland waterway settlement.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":34},{"start":1000000,"bps":30},{"start":5000000,"bps":26},{"start":20000000,"bps":22}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":44},{"start":1000000,"bps":39},{"start":5000000,"bps":34},{"start":20000000,"bps":28}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":21},{"start":1000000,"bps":18},{"start":5000000,"bps":14},{"start":20000000,"bps":11}]}]}}},
+    {"region":"Flint","description":"Local institutions; 'community' includes mutuals.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":30},{"start":1000000,"bps":26},{"start":5000000,"bps":23},{"start":20000000,"bps":19}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":37},{"start":1000000,"bps":33},{"start":5000000,"bps":28},{"start":20000000,"bps":24}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":19},{"start":1000000,"bps":16},{"start":5000000,"bps":13},{"start":20000000,"bps":10}]}]}}},
+    {"region":"Grove","description":"Community finance and merchant clearing.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":31},{"start":1000000,"bps":27},{"start":5000000,"bps":23},{"start":20000000,"bps":20}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":40},{"start":1000000,"bps":35},{"start":5000000,"bps":31},{"start":20000000,"bps":26}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":18},{"start":1000000,"bps":15},{"start":5000000,"bps":11},{"start":20000000,"bps":9}]}]}}},
+    {"region":"Haven","description":"Port collection and settlement accounts.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":33},{"start":1000000,"bps":29},{"start":5000000,"bps":25},{"start":20000000,"bps":22}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":43},{"start":1000000,"bps":38},{"start":5000000,"bps":33},{"start":20000000,"bps":29}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":21},{"start":1000000,"bps":17},{"start":5000000,"bps":14},{"start":20000000,"bps":11}]}]}}},
+    {"region":"Isle","description":"Island network; interbank and merchant services.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":35},{"start":1000000,"bps":31},{"start":5000000,"bps":27},{"start":20000000,"bps":23}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":45},{"start":1000000,"bps":40},{"start":5000000,"bps":34},{"start":20000000,"bps":30}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":22},{"start":1000000,"bps":18},{"start":5000000,"bps":15},{"start":20000000,"bps":12}]}]}}},
+    {"region":"Juniper","description":"Inland cooperative settlement schedule.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":27},{"start":1000000,"bps":24},{"start":5000000,"bps":21},{"start":20000000,"bps":17}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":35},{"start":1000000,"bps":32},{"start":5000000,"bps":27},{"start":20000000,"bps":23}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":16},{"start":1000000,"bps":13},{"start":5000000,"bps":11},{"start":20000000,"bps":8}]}]}}},
+    {"region":"Kestrel","description":"Northern commercial transfer district.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":32},{"start":1000000,"bps":28},{"start":5000000,"bps":24},{"start":20000000,"bps":20}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":41},{"start":1000000,"bps":36},{"start":5000000,"bps":31},{"start":20000000,"bps":27}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":19},{"start":1000000,"bps":16},{"start":5000000,"bps":12},{"start":20000000,"bps":10}]}]}}},
+    {"region":"Larch","description":"Timber market and regional mutuals.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":29},{"start":1000000,"bps":25},{"start":5000000,"bps":22},{"start":20000000,"bps":19}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":38},{"start":1000000,"bps":34},{"start":5000000,"bps":29},{"start":20000000,"bps":25}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":18},{"start":1000000,"bps":14},{"start":5000000,"bps":12},{"start":20000000,"bps":9}]}]}}},
+    {"region":"Marsh","description":"Wetland district and outlying settlements.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":33},{"start":1000000,"bps":29},{"start":5000000,"bps":25},{"start":20000000,"bps":21}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":42},{"start":1000000,"bps":37},{"start":5000000,"bps":32},{"start":20000000,"bps":28}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":20},{"start":1000000,"bps":16},{"start":5000000,"bps":13},{"start":20000000,"bps":10}]}]}}},
+    {"region":"Northbank","description":"Riverbank district including local credit unions.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":30},{"start":1000000,"bps":27},{"start":5000000,"bps":23},{"start":20000000,"bps":19}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":39},{"start":1000000,"bps":35},{"start":5000000,"bps":30},{"start":20000000,"bps":26}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":18},{"start":1000000,"bps":15},{"start":5000000,"bps":12},{"start":20000000,"bps":9}]}]}}},
+    {"region":"Oak","description":"Metropolitan edge and township accounts.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":31},{"start":1000000,"bps":28},{"start":5000000,"bps":24},{"start":20000000,"bps":20}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":40},{"start":1000000,"bps":36},{"start":5000000,"bps":31},{"start":20000000,"bps":27}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":19},{"start":1000000,"bps":16},{"start":5000000,"bps":13},{"start":20000000,"bps":10}]}]}}},
+    {"region":"Port Vale","description":"Port authority settlement, including \"local exchange\" clients.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":31},{"start":1000000,"bps":28},{"start":5000000,"bps":24},{"start":20000000,"bps":20}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":43},{"start":1000000,"bps":38},{"start":5000000,"bps":33},{"start":20000000,"bps":29}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":18},{"start":1000000,"bps":15},{"start":5000000,"bps":12},{"start":20000000,"bps":9}]}]}}},
+    {"region":"Quarry","description":"Minerals exchange and neighboring municipalities.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":34},{"start":1000000,"bps":30},{"start":5000000,"bps":26},{"start":20000000,"bps":22}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":44},{"start":1000000,"bps":39},{"start":5000000,"bps":34},{"start":20000000,"bps":30}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":21},{"start":1000000,"bps":17},{"start":5000000,"bps":14},{"start":20000000,"bps":11}]}]}}},
+    {"region":"Ridge","description":"Highland institutions and trade clearing.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":32},{"start":1000000,"bps":29},{"start":5000000,"bps":25},{"start":20000000,"bps":21}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":41},{"start":1000000,"bps":37},{"start":5000000,"bps":32},{"start":20000000,"bps":28}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":20},{"start":1000000,"bps":16},{"start":5000000,"bps":13},{"start":20000000,"bps":10}]}]}}},
+    {"region":"Southgate","description":"Commercial corridor settlement account classes.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":30},{"start":1000000,"bps":27},{"start":5000000,"bps":23},{"start":20000000,"bps":19}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":39},{"start":1000000,"bps":34},{"start":5000000,"bps":30},{"start":20000000,"bps":25}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":18},{"start":1000000,"bps":15},{"start":5000000,"bps":12},{"start":20000000,"bps":9}]}]}}},
+    {"region":"Thorn","description":"Outlying merchant and cooperative settlements.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":28},{"start":1000000,"bps":25},{"start":5000000,"bps":22},{"start":20000000,"bps":18}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":37},{"start":1000000,"bps":33},{"start":5000000,"bps":28},{"start":20000000,"bps":24}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":17},{"start":1000000,"bps":14},{"start":5000000,"bps":11},{"start":20000000,"bps":8}]}]}}},
+    {"region":"Umber","description":"Central settlement district; non-profit rates included.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":31},{"start":1000000,"bps":28},{"start":5000000,"bps":24},{"start":20000000,"bps":20}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":40},{"start":1000000,"bps":36},{"start":5000000,"bps":31},{"start":20000000,"bps":27}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":19},{"start":1000000,"bps":15},{"start":5000000,"bps":12},{"start":20000000,"bps":10}]}]}}},
+    {"region":"Verdant","description":"Agricultural and local exchange services.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":29},{"start":1000000,"bps":26},{"start":5000000,"bps":22},{"start":20000000,"bps":19}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":38},{"start":1000000,"bps":34},{"start":5000000,"bps":29},{"start":20000000,"bps":25}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":17},{"start":1000000,"bps":14},{"start":5000000,"bps":11},{"start":20000000,"bps":9}]}]}}},
+    {"region":"Westford","description":"Western trading and community institutions.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":33},{"start":1000000,"bps":30},{"start":5000000,"bps":26},{"start":20000000,"bps":22}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":42},{"start":1000000,"bps":38},{"start":5000000,"bps":33},{"start":20000000,"bps":29}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":20},{"start":1000000,"bps":17},{"start":5000000,"bps":13},{"start":20000000,"bps":10}]}]}}},
+    {"region":"Yarrow","description":"Border settlement and regional clearing network.","accounts":{
+      "standard":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":32},{"start":1000000,"bps":28},{"start":5000000,"bps":25},{"start":20000000,"bps":21}]}]},
+      "business":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":41},{"start":1000000,"bps":37},{"start":5000000,"bps":32},{"start":20000000,"bps":28}]}]},
+      "community":{"versions":[{"from":"2024-01-01","bands":[{"start":0,"bps":19},{"start":1000000,"bps":16},{"start":5000000,"bps":13},{"start":20000000,"bps":10}]}]}}}
+  ]
+}

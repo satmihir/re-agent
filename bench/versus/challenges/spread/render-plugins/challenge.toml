@@ -1,0 +1,6 @@
+id = "render-plugins"
+category = "spread"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 180
+summary = "Honor display aliases across independent report exporters"

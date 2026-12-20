@@ -1,0 +1,6 @@
+id = "cache-alias"
+category = "diagnosis"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 120
+summary = "Catalog previews sometimes return another product's data after a cache hit"

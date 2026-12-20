@@ -1,0 +1,11 @@
+diff --git a/src/catalog.js b/src/catalog.js
+--- a/src/catalog.js
++++ b/src/catalog.js
+@@ -20,6 +20,6 @@ export class LabelIndex {
+   remove(id) {
+     const previous = this.documents.get(id);
+     if (!previous) return;
+-    for (const label of previous) this.postings.remove(label, id);
++    for (const label of keys(previous)) this.postings.remove(label, id);
+     this.documents.delete(id);
+   }

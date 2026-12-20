@@ -1,0 +1,195 @@
+diff --git a/casebook/access.py b/casebook/access.py
+--- a/casebook/access.py
++++ b/casebook/access.py
+@@ -13,3 +13,15 @@ def unique_ids(case_ids):
+     if len(case_ids) > 100:
+         raise ValueError('at most 100 case IDs')
+     return ids
++
++
++def visible_ids(db, user, case_ids):
++    ids = unique_ids(case_ids)
++    if not ids:
++        return []
++    slots = ','.join('?' for _ in ids)
++    rows = db.execute(f'''SELECT c.id FROM cases c WHERE c.id IN ({slots})
++        AND (c.owner_id=? OR EXISTS (SELECT 1 FROM case_access a
++        WHERE a.case_id=c.id AND a.user_id=?))''', (*ids, user, user))
++    visible = {row['id'] for row in rows}
++    return [case_id for case_id in ids if case_id in visible]
+diff --git a/casebook/attachments.py b/casebook/attachments.py
+--- a/casebook/attachments.py
++++ b/casebook/attachments.py
+@@ -1,12 +1,14 @@
+ """Attachment summaries; content itself lives outside Casebook."""
+-from .access import can_view, unique_ids
++from .access import visible_ids
+ 
+ 
+ def attachments_for(db, user, case_ids):
+-    result = {}
+-    for case_id in unique_ids(case_ids):
+-        if not can_view(db, user, case_id):
+-            continue
+-        rows = db.execute('SELECT id, filename, media_type FROM attachments WHERE case_id = ? ORDER BY id', (case_id,))
+-        result[case_id] = [dict(row) for row in rows]
++    ids = visible_ids(db, user, case_ids)
++    result = {case_id: [] for case_id in ids}
++    if not ids:
++        return result
++    slots = ','.join('?' for _ in ids)
++    rows = db.execute(f'SELECT case_id,id,filename,media_type FROM attachments WHERE case_id IN ({slots}) ORDER BY id', ids)
++    for row in rows:
++        result[row['case_id']].append({'id': row['id'], 'filename': row['filename'], 'media_type': row['media_type']})
+     return result
+diff --git a/casebook/contacts.py b/casebook/contacts.py
+--- a/casebook/contacts.py
++++ b/casebook/contacts.py
+@@ -1,12 +1,14 @@
+ """Contact cards for the case overview."""
+-from .access import can_view, unique_ids
++from .access import visible_ids
+ 
+ 
+ def contacts_for(db, user, case_ids):
+-    result = {}
+-    for case_id in unique_ids(case_ids):
+-        if not can_view(db, user, case_id):
+-            continue
+-        rows = db.execute('SELECT id, name, role FROM contacts WHERE case_id = ? ORDER BY id', (case_id,))
+-        result[case_id] = [dict(row) for row in rows]
++    ids = visible_ids(db, user, case_ids)
++    result = {case_id: [] for case_id in ids}
++    if not ids:
++        return result
++    slots = ','.join('?' for _ in ids)
++    rows = db.execute(f'SELECT case_id,id,name,role FROM contacts WHERE case_id IN ({slots}) ORDER BY id', ids)
++    for row in rows:
++        result[row['case_id']].append({'id': row['id'], 'name': row['name'], 'role': row['role']})
+     return result
+diff --git a/casebook/facets.py b/casebook/facets.py
+--- a/casebook/facets.py
++++ b/casebook/facets.py
+@@ -1,11 +1,12 @@
+ """Counts for the sidebar over the full accessible population."""
+-from .access import can_view
+ 
+ 
+ def facets_for(db, user):
+     statuses, priorities = {}, {}
+-    for row in db.execute('SELECT id, status, priority FROM cases ORDER BY id'):
+-        if can_view(db, user, row['id']):
+-            statuses[row['status']] = statuses.get(row['status'], 0) + 1
+-            priorities[row['priority']] = priorities.get(row['priority'], 0) + 1
++    rows = db.execute('''SELECT c.status, c.priority, COUNT(*) AS n FROM cases c
++        WHERE c.owner_id=? OR EXISTS (SELECT 1 FROM case_access a
++        WHERE a.case_id=c.id AND a.user_id=?) GROUP BY c.status,c.priority''', (user, user))
++    for row in rows:
++        statuses[row['status']] = statuses.get(row['status'], 0) + row['n']
++        priorities[row['priority']] = priorities.get(row['priority'], 0) + row['n']
+     return {'status': statuses, 'priority': priorities}
+diff --git a/casebook/feed.py b/casebook/feed.py
+--- a/casebook/feed.py
++++ b/casebook/feed.py
+@@ -1,13 +1,17 @@
+ """Recent activity rollup for case cards."""
+-from .access import can_view, unique_ids
++from .access import visible_ids
+ 
+ 
+ def feed_for(db, user, case_ids):
+-    result = {}
+-    for case_id in unique_ids(case_ids):
+-        if not can_view(db, user, case_id):
+-            continue
+-        count = db.execute('SELECT COUNT(*) FROM activities WHERE case_id = ?', (case_id,)).fetchone()[0]
+-        row = db.execute('SELECT id, kind, message FROM activities WHERE case_id = ? ORDER BY id DESC LIMIT 1', (case_id,)).fetchone()
+-        result[case_id] = {'count': count, 'latest': dict(row) if row else None}
++    ids = visible_ids(db, user, case_ids)
++    result = {case_id: {'count': 0, 'latest': None} for case_id in ids}
++    if not ids:
++        return result
++    slots = ','.join('?' for _ in ids)
++    rows = db.execute(f'''SELECT case_id,id,kind,message FROM activities
++                          WHERE case_id IN ({slots}) ORDER BY id''', ids)
++    for row in rows:
++        item = result[row['case_id']]
++        item['count'] += 1
++        item['latest'] = {'id': row['id'], 'kind': row['kind'], 'message': row['message']}
+     return result
+diff --git a/casebook/lists.py b/casebook/lists.py
+--- a/casebook/lists.py
++++ b/casebook/lists.py
+@@ -1,15 +1,11 @@
+ """Case-list view with access filtering and stable pagination."""
+-from .access import can_view
+ 
+ 
+ def list_cases(db, user, status=None, limit=50, offset=0):
+     if not 0 <= limit <= 50 or offset < 0:
+         raise ValueError('invalid page')
+-    rows = db.execute('SELECT id, title, status, priority, owner_id FROM cases ORDER BY id').fetchall()
+-    visible = []
+-    for row in rows:
+-        if status is not None and row['status'] != status:
+-            continue
+-        if can_view(db, user, row['id']):
+-            visible.append(dict(row))
+-    return visible[offset:offset + limit]
++    rows = db.execute('''SELECT c.id, c.title, c.status, c.priority, c.owner_id FROM cases c
++        WHERE (? IS NULL OR c.status=?) AND (c.owner_id=? OR EXISTS
++          (SELECT 1 FROM case_access a WHERE a.case_id=c.id AND a.user_id=?))
++        ORDER BY c.id LIMIT ? OFFSET ?''', (status, status, user, user, limit, offset))
++    return [dict(row) for row in rows]
+diff --git a/casebook/metadata.py b/casebook/metadata.py
+--- a/casebook/metadata.py
++++ b/casebook/metadata.py
+@@ -1,10 +1,10 @@
+ """Resolve current external references for visible cases."""
+-from .access import can_view, unique_ids
++from .access import visible_ids
+ 
+ 
+ def metadata_for(db, directory, user, case_ids):
+-    result = {}
+-    for case_id in unique_ids(case_ids):
+-        if can_view(db, user, case_id):
+-            result[case_id] = directory.get(case_id)
+-    return result
++    ids = visible_ids(db, user, case_ids)
++    if not ids:
++        return {}
++    values = directory.get_many(ids)
++    return {case_id: values.get(case_id) for case_id in ids}
+diff --git a/casebook/queue.py b/casebook/queue.py
+--- a/casebook/queue.py
++++ b/casebook/queue.py
+@@ -4,19 +4,17 @@ An inactive case has latest activity zero and sorts before active cases of
+ its priority. The user sees only open or pending cases. Child counts are
+ computed independently to avoid counting contacts as activity.
+ """
+-from .access import can_view
+ 
+ 
+ def work_queue(db, user, limit=50, offset=0):
+     if not 0 <= limit <= 50 or offset < 0:
+         raise ValueError('invalid page')
+-    result = []
+-    for row in db.execute("SELECT id,title,priority FROM cases WHERE status IN ('open','pending') ORDER BY id"):
+-        if not can_view(db, user, row['id']):
+-            continue
+-        count, latest = db.execute('SELECT COUNT(*),MAX(id) FROM activities WHERE case_id=?',
+-                                   (row['id'],)).fetchone()
+-        result.append({'id': row['id'], 'title': row['title'], 'priority': row['priority'],
+-                       'activity_count': count, 'latest_id': latest or 0})
+-    result.sort(key=lambda item: (-item['priority'], item['latest_id'], item['id']))
+-    return result[offset:offset + limit]
++    rows = db.execute('''SELECT c.id,c.title,c.priority, COUNT(a.id) AS activity_count,
++            COALESCE(MAX(a.id),0) AS latest_id
++        FROM cases c LEFT JOIN activities a ON a.case_id=c.id
++        WHERE c.status IN ('open','pending') AND (c.owner_id=? OR EXISTS
++          (SELECT 1 FROM case_access p WHERE p.case_id=c.id AND p.user_id=?))
++        GROUP BY c.id,c.title,c.priority
++        ORDER BY c.priority DESC, latest_id ASC, c.id ASC LIMIT ? OFFSET ?''',
++        (user, user, limit, offset))
++    return [dict(row) for row in rows]

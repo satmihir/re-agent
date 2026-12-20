@@ -1,0 +1,6 @@
+id = "invoice-drift"
+category = "diagnosis"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 120
+summary = "Investigate a cent drift on discounted invoice credits"

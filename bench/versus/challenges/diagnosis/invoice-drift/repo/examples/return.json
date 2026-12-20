@@ -1,0 +1,9 @@
+{
+  "number": "INV-481",
+  "discount_percent": 50,
+  "partner_total": "0.10",
+  "items": [
+    {"sku": "label-roll", "type": "sale", "quantity": "1", "unit_price": "0.25"},
+    {"sku": "clip-pack", "type": "return", "quantity": "1", "unit_price": "0.05"}
+  ]
+}

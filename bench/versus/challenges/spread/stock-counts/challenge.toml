@@ -1,0 +1,6 @@
+id = "stock-counts"
+category = "spread"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 300
+summary = "Migrate warehouse inventory to exact fractional quantities"

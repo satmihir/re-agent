@@ -1,0 +1,151 @@
+diff --git a/desk/place_order.py b/desk/place_order.py
+--- a/desk/place_order.py
++++ b/desk/place_order.py
+@@ -9,2 +9,3 @@
+-    sink.record(actor, 'order.placed', f'order:{order_id}', {'total': total, 'lines': len(lines)})
++    sink.emit('order.placed', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'order', 'id': order_id}, details={'total': total, 'lines': len(lines)})
+     return total
+diff --git a/desk/cancel_order.py b/desk/cancel_order.py
+--- a/desk/cancel_order.py
++++ b/desk/cancel_order.py
+@@ -9,2 +9,3 @@
+-    sink.record(actor, 'order.cancelled', f'order:{order_id}', {'reason': reason})
++    sink.emit('order.cancelled', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'order', 'id': order_id}, details={'reason': reason})
+     return order['status']
+diff --git a/desk/receive_stock.py b/desk/receive_stock.py
+--- a/desk/receive_stock.py
++++ b/desk/receive_stock.py
+@@ -9,2 +9,3 @@
+-    sink.record(actor, 'stock.received', f'sku:{sku}', {'units': units, 'balance': balance})
++    sink.emit('stock.received', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'sku', 'id': sku}, details={'units': units, 'balance': balance})
+     return balance
+diff --git a/desk/ship_stock.py b/desk/ship_stock.py
+--- a/desk/ship_stock.py
++++ b/desk/ship_stock.py
+@@ -10,2 +10,3 @@
+-    sink.record(actor, 'stock.shipped', f'sku:{sku}', {'units': units, 'balance': balance})
++    sink.emit('stock.shipped', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'sku', 'id': sku}, details={'units': units, 'balance': balance})
+     return balance
+diff --git a/desk/capture_payment.py b/desk/capture_payment.py
+--- a/desk/capture_payment.py
++++ b/desk/capture_payment.py
+@@ -10,2 +10,3 @@
+-    sink.record(actor, 'payment.captured', f'invoice:{invoice_id}', {'cents': cents, 'due': invoice['due']})
++    sink.emit('payment.captured', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'invoice', 'id': invoice_id}, details={'cents': cents, 'due': invoice['due']})
+     return invoice['due']
+diff --git a/desk/refund_payment.py b/desk/refund_payment.py
+--- a/desk/refund_payment.py
++++ b/desk/refund_payment.py
+@@ -10,2 +10,3 @@
+-    sink.record(actor, 'payment.refunded', f'invoice:{invoice_id}', {'cents': cents, 'due': invoice['due']})
++    sink.emit('payment.refunded', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'invoice', 'id': invoice_id}, details={'cents': cents, 'due': invoice['due']})
+     return invoice['paid']
+diff --git a/desk/invite_member.py b/desk/invite_member.py
+--- a/desk/invite_member.py
++++ b/desk/invite_member.py
+@@ -8,2 +8,3 @@
+-    sink.record(actor, 'member.invited', f'member:{member_id}', {'email': email})
++    sink.emit('member.invited', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'member', 'id': member_id}, details={'email': email})
+     return email
+diff --git a/desk/disable_member.py b/desk/disable_member.py
+--- a/desk/disable_member.py
++++ b/desk/disable_member.py
+@@ -9,2 +9,3 @@
+-    sink.record(actor, 'member.disabled', f'member:{member_id}', {'email': member['email']})
++    sink.emit('member.disabled', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'member', 'id': member_id}, details={'email': member['email']})
+     return False
+diff --git a/desk/checkout_asset.py b/desk/checkout_asset.py
+--- a/desk/checkout_asset.py
++++ b/desk/checkout_asset.py
+@@ -8,2 +8,3 @@
+-    sink.record(actor, 'asset.checked_out', f'asset:{asset_id}', {'member': member_id})
++    sink.emit('asset.checked_out', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'asset', 'id': asset_id}, details={'member': member_id})
+     return member_id
+diff --git a/desk/checkin_asset.py b/desk/checkin_asset.py
+--- a/desk/checkin_asset.py
++++ b/desk/checkin_asset.py
+@@ -9,2 +9,3 @@
+-    sink.record(actor, 'asset.checked_in', f'asset:{asset_id}', {'member': borrower})
++    sink.emit('asset.checked_in', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'asset', 'id': asset_id}, details={'member': borrower})
+     return borrower
+diff --git a/desk/open_ticket.py b/desk/open_ticket.py
+--- a/desk/open_ticket.py
++++ b/desk/open_ticket.py
+@@ -8,2 +8,3 @@
+-    sink.record(actor, 'ticket.opened', f'ticket:{ticket_id}', {'title': title})
++    sink.emit('ticket.opened', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'ticket', 'id': ticket_id}, details={'title': title})
+     return ticket_id
+diff --git a/desk/resolve_ticket.py b/desk/resolve_ticket.py
+--- a/desk/resolve_ticket.py
++++ b/desk/resolve_ticket.py
+@@ -10,2 +10,3 @@
+-    sink.record(actor, 'ticket.resolved', f'ticket:{ticket_id}', {'resolution': resolution})
++    sink.emit('ticket.resolved', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'ticket', 'id': ticket_id}, details={'resolution': resolution})
+     return ticket['status']
+diff --git a/desk/create_project.py b/desk/create_project.py
+--- a/desk/create_project.py
++++ b/desk/create_project.py
+@@ -8,2 +8,3 @@
+-    sink.record(actor, 'project.created', f'project:{project_id}', {'name': name})
++    sink.emit('project.created', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'project', 'id': project_id}, details={'name': name})
+     return project_id
+diff --git a/desk/archive_project.py b/desk/archive_project.py
+--- a/desk/archive_project.py
++++ b/desk/archive_project.py
+@@ -9,2 +9,3 @@
+-    sink.record(actor, 'project.archived', f'project:{project_id}', {'name': project['name']})
++    sink.emit('project.archived', actor={'kind': 'user', 'id': actor},
++              subject={'type': 'project', 'id': project_id}, details={'name': project['name']})
+     return True
+diff --git a/tests/test_audit_rollout.py b/tests/test_audit_rollout.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_audit_rollout.py
+@@ -0,0 +1,34 @@
++from desk.audit import MemorySink
++from desk.receive_stock import receive_stock
++from desk.ship_stock import ship_stock
++from desk.place_order import place_order
++
++
++class NewOnlySink:
++    def __init__(self):
++        self.events = []
++
++    def emit(self, action, *, actor, subject, details):
++        self.events.append((action, actor, subject, details))
++
++
++def test_workflows_send_structured_events_to_new_only_sink():
++    sink, stock, orders = NewOnlySink(), {}, {}
++    assert receive_stock(stock, sink, 'operator', 'sku:blue', 5) == 5
++    assert ship_stock(stock, sink, 'operator', 'sku:blue', 2) == 3
++    assert place_order(orders, sink, 'operator', 'order:1', [(2, 40)]) == 80
++    assert sink.events == [
++        ('stock.received', {'kind': 'user', 'id': 'operator'},
++         {'type': 'sku', 'id': 'sku:blue'}, {'units': 5, 'balance': 5}),
++        ('stock.shipped', {'kind': 'user', 'id': 'operator'},
++         {'type': 'sku', 'id': 'sku:blue'}, {'units': 2, 'balance': 3}),
++        ('order.placed', {'kind': 'user', 'id': 'operator'},
++         {'type': 'order', 'id': 'order:1'}, {'total': 80, 'lines': 1}),
++    ]
++
++
++def test_legacy_bridge_keeps_colons_in_object_id():
++    sink = MemorySink()
++    sink.record('sam', 'legacy.call', 'file:part:1', {'ok': True})
++    assert sink.events[0]['subject'] == {'type': 'file', 'id': 'part:1'}
++    assert sink.events[0]['actor'] == {'kind': 'user', 'id': 'sam'}

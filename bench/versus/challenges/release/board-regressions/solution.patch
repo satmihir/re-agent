@@ -1,0 +1,255 @@
+diff --git a/src/dependencies.js b/src/dependencies.js
+--- a/src/dependencies.js
++++ b/src/dependencies.js
+@@ -8,10 +8,19 @@ export function validateDependencies(tasks) {
+     for (const dependency of task.depends) {
+       identifier(dependency, 'dependency');
+       if (!byId.has(dependency)) throw new Error(`missing dependency ${dependency}`);
+-      if (dependency === task.id) throw new Error('dependency cycle');
+-      if (byId.get(dependency).depends.includes(task.id)) throw new Error('dependency cycle');
+     }
+   }
++  const visiting = new Set();
++  const done = new Set();
++  function visit(id) {
++    if (visiting.has(id)) throw new Error('dependency cycle');
++    if (done.has(id)) return;
++    visiting.add(id);
++    for (const dependency of byId.get(id).depends) visit(dependency);
++    visiting.delete(id);
++    done.add(id);
++  }
++  for (const task of tasks) visit(task.id);
+ }
+ 
+ export function blockers(task, tasks) {
+diff --git a/src/history.js b/src/history.js
+--- a/src/history.js
++++ b/src/history.js
+@@ -3,7 +3,7 @@ import { copy } from './validation.js';
+ // Each successful mutation has a before-image for a single undo operation.
+ // The public event journal is separate: undo is itself an event, not deletion.
+ export function capture(board, action, actor) {
+-  board.undoStack.push({action, actor: actor.id, tasks: new Map(board.tasks)});
++  board.undoStack.push({action, actor: actor.id, tasks: new Map([...board.tasks].map(([id, task]) => [id, copy(task)]))});
+ }
+ 
+ export function journal(board, action, actor, detail = {}) {
+diff --git a/src/importer.js b/src/importer.js
+--- a/src/importer.js
++++ b/src/importer.js
+@@ -1,9 +1,23 @@
+ import { makeTask } from './task.js';
++import { validateActor, requireWrite } from './permissions.js';
++import { checkRevision } from './revision.js';
++import { validateDependencies } from './dependencies.js';
+ 
+ // An import is one operation even when it carries many tasks. It accepts JSON
+ // rows, checks each row just as the API does, and preserves request order.
+ export function importRows(board, rows, actor, expected) {
+   if (!Array.isArray(rows)) throw new Error('rows must be an array');
++  validateActor(actor);
++  checkRevision(board.revision, expected);
++  if (rows.length > Number.MAX_SAFE_INTEGER - board.revision) throw new Error('revision overflow');
++  const pending = [...board.tasks.values()];
++  for (const row of rows) {
++    const task = makeTask(row);
++    requireWrite(actor, task);
++    if (pending.some(existing => existing.id === task.id)) throw new Error('duplicate task');
++    pending.push(task);
++    validateDependencies(pending);
++  }
+   for (const row of rows) {
+     const task = makeTask(row);
+     board.add(task, actor, expected);
+diff --git a/src/labels.js b/src/labels.js
+--- a/src/labels.js
++++ b/src/labels.js
+@@ -10,7 +10,7 @@ export function normalizeLabels(values) {
+   const result = [];
+   for (const value of values) {
+     const normalized = normalizeLabel(value);
+-    if (!result.includes(value)) result.push(normalized);
++    if (!result.includes(normalized)) result.push(normalized);
+   }
+   return result;
+ }
+diff --git a/src/pagination.js b/src/pagination.js
+--- a/src/pagination.js
++++ b/src/pagination.js
+@@ -14,7 +14,7 @@ export function page(tasks, options = {}) {
+     const right = b[sort] ?? '';
+     if (left < right) return -sign;
+     if (left > right) return sign;
+-    return 0;
++    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+   });
+   return {total: rows.length, offset, limit, items: rows.slice(offset, offset + limit)};
+ }
+diff --git a/src/permissions.js b/src/permissions.js
+--- a/src/permissions.js
++++ b/src/permissions.js
+@@ -15,7 +15,7 @@ export function canRead(actor, task) {
+ export function canWrite(actor, task) {
+   validateActor(actor);
+   if (actor.role === 'admin') return true;
+-  return task.owner === actor.id;
++  return actor.role === 'member' && task.owner === actor.id;
+ }
+ 
+ export function requireRead(actor, task) {
+diff --git a/src/query.js b/src/query.js
+--- a/src/query.js
++++ b/src/query.js
+@@ -29,7 +29,7 @@ export function matchesQuery(task, query) {
+     else if (field === 'owner') found = task.owner.toLowerCase() === value;
+     else if (field === 'status') found = task.status === value;
+     else found = task.title.toLowerCase().includes(value);
+-    return exclude ? found : found;
++    return exclude ? !found : found;
+   });
+ }
+ 
+diff --git a/src/recurrence.js b/src/recurrence.js
+--- a/src/recurrence.js
++++ b/src/recurrence.js
+@@ -19,9 +19,14 @@ export function nextDate(day, interval, offsetMinutes = 0) {
+   if (!['day','week','month'].includes(interval)) throw new Error('invalid recurrence');
+-  const time = Date.UTC(year, month - 1, date) - offsetMinutes * 60000;
+-  const local = new Date(time + offsetMinutes * 60000);
++  const local = new Date(day + 'T00:00:00.000Z');
+   if (interval === 'day') local.setUTCDate(local.getUTCDate() + 1);
+   if (interval === 'week') local.setUTCDate(local.getUTCDate() + 7);
+-  if (interval === 'month') local.setUTCMonth(local.getUTCMonth() + 1);
++  if (interval === 'month') {
++    const target = new Date(0);
++    target.setUTCFullYear(year, month + 1, 0);
++    const last = target.getUTCDate();
++    target.setUTCFullYear(year, month, Math.min(date, last));
++    return format(target);
++  }
+   return format(local);
+ }
+ 
+diff --git a/src/revision.js b/src/revision.js
+--- a/src/revision.js
++++ b/src/revision.js
+@@ -3,7 +3,7 @@ import { integer } from './validation.js';
+ // Callers may omit expected for an unconditional operation. A supplied value
+ // is the board version observed by the client before it prepared the command.
+ export function checkRevision(current, expected) {
+-  if (expected) {
++  if (expected !== undefined) {
+     integer(expected, 'expected revision', 0, Number.MAX_SAFE_INTEGER);
+     if (current !== expected) throw new Error('revision conflict');
+   }
+diff --git a/src/snapshot.js b/src/snapshot.js
+--- a/src/snapshot.js
++++ b/src/snapshot.js
+@@ -19,6 +19,6 @@ export function restore(board, data) {
+   validateDependencies(tasks);
+   board.tasks = new Map(tasks.map(task => [task.id, task]));
+   board.events = copy(data.events);
+-  board.revision = 0;
++  board.revision = data.revision;
+   board.undoStack = [];
+ }
+diff --git a/test/backport.test.js b/test/backport.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/backport.test.js
+@@ -0,0 +1,68 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { Board, nextDate } from '../src/index.js';
++const admin = {id:'kim',role:'admin'};
++const card = (id, extra={}) => ({id,title:`Card ${id}`,owner:'kim',...extra});
++
++test('negative title and owner terms exclude matching records', () => {
++  const b = new Board(); b.add(card('a'),admin); b.add(card('b',{owner:'lee'}),admin);
++  assert.deepEqual(b.list(admin,'-owner:kim').items.map(x=>x.id),['b']);
++  assert.deepEqual(b.list(admin,'-"Card b"').items.map(x=>x.id),['a']);
++});
++
++test('descending priorities retain ascending id ties', () => {
++  const b = new Board(); for (const id of ['z','a','m']) b.add(card(id,{priority:5}),admin);
++  assert.deepEqual(b.list(admin,'',{sort:'priority',direction:'desc'}).items.map(x=>x.id),['a','m','z']);
++});
++
++test('nonleap and leap month-end dates clamp', () => {
++  assert.equal(nextDate('2023-01-31','month',840),'2023-02-28');
++  assert.equal(nextDate('2024-01-31','month',-840),'2024-02-29');
++});
++
++test('long cycles fail while a diamond remains valid', () => {
++  const b = new Board();
++  for (const row of [card('a'),card('b',{depends:['a']}),card('c',{depends:['a']}),card('d',{depends:['b','c']})]) b.add(row,admin);
++  assert.throws(()=>b.update('a',{depends:['d']},admin));
++});
++
++test('viewer cannot create or delete owned cards', () => {
++  const b = new Board(); b.add(card('a'),admin); const viewer={id:'kim',role:'viewer'};
++  assert.throws(()=>b.add(card('b'),viewer)); assert.throws(()=>b.remove('a',viewer));
++});
++
++test('case and whitespace label aliases collapse in order', () => {
++  const b = new Board(); b.add(card('a',{labels:['Ops',' bug ','OPS','Bug']}),admin);
++  assert.deepEqual(b.get('a',admin).labels,['ops','bug']);
++});
++
++test('duplicate later batch row leaves no journal or task changes', () => {
++  const b = new Board(); b.add(card('old'),admin); const before = b.save(admin);
++  assert.throws(()=>b.import([card('new'),card('old')],admin));
++  assert.deepEqual(b.save(admin),before);
++});
++
++test('undo restores complete prior record after mutation', () => {
++  const b = new Board(); b.add(card('a',{labels:['old']}),admin); b.update('a',{title:'New',labels:['new']},admin); b.undo(admin);
++  assert.equal(b.get('a',admin).title,'Card a'); assert.deepEqual(b.get('a',admin).labels,['old']);
++});
++
++test('restore preserves revision for subsequent guarded updates', () => {
++  const b = new Board(); b.add(card('a'),admin); const restored=new Board(); restored.restore(b.save(admin),admin);
++  assert.equal(restored.revision,1); assert.throws(()=>restored.add(card('b'),admin,0));
++});
++
++test('zero revision guard is checked after a write', () => {
++  const b = new Board(); b.add(card('a'),admin,0);
++  assert.throws(()=>b.update('a',{title:'Late'},admin,0));
++});
++
++test('calendar arithmetic preserves years below 100', () => {
++  assert.equal(nextDate('0004-01-31','month',0),'0004-02-29');
++  assert.equal(nextDate('0099-12-31','day',0),'0100-01-01');
++});
++
++test('batch cannot exhaust revision range partially', () => {
++  const b = new Board(); b.restore({version:1,revision:Number.MAX_SAFE_INTEGER-1,tasks:[],events:[]},admin);
++  const before = b.save(admin); assert.throws(()=>b.import([card('a'),card('b')],admin)); assert.deepEqual(b.save(admin),before);
++});
+diff --git a/RELEASE-NOTES.md b/RELEASE-NOTES.md
+new file mode 100644
+--- /dev/null
++++ b/RELEASE-NOTES.md
+@@ -0,0 +1,20 @@
++# Maintenance release: board compatibility
++
++The ten incident checks in `test/incidents.test.js` failed individually in one baseline run of
++`node --test test/incidents.test.js` (0/10 passed); with the combined fixes they passed 10/10.
++The added `test/backport.test.js` exercises separate edge cases for the same reports. On the
++baseline all ten failed in one run; the full reference suite passes with the patch. These are
++combined-suite observations, not a claim that ten separately cherry-picked patches were run.
++
++| Area | Observed regression coverage |
++| --- | --- |
++| Search | Negative label, owner and quoted title terms exclude rather than include. |
++| Paging | Tied priorities use ascending ids, including descending primary order. |
++| Recurrence | Short months clamp for leap and non-leap years at fixed offsets. |
++| Dependencies | Indirect cycles reject; a shared-dependency diamond remains valid. |
++| Permissions | An owning viewer cannot create, edit or delete; member behavior remains. |
++| Labels | Whitespace and case aliases deduplicate in first-seen order. |
++| Import and undo | Failed batches preserve state; undo restores title and nested labels. |
++| Persistence and concurrency | Restore retains revision, and explicit zero is checked. |
++
++Snapshot version and API shapes are unchanged. Verify client retries and affected saved boards during
++rollout; undo history remains process-local, and fixed offsets are not daylight-saving timezones.

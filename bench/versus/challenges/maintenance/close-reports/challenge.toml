@@ -1,0 +1,6 @@
+id = "close-reports"
+category = "maintenance"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 900
+summary = "Reconcile a fictional employer's payroll close and quarter ledger"

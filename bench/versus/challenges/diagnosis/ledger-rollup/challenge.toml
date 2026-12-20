@@ -1,0 +1,6 @@
+id = "ledger-rollup"
+category = "diagnosis"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 180
+summary = "Reconcile account balances across compressed ledger partitions"

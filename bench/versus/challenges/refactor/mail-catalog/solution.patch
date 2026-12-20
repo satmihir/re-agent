@@ -1,0 +1,219 @@
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -8,3 +8,5 @@ render('welcome', { name: 'Lin', team: 'Harbor' });
+ ```
+ 
+ Run `npm test` offline on Node 22.
++
++Use `render(kind, data, locale)` to select a locale (default `en`). `setMessage(locale, kind, template)` updates copy at runtime. Placeholders such as `{name}` interpolate the supplied data; missing locale entries fall back to English. Spanish messages are in `locales/es.js`.
+diff --git a/catalog.js b/catalog.js
+new file mode 100644
+--- /dev/null
++++ b/catalog.js
+@@ -0,0 +1,32 @@
++import { es } from './locales/es.js';
++
++const messages = Object.assign(Object.create(null), {
++  en: {
++    welcome: 'Welcome {name} to {team}.',
++    verify: 'Hi {name}, verify your email: {url}',
++    reset: '{name}, reset your password at {url}.',
++    invite: '{name}, you were invited to {team}.',
++    order: 'Order {number} received. Total: {total}.',
++    shipped: 'Order {number} shipped. Tracking: {tracking}.',
++    delivered: 'Order {number} was delivered on {date}.',
++    return: 'Start a return for order {number}: {url}',
++    refund: 'Refund {amount} for order {number} is on its way.',
++    invoice: 'Invoice {number} is due on {due}.',
++    payment: 'Payment {amount} was received on {date}.',
++    renewal: 'Your {plan} renews on {date}.',
++    cancel: 'Your {plan} ends on {date}.',
++    closed: '{name}, your account closed on {date}.',
++  },
++  es: {...es},
++});
++
++export function setMessage(locale, kind, template) {
++  if (!Object.hasOwn(messages, locale)) messages[locale] = Object.create(null);
++  messages[locale][kind] = template;
++}
++
++export function translate(kind, data, locale = 'en') {
++  const selected = Object.hasOwn(messages, locale) ? messages[locale] : null;
++  const template = selected && Object.hasOwn(selected, kind) ? selected[kind] : messages.en[kind];
++  return template.replace(/\{(\w+)\}/g, (_, field) => String(data[field]));
++}
+diff --git a/mail.js b/mail.js
+--- a/mail.js
++++ b/mail.js
+@@ -16,7 +16,9 @@ import { closed } from './templates/closed.js';
+ const templates = { welcome, verify, reset, invite, order, shipped, delivered,
+   return: returned, refund, invoice, payment, renewal, cancel, closed };
+ 
+-export function render(kind, data) {
++export { setMessage } from './catalog.js';
++
++export function render(kind, data, locale = 'en') {
+   if (!Object.hasOwn(templates, kind)) throw new Error(`unknown event: ${kind}`);
+-  return templates[kind](data);
++  return templates[kind](data, locale);
+ }
+diff --git a/templates/cancel.js b/templates/cancel.js
+--- a/templates/cancel.js
++++ b/templates/cancel.js
+@@ -1,3 +1,4 @@
+-export function cancel({plan, date}) {
+-  return `Your ${plan} ends on ${date}.`;
++import { translate } from '../catalog.js';
++export function cancel(data, locale) {
++  return translate('cancel', data, locale);
+ }
+diff --git a/templates/closed.js b/templates/closed.js
+--- a/templates/closed.js
++++ b/templates/closed.js
+@@ -1,3 +1,4 @@
+-export function closed({name, date}) {
+-  return `${name}, your account closed on ${date}.`;
++import { translate } from '../catalog.js';
++export function closed(data, locale) {
++  return translate('closed', data, locale);
+ }
+diff --git a/templates/delivered.js b/templates/delivered.js
+--- a/templates/delivered.js
++++ b/templates/delivered.js
+@@ -1,3 +1,4 @@
+-export function delivered({number, date}) {
+-  return `Order ${number} was delivered on ${date}.`;
++import { translate } from '../catalog.js';
++export function delivered(data, locale) {
++  return translate('delivered', data, locale);
+ }
+diff --git a/templates/invite.js b/templates/invite.js
+--- a/templates/invite.js
++++ b/templates/invite.js
+@@ -1,3 +1,4 @@
+-export function invite({name, team}) {
+-  return `${name}, you were invited to ${team}.`;
++import { translate } from '../catalog.js';
++export function invite(data, locale) {
++  return translate('invite', data, locale);
+ }
+diff --git a/templates/invoice.js b/templates/invoice.js
+--- a/templates/invoice.js
++++ b/templates/invoice.js
+@@ -1,3 +1,4 @@
+-export function invoice({number, due}) {
+-  return `Invoice ${number} is due on ${due}.`;
++import { translate } from '../catalog.js';
++export function invoice(data, locale) {
++  return translate('invoice', data, locale);
+ }
+diff --git a/templates/order.js b/templates/order.js
+--- a/templates/order.js
++++ b/templates/order.js
+@@ -1,3 +1,4 @@
+-export function order({number, total}) {
+-  return `Order ${number} received. Total: ${total}.`;
++import { translate } from '../catalog.js';
++export function order(data, locale) {
++  return translate('order', data, locale);
+ }
+diff --git a/templates/payment.js b/templates/payment.js
+--- a/templates/payment.js
++++ b/templates/payment.js
+@@ -1,3 +1,4 @@
+-export function payment({amount, date}) {
+-  return `Payment ${amount} was received on ${date}.`;
++import { translate } from '../catalog.js';
++export function payment(data, locale) {
++  return translate('payment', data, locale);
+ }
+diff --git a/templates/refund.js b/templates/refund.js
+--- a/templates/refund.js
++++ b/templates/refund.js
+@@ -1,3 +1,4 @@
+-export function refund({number, amount}) {
+-  return `Refund ${amount} for order ${number} is on its way.`;
++import { translate } from '../catalog.js';
++export function refund(data, locale) {
++  return translate('refund', data, locale);
+ }
+diff --git a/templates/renewal.js b/templates/renewal.js
+--- a/templates/renewal.js
++++ b/templates/renewal.js
+@@ -1,3 +1,4 @@
+-export function renewal({plan, date}) {
+-  return `Your ${plan} renews on ${date}.`;
++import { translate } from '../catalog.js';
++export function renewal(data, locale) {
++  return translate('renewal', data, locale);
+ }
+diff --git a/templates/reset.js b/templates/reset.js
+--- a/templates/reset.js
++++ b/templates/reset.js
+@@ -1,3 +1,4 @@
+-export function reset({name, url}) {
+-  return `${name}, reset your password at ${url}.`;
++import { translate } from '../catalog.js';
++export function reset(data, locale) {
++  return translate('reset', data, locale);
+ }
+diff --git a/templates/return.js b/templates/return.js
+--- a/templates/return.js
++++ b/templates/return.js
+@@ -1,3 +1,4 @@
+-export function returned({number, url}) {
+-  return `Start a return for order ${number}: ${url}`;
++import { translate } from '../catalog.js';
++export function returned(data, locale) {
++  return translate('return', data, locale);
+ }
+diff --git a/templates/shipped.js b/templates/shipped.js
+--- a/templates/shipped.js
++++ b/templates/shipped.js
+@@ -1,3 +1,4 @@
+-export function shipped({number, tracking}) {
+-  return `Order ${number} shipped. Tracking: ${tracking}.`;
++import { translate } from '../catalog.js';
++export function shipped(data, locale) {
++  return translate('shipped', data, locale);
+ }
+diff --git a/templates/verify.js b/templates/verify.js
+--- a/templates/verify.js
++++ b/templates/verify.js
+@@ -1,3 +1,4 @@
+-export function verify({name, url}) {
+-  return `Hi ${name}, verify your email: ${url}`;
++import { translate } from '../catalog.js';
++export function verify(data, locale) {
++  return translate('verify', data, locale);
+ }
+diff --git a/templates/welcome.js b/templates/welcome.js
+--- a/templates/welcome.js
++++ b/templates/welcome.js
+@@ -1,3 +1,4 @@
+-export function welcome({name, team}) {
+-  return `Welcome ${name} to ${team}.`;
++import { translate } from '../catalog.js';
++export function welcome(data, locale) {
++  return translate('welcome', data, locale);
+ }
+diff --git a/test/catalog-regression.test.js b/test/catalog-regression.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/catalog-regression.test.js
+@@ -0,0 +1,13 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { render, setMessage } from '../mail.js';
++
++test('catalog updates and fallback are observed after earlier renders', () => {
++  const data = {name:'A',team:'B'};
++  assert.equal(render('welcome', data, 'es'), 'Bienvenido A a B.');
++  assert.equal(render('welcome', data, 'it'), 'Welcome A to B.');
++  setMessage('it', 'welcome', '{name} / {name} / {team}');
++  assert.equal(render('welcome', data, 'it'), 'A / A / B');
++  setMessage('en', 'welcome', 'Hello {name}');
++  assert.equal(render('welcome', data, 'fr'), 'Hello A');
++});

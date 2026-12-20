@@ -1,0 +1,6 @@
+id = "schema-matrix"
+category = "data-repair"
+base = "node"
+test = "node --test"
+timeout_secs = 120
+summary = "Migrate regional message bundles to the new renderer contract"

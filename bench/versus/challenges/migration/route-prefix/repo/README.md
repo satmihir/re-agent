@@ -1,0 +1,5 @@
+# Dockline routing toolkit
+
+Dockline is the routing layer in a small warehouse console. It works offline and exposes `createRouter(config)` and `loadConfig(filename)` from `app.js`. A config has a `prefix` and an ordered `routes` array of `{name, path}`. Templates are absolute application paths; a `:name` segment is a parameter. The original deployment uses simple identifiers, e.g. `fixtures/site.json` and `router.url('item', {id: 'A12'})` → `/depot/items/A12`.
+
+The router can resolve a request target, return a transport-neutral handler result, create redirects, produce asset links, build previous/next pagination links, render breadcrumb data and serialize a route manifest. Values are plain strings and output is data, not HTML. `node cli.js fixtures/site.json manifest` prints JSON; `resolve`, `handle`, `url`, `asset`, `redirect`, `page` and `breadcrumbs` are available too. `url` and `redirect` take name, params JSON and optional query JSON; `page` takes name, params JSON, current page, total pages, optional query JSON. `breadcrumbs` takes a JSON array of `{label,name,params}`. Run `node --test` for the integration suite.

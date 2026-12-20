@@ -1,0 +1,6 @@
+id = "audit-envelopes"
+category = "refactor"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 300
+summary = "Move service desk audit events onto a structured sink API"

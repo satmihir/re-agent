@@ -1,0 +1,10 @@
+diff --git a/src/options.js b/src/options.js
+--- a/src/options.js
++++ b/src/options.js
+@@ -27,5 +27,5 @@ export function resolveOptions(args, env = process.env) {
+   if (page === undefined) throw new Error('expected one page number');
+   const envOffset = env.PAGE_OFFSET === undefined || env.PAGE_OFFSET === ''
+     ? undefined : parseOffset(env.PAGE_OFFSET, 'PAGE_OFFSET');
+-  return { page, offset: flagOffset || envOffset || DEFAULT_OFFSET };
++  return { page, offset: flagOffset ?? envOffset ?? DEFAULT_OFFSET };
+ }

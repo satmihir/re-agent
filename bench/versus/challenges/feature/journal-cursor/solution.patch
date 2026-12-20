@@ -1,0 +1,56 @@
+diff --git a/src/replay.rs b/src/replay.rs
+--- a/src/replay.rs
++++ b/src/replay.rs
+@@ -18,5 +18,21 @@ where
+     Ok(count)
+ }
+ 
++/// Replay entries strictly after a saved sequence, or all entries without one.
++pub fn replay_after<R, F>(reader: R, checkpoint: Option<u64>, mut apply: F) -> io::Result<usize>
++where
++    R: BufRead,
++    F: FnMut(&Entry),
++{
++    let mut count = 0;
++    replay(reader, |entry| {
++        if checkpoint.map_or(true, |n| entry.sequence > n) {
++            apply(entry);
++            count += 1;
++        }
++    })?;
++    Ok(count)
++}
++
+ #[cfg(test)]
+ mod tests {
+diff --git a/tests/replay_after.rs b/tests/replay_after.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/replay_after.rs
+@@ -0,0 +1,26 @@
++use journal_cursor::replay::{replay, replay_after};
++use std::io::{Cursor, ErrorKind};
++
++#[test]
++fn resumes_in_file_order_with_repeated_and_unordered_sequences() {
++    let input = "5\tone\n2\ttwo\n5\tthree\n9\tfour\n";
++    let mut delivered = Vec::new();
++    let count = replay_after(Cursor::new(input), Some(3), |entry| {
++        delivered.push((entry.sequence, entry.payload.clone()));
++    }).unwrap();
++    assert_eq!(count, 3);
++    assert_eq!(delivered, [(5, "one".into()), (5, "three".into()), (9, "four".into())]);
++    let mut all = Vec::new();
++    assert_eq!(replay_after(Cursor::new(input), None, |e| all.push(e.sequence)).unwrap(), 4);
++    let mut old = Vec::new();
++    assert_eq!(replay(Cursor::new(input), |e| old.push(e.sequence)).unwrap(), 4);
++    assert_eq!(all, old);
++}
++
++#[test]
++fn empty_max_and_invalid_skipped_records() {
++    assert_eq!(replay_after(Cursor::new(""), None, |_| {}).unwrap(), 0);
++    assert_eq!(replay_after(Cursor::new("1\tok\n"), Some(u64::MAX), |_| {}).unwrap(), 0);
++    let error = replay_after(Cursor::new("1\tok\n2\t\n"), Some(10), |_| {}).unwrap_err();
++    assert_eq!(error.kind(), ErrorKind::InvalidData);
++}

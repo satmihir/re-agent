@@ -1,0 +1,6 @@
+id = "catalog-keys"
+category = "migration"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 120
+summary = "Migrate catalog, stock and order references to tenant-qualified item keys"

@@ -1,0 +1,6 @@
+id = "parcel-zones"
+category = "migration"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 120
+summary = "Migrate parcel quotes from destination zones to explicit routes"

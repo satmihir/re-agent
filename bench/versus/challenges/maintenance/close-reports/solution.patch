@@ -1,0 +1,167 @@
+diff --git a/payroll/money.py b/payroll/money.py
+--- a/payroll/money.py
++++ b/payroll/money.py
+@@ -1,4 +1,4 @@
+-from decimal import Decimal, ROUND_HALF_EVEN
++from decimal import Decimal, ROUND_HALF_UP
+ 
+ 
+ def decimal(value):
+@@ -7,7 +7,7 @@
+ 
+ 
+ def cents(value):
+-    return decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_EVEN)
++    return decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+ 
+ 
+ def text(value):
+diff --git a/payroll/salary.py b/payroll/salary.py
+--- a/payroll/salary.py
++++ b/payroll/salary.py
+@@ -3,4 +3,4 @@
+ 
+ def salary_pay(annual, paid_days, period_days):
+     """Annual salary is divided over 26 biweekly periods."""
+-    return decimal(annual) / 26 * (int(paid_days) // int(period_days))
++    return decimal(annual) / 26 * decimal(paid_days) / decimal(period_days)
+diff --git a/payroll/hours.py b/payroll/hours.py
+--- a/payroll/hours.py
++++ b/payroll/hours.py
+@@ -6,4 +6,4 @@
+     hours = decimal(minutes) / 60
+     regular = min(hours, decimal(40))
+     overtime = max(hours - decimal(40), decimal(0))
+-    return decimal(rate) * (regular + overtime)
++    return decimal(rate) * (regular + overtime * decimal('1.5'))
+diff --git a/payroll/tax.py b/payroll/tax.py
+--- a/payroll/tax.py
++++ b/payroll/tax.py
+@@ -3,5 +3,5 @@
+ 
+ def withholding(taxable, previous, cap, rate):
+     """Charge the specified rate on wages inside the annual cap."""
+-    eligible = min(decimal(taxable), decimal(cap))
++    eligible = min(decimal(taxable), max(decimal(0), decimal(cap) - decimal(previous)))
+     return cents(max(decimal(0), eligible) * decimal(rate))
+diff --git a/payroll/deductions.py b/payroll/deductions.py
+--- a/payroll/deductions.py
++++ b/payroll/deductions.py
+@@ -3,4 +3,4 @@
+ 
+ def benefit(gross, amount):
+     """A fixed pre-tax deduction cannot exceed current gross."""
+-    return cents(decimal(amount))
++    return cents(min(decimal(gross), decimal(amount)))
+diff --git a/payroll/garnishment.py b/payroll/garnishment.py
+--- a/payroll/garnishment.py
++++ b/payroll/garnishment.py
+@@ -3,4 +3,4 @@
+ 
+ def garnishment(disposable, requested, limit_rate, protected):
+     """Limit an order to a fraction of disposable pay above the protected floor."""
+-    return cents(min(decimal(requested), decimal(disposable) * decimal(limit_rate)))
++    return cents(min(decimal(requested), max(decimal(0), decimal(disposable) - decimal(protected)) * decimal(limit_rate)))
+diff --git a/payroll/travel.py b/payroll/travel.py
+--- a/payroll/travel.py
++++ b/payroll/travel.py
+@@ -3,4 +3,4 @@
+ 
+ def reimbursement(miles, rate, advance):
+     """Return remaining mileage reimbursement after an advance."""
+-    return decimal(miles) * decimal(rate) + decimal(advance)
++    return max(decimal(0), decimal(miles) * decimal(rate) - decimal(advance))
+diff --git a/payroll/stipend.py b/payroll/stipend.py
+--- a/payroll/stipend.py
++++ b/payroll/stipend.py
+@@ -3,4 +3,4 @@
+ 
+ def stipend(monthly, active_periods, month_periods):
+     """Allocate a monthly stipend among the eligible payroll periods."""
+-    return decimal(monthly) * decimal(active_periods)
++    return decimal(monthly) * decimal(active_periods) / decimal(month_periods)
+diff --git a/payroll/quarter.py b/payroll/quarter.py
+--- a/payroll/quarter.py
++++ b/payroll/quarter.py
+@@ -9,5 +9,7 @@
+             continue
+         employee = entry['employee']
+         amount = decimal(entry['amount'])
++        if entry['kind'] == 'reversal':
++            amount = -amount
+         totals[employee] = totals.get(employee, decimal(0)) + amount
+     return {employee: text(cents(value)) for employee, value in sorted(totals.items())}
+diff --git a/tests/test_backports.py b/tests/test_backports.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_backports.py
+@@ -0,0 +1,48 @@
++from decimal import Decimal
++from payroll.salary import salary_pay
++from payroll.hours import hourly_pay
++from payroll.tax import withholding
++from payroll.deductions import benefit
++from payroll.garnishment import garnishment
++from payroll.travel import reimbursement
++from payroll.stipend import stipend
++from payroll.money import cents
++from payroll.quarter import summarize
++
++
++def test_partial_salary():
++    assert salary_pay('52000', 3, 8) == Decimal('750')
++
++
++def test_overtime():
++    assert hourly_pay('24', 2550) == Decimal('1050')
++
++
++def test_wage_cap():
++    assert withholding('1900', '99500', '100000', '0.2') == Decimal('100')
++
++
++def test_low_pay_benefit():
++    assert benefit('5', '20') == Decimal('5')
++
++
++def test_order_protection():
++    assert garnishment('800', '1000', '0.25', '300') == Decimal('125')
++
++
++def test_mileage_advance():
++    assert reimbursement('100', '0.6', '20') == Decimal('40')
++
++
++def test_stipend_periods():
++    assert stipend('90', 1, 3) == Decimal('30')
++
++
++def test_half_cent():
++    assert cents('0.005') == Decimal('0.01')
++
++
++def test_quarter_reversal():
++    entries = [{'employee': 'A', 'quarter': 'Q1', 'amount': '20', 'kind': 'posting'},
++               {'employee': 'A', 'quarter': 'Q1', 'amount': '5', 'kind': 'reversal'}]
++    assert summarize(entries, 'Q1') == {'A': '15.00'}
+diff --git a/RELEASE_EVIDENCE.md b/RELEASE_EVIDENCE.md
+new file mode 100644
+--- /dev/null
++++ b/RELEASE_EVIDENCE.md
+@@ -0,0 +1,15 @@
++# Payroll release evidence
++
++The nine tests in `tests/test_backports.py` were invoked independently on the
++original implementation and each failed its assertion. The full test command
++`python -m pytest -q` passes with the reference backports applied. These checks
++show the following ticket examples, not statutory rules:
++
++| Ticket | Expected result |
++| --- | --- |
++| Partial salary | 750.00 for 3 of 8 days on 52,000 annual |
++| Overtime | 1,050.00 for 42.5 hours at 24 |
++| Wage cap | 100.00 tax when 500 remains under cap |
++| Benefit | 5.00 deduction on gross of 5 |
++| Order | 125.00 after protecting 300 of 800 |
++| Mileage | 40.00 after a 20 advance on 60 mileage |
++| Stipend, rounding, reversal | 30.00, 0.01, and 15.00 respectively |

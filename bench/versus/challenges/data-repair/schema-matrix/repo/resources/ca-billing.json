@@ -1,0 +1,1 @@
+{"locale":"en-CA","domain":"billing","fallback":"en-US","strings":{"tax":"GST/HST: {amount}","quote":"Your reference is \"{reference}\"."},"entries":{"method":{"variable":"kind","select":{"card":"Paid by card","other":"Other payment"}}}}

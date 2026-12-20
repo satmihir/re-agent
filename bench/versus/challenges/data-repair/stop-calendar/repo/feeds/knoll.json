@@ -1,0 +1,13 @@
+{
+  "operator": "Knoll",
+  "routes": [
+    {"route": "K1", "service": "K_CORE", "time": "07:40", "description": "Hillcrest to Civic Center"},
+    {"route": "K1S", "service": "K_TERM", "time": "08:20", "description": "Hillcrest school extension"},
+    {"route": "K3", "service": "K_MARKET", "time": "10:45", "description": "Thursday and Saturday market"}
+  ],
+  "services": {
+    "K_CORE": {"start": "2026-09-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-24": 2, "2026-12-25": 2, "2027-01-01": 2}},
+    "K_TERM": {"start": "2026-09-01", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2}},
+    "K_MARKET": {"start": "2026-09-01", "end": "2027-03-31", "weekdays": [3,5], "exceptions": {"2026-12-24": 2}}
+  }
+}

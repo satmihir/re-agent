@@ -1,0 +1,150 @@
+supplier_sku,catalog_id,display_name,stock_bin
+BC-TRAY-OAK-S,B-100,"Oak serving tray, small",B01-06
+BC-TRAY-OAK-L,B-101,"Oak serving tray, large",B01-07
+BC-CNDL-sge-02,B-103,"Candle, sea glass, 2 pack",B02-09
+BC-TWL-NAV-S,B-105,"Towel ""Harbor"", navy, small",B03-06
+BC-TRAY-OAK-M,B-106,"Oak serving tray, medium",B01-08
+BC-TRAY-ASH-S,B-107,"Ash serving tray, small",B01-09
+BC-TRAY-ASH-M,B-108,"Ash serving tray, medium",B01-10
+BC-TRAY-ASH-L,B-109,"Ash serving tray, large",B01-11
+BC-TRAY-WLN-S,B-110,"Walnut serving tray, small",B01-12
+BC-TRAY-WLN-M,B-111,"Walnut serving tray, medium",B01-13
+BC-TRAY-WLN-L,B-112,"Walnut serving tray, large",B01-14
+BC-TRAY-BCH-S,B-113,"Beech serving tray, small",B01-15
+BC-TRAY-BCH-M,B-114,"Beech serving tray, medium",B01-16
+BC-TRAY-BCH-L,B-115,"Beech serving tray, large",B01-17
+BC-TRAY-TEK-S,B-116,"Teak serving tray, small",B01-18
+BC-TRAY-TEK-M,B-117,"Teak serving tray, medium",B01-19
+BC-TRAY-TEK-L,B-118,"Teak serving tray, large",B01-20
+BC-CNDL-SGE-01,B-119,"Candle, sage, single",B02-01
+BC-CNDL-SGE-02,B-102,"Candle, sage, 2 pack",B02-08
+BC-CNDL-SGE-04,B-120,"Candle, sage, 4 pack",B02-02
+BC-CNDL-LAV-01,B-121,"Candle, lavender, single",B02-03
+BC-CNDL-LAV-02,B-122,"Candle, lavender, 2 pack",B02-04
+BC-CNDL-LAV-04,B-123,"Candle, lavender, 4 pack",B02-05
+BC-CNDL-PIN-01,B-124,"Candle, pine, single",B02-06
+BC-CNDL-PIN-02,B-125,"Candle, pine, 2 pack",B02-07
+BC-CNDL-PIN-04,B-126,"Candle, pine, 4 pack",B02-10
+BC-CNDL-VAN-01,B-127,"Candle, vanilla, single",B02-11
+BC-CNDL-VAN-02,B-128,"Candle, vanilla, 2 pack",B02-12
+BC-CNDL-VAN-04,B-129,"Candle, vanilla, 4 pack",B02-13
+BC-CNDL-TEA-01,B-130,"Candle, tea leaf, single",B02-14
+BC-CNDL-TEA-02,B-131,"Candle, tea leaf, 2 pack",B02-15
+BC-CNDL-TEA-04,B-132,"Candle, tea leaf, 4 pack",B02-16
+BC-CNDL-FIG-01,B-133,"Candle, fig, single",B02-17
+BC-CNDL-FIG-02,B-134,"Candle, fig, 2 pack",B02-18
+BC-CNDL-FIG-04,B-135,"Candle, fig, 4 pack",B02-19
+BC-CNDL-CED-01,B-136,"Candle, cedar, single",B02-20
+BC-CNDL-CED-02,B-137,"Candle, cedar, 2 pack",B02-21
+BC-CNDL-CED-04,B-138,"Candle, cedar, 4 pack",B02-22
+BC-TWL-NAV-M,B-139,"Towel ""Harbor"", navy, medium",B03-01
+BC-TWL-NAV-L,B-104,"Towel ""Harbor"", navy, large",B03-05
+BC-TWL-WHT-S,B-140,"Towel, white, small",B03-02
+BC-TWL-WHT-M,B-141,"Towel, white, medium",B03-03
+BC-TWL-WHT-L,B-142,"Towel, white, large",B03-04
+BC-TWL-GRY-S,B-143,"Towel, grey, small",B03-07
+BC-TWL-GRY-M,B-144,"Towel, grey, medium",B03-08
+BC-TWL-GRY-L,B-145,"Towel, grey, large",B03-09
+BC-TWL-TEA-S,B-146,"Towel, teal, small",B03-10
+BC-TWL-TEA-M,B-147,"Towel, teal, medium",B03-11
+BC-TWL-TEA-L,B-148,"Towel, teal, large",B03-12
+BC-TWL-SND-S,B-149,"Towel, sand, small",B03-13
+BC-TWL-SND-M,B-150,"Towel, sand, medium",B03-14
+BC-TWL-SND-L,B-151,"Towel, sand, large",B03-15
+BC-TWL-ROS-S,B-152,"Towel, rose, small",B03-16
+BC-TWL-ROS-M,B-153,"Towel, rose, medium",B03-17
+BC-TWL-ROS-L,B-154,"Towel, rose, large",B03-18
+BC-TWL-OLV-S,B-155,"Towel, olive, small",B03-19
+BC-TWL-OLV-M,B-156,"Towel, olive, medium",B03-20
+BC-TWL-OLV-L,B-157,"Towel, olive, large",B03-21
+BC-BASK-RND-S,B-158,"Basket, round, small",B04-01
+BC-BASK-RND-M,B-159,"Basket, round, medium",B04-02
+BC-BASK-RND-L,B-160,"Basket, round, large",B04-03
+BC-BASK-OVL-S,B-161,"Basket, oval, small",B04-04
+BC-BASK-OVL-M,B-162,"Basket, oval, medium",B04-05
+BC-BASK-OVL-L,B-163,"Basket, oval, large",B04-06
+BC-BASK-SQR-S,B-164,"Basket, square, small",B04-07
+BC-BASK-SQR-M,B-165,"Basket, square, medium",B04-08
+BC-BASK-SQR-L,B-166,"Basket, square, large",B04-09
+BC-BASK-REC-S,B-167,"Basket, rectangular, small",B04-10
+BC-BASK-REC-M,B-168,"Basket, rectangular, medium",B04-11
+BC-BASK-REC-L,B-169,"Basket, rectangular, large",B04-12
+BC-SOAP-LEM-01,B-170,"Soap, lemon, single",B05-01
+BC-SOAP-LEM-03,B-171,"Soap, lemon, 3 pack",B05-02
+BC-SOAP-LEM-06,B-172,"Soap, lemon, 6 pack",B05-03
+BC-SOAP-OAT-01,B-173,"Soap, oatmeal, single",B05-04
+BC-SOAP-OAT-03,B-174,"Soap, oatmeal, 3 pack",B05-05
+BC-SOAP-OAT-06,B-175,"Soap, oatmeal, 6 pack",B05-06
+BC-SOAP-ROSE-01,B-176,"Soap, rose, single",B05-07
+BC-SOAP-ROSE-03,B-177,"Soap, rose, 3 pack",B05-08
+BC-SOAP-ROSE-06,B-178,"Soap, rose, 6 pack",B05-09
+BC-SOAP-MNT-01,B-179,"Soap, mint, single",B05-10
+BC-SOAP-MNT-03,B-180,"Soap, mint, 3 pack",B05-11
+BC-SOAP-MNT-06,B-181,"Soap, mint, 6 pack",B05-12
+BC-SOAP-HNY-01,B-182,"Soap, honey, single",B05-13
+BC-SOAP-HNY-03,B-183,"Soap, honey, 3 pack",B05-14
+BC-SOAP-HNY-06,B-184,"Soap, honey, 6 pack",B05-15
+BC-BOARD-OAK-S,B-185,"Cutting board, oak, small",B06-01
+BC-BOARD-OAK-M,B-186,"Cutting board, oak, medium",B06-02
+BC-BOARD-OAK-L,B-187,"Cutting board, oak, large",B06-03
+BC-BOARD-ASH-S,B-188,"Cutting board, ash, small",B06-04
+BC-BOARD-ASH-M,B-189,"Cutting board, ash, medium",B06-05
+BC-BOARD-ASH-L,B-190,"Cutting board, ash, large",B06-06
+BC-BOARD-WLN-S,B-191,"Cutting board, walnut, small",B06-07
+BC-BOARD-WLN-M,B-192,"Cutting board, walnut, medium",B06-08
+BC-BOARD-WLN-L,B-193,"Cutting board, walnut, large",B06-09
+BC-BOARD-BCH-S,B-194,"Cutting board, beech, small",B06-10
+BC-BOARD-BCH-M,B-195,"Cutting board, beech, medium",B06-11
+BC-BOARD-BCH-L,B-196,"Cutting board, beech, large",B06-12
+BC-BOARD-TEK-S,B-197,"Cutting board, teak, small",B06-13
+BC-BOARD-TEK-M,B-198,"Cutting board, teak, medium",B06-14
+BC-BOARD-TEK-L,B-199,"Cutting board, teak, large",B06-15
+BC-VASE-CLR-S,B-200,"Vase, clear, small",B07-01
+BC-VASE-CLR-M,B-201,"Vase, clear, medium",B07-02
+BC-VASE-CLR-L,B-202,"Vase, clear, large",B07-03
+BC-VASE-BLU-S,B-203,"Vase, blue, small",B07-04
+BC-VASE-BLU-M,B-204,"Vase, blue, medium",B07-05
+BC-VASE-BLU-L,B-205,"Vase, blue, large",B07-06
+BC-VASE-GRN-S,B-206,"Vase, green, small",B07-07
+BC-VASE-GRN-M,B-207,"Vase, green, medium",B07-08
+BC-VASE-GRN-L,B-208,"Vase, green, large",B07-09
+BC-VASE-AMB-S,B-209,"Vase, amber, small",B07-10
+BC-VASE-AMB-M,B-210,"Vase, amber, medium",B07-11
+BC-VASE-AMB-L,B-211,"Vase, amber, large",B07-12
+BC-RUG-NAT-S,B-212,"Rug, natural, small",B08-01
+BC-RUG-NAT-M,B-213,"Rug, natural, medium",B08-02
+BC-RUG-NAT-L,B-214,"Rug, natural, large",B08-03
+BC-RUG-NAV-S,B-215,"Rug, navy, small",B08-04
+BC-RUG-NAV-M,B-216,"Rug, navy, medium",B08-05
+BC-RUG-NAV-L,B-217,"Rug, navy, large",B08-06
+BC-RUG-GRY-S,B-218,"Rug, grey, small",B08-07
+BC-RUG-GRY-M,B-219,"Rug, grey, medium",B08-08
+BC-RUG-GRY-L,B-220,"Rug, grey, large",B08-09
+BC-RUG-RST-S,B-221,"Rug, rust, small",B08-10
+BC-RUG-RST-M,B-222,"Rug, rust, medium",B08-11
+BC-RUG-RST-L,B-223,"Rug, rust, large",B08-12
+BC-RUG-OLV-S,B-224,"Rug, olive, small",B08-13
+BC-RUG-OLV-M,B-225,"Rug, olive, medium",B08-14
+BC-RUG-OLV-L,B-226,"Rug, olive, large",B08-15
+BC-FRAME-OAK-4,B-227,"Frame, oak, 4 in",B09-01
+BC-FRAME-OAK-6,B-228,"Frame, oak, 6 in",B09-02
+BC-FRAME-OAK-8,B-229,"Frame, oak, 8 in",B09-03
+BC-FRAME-WLN-4,B-230,"Frame, walnut, 4 in",B09-04
+BC-FRAME-WLN-6,B-231,"Frame, walnut, 6 in",B09-05
+BC-FRAME-WLN-8,B-232,"Frame, walnut, 8 in",B09-06
+BC-FRAME-BLK-4,B-233,"Frame, black, 4 in",B09-07
+BC-FRAME-BLK-6,B-234,"Frame, black, 6 in",B09-08
+BC-FRAME-BLK-8,B-235,"Frame, black, 8 in",B09-09
+BC-FRAME-WHT-4,B-236,"Frame, white, 4 in",B09-10
+BC-FRAME-WHT-6,B-237,"Frame, white, 6 in",B09-11
+BC-FRAME-WHT-8,B-238,"Frame, white, 8 in",B09-12
+BC-PILLOW-NAV-S,B-239,"Pillow, navy, small",B10-01
+BC-PILLOW-NAV-L,B-240,"Pillow, navy, large",B10-02
+BC-PILLOW-CRM-S,B-241,"Pillow, cream, small",B10-03
+BC-PILLOW-CRM-L,B-242,"Pillow, cream, large",B10-04
+BC-PILLOW-GRY-S,B-243,"Pillow, grey, small",B10-05
+BC-PILLOW-GRY-L,B-244,"Pillow, grey, large",B10-06
+BC-PILLOW-ROS-S,B-245,"Pillow, rose, small",B10-07
+BC-PILLOW-ROS-L,B-246,"Pillow, rose, large",B10-08
+BC-PILLOW-OLV-S,B-247,"Pillow, olive, small",B10-09
+BC-PILLOW-OLV-L,B-248,"Pillow, olive, large",B10-10

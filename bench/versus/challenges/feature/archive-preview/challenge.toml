@@ -1,0 +1,6 @@
+id = "archive-preview"
+category = "feature"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 120
+summary = "Preview a snapshot inventory without writing the archive"

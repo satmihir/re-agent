@@ -1,0 +1,6 @@
+id = "card-stream"
+category = "compat"
+base = "python"
+test = "python -m unittest discover -s tests -v"
+timeout_secs = 300
+summary = "Streaming contact interchange and incremental sync compatibility"

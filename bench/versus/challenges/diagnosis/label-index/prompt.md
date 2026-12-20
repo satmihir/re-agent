@@ -1,0 +1,1 @@
+Our content team reports that search sometimes returns an article for a label it no longer has, after the article's labels are edited or it is deleted. The existing regression in the test suite shows an example. Please investigate and fix the inconsistency and run the suite.

@@ -1,0 +1,5 @@
+Our dispatch team needs to open manifest exports in spreadsheets. Please add CSV output alongside the existing JSON format, in both the library and the CLI.
+
+Use `renderManifest(records, {format: 'csv'})` for the library and `node cli.js manifest.json --format csv` for the CLI. The CSV columns, in order, are `id`, `destination`, and `packages`, with that header even for an empty manifest. Preserve record order. Each field is the string form of its value; a missing or null field is empty. Separate fields with commas and records with LF, including one final LF. A field containing a comma, double quote, CR or LF must be surrounded by double quotes, with each double quote inside doubled. For example, destination `Dock "A", east` becomes `"Dock ""A"", east"`.
+
+Keep the default JSON output and existing invocation working exactly as before; `--format json` should also select it. Reject unsupported formats and a missing format value with a nonzero CLI exit, a useful message on stderr, and no output on stdout. The library should throw for an unsupported format. Please add regression coverage for this and run the tests.

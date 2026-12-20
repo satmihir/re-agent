@@ -1,0 +1,13 @@
+{
+  "operator": "Alder",
+  "routes": [
+    {"route": "A1", "service": "A_WORK", "time": "07:15", "description": "Alder Station to North Market"},
+    {"route": "A1S", "service": "A_SCHOOL", "time": "08:05", "description": "North Market school days"},
+    {"route": "A6", "service": "A_WEEKEND", "time": "10:20", "description": "Museum and gardens"}
+  ],
+  "services": {
+    "A_WORK": {"start": "2026-09-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2, "2026-12-24": 2, "2027-02-15": 2}},
+    "A_SCHOOL": {"start": "2026-09-02", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2, "2026-11-27": 2}},
+    "A_WEEKEND": {"start": "2026-09-01", "end": "2027-03-31", "weekdays": [5,6], "exceptions": {"2027-01-01": 1}}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "region": "Cobalt",
+  "service": "cobalt-depot",
+  "notes": "Depot distribution; certain coastal postcode areas are outside the route.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":15000, "max_length_mm":900, "excluded_goods":["live-animals","aerosols"], "blocked_prefixes":["C1","C9"], "allowed_prefixes":[]}
+  ]
+}

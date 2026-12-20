@@ -1,0 +1,1 @@
+{"locale":"en-CA","domain":"inventory","fallback":"en-US","groups":{"stock":{"store":"In store: {count}","online":"Online: {count}"}},"entries":{"delivery":{"variable":"method","select":{"pickup":"Pickup available","other":"Shipping available"}}}}

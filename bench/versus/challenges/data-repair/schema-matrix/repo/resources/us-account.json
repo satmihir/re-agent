@@ -1,0 +1,1 @@
+{"locale":"en-US","domain":"account","strings":{"welcome":"Welcome, {name}!","signedOut":"You are signed out."},"entries":{"sessions":{"variable":"count","plural":{"one":"{count} active session","other":"{count} active sessions"}}}}

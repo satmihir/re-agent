@@ -1,0 +1,1 @@
+Our finance team has found that the offline ledger report sometimes doesn't agree with the source transaction totals when an account appears in more than one export partition. Please investigate and fix the inconsistency, and run the existing test suite. The repository has notes on the export and reconciliation process.

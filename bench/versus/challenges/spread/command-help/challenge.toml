@@ -1,0 +1,6 @@
+id = "command-help"
+category = "spread"
+base = "node"
+test = "node --test"
+timeout_secs = 240
+summary = "Expose typed command help for an offline text plugin dispatcher"

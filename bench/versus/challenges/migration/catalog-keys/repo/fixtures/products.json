@@ -1,0 +1,4 @@
+[
+  {"id":"pen", "name":"Blue pen", "price_cents":125, "stock":8},
+  {"id":"pad", "name":"Grid pad", "price_cents":450, "stock":5}
+]

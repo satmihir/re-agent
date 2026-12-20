@@ -1,0 +1,655 @@
+{
+ "name": "20261220-gpt-6.1-sol-medium-4b1e918",
+ "created": "2026-12-20T18:57:46Z",
+ "model": "gpt-6.1-sol",
+ "effort": "medium",
+ "repeat": 2,
+ "challenges": 39,
+ "suite_sha": "4e0d367af763f712",
+ "builds": {
+  "reagent": "re:agent 4b1e918",
+  "codex": "codex 0.179.0"
+ },
+ "sources": {
+  "reagent": "20261220-gpt-6.1-sol-medium-4b1e918",
+  "codex": "20261219-gpt-6.1-sol-medium-988af7c-codex0.179.0"
+ },
+ "sides": {
+  "reagent": {
+   "runs": 78,
+   "solved": 78,
+   "usd": 6.0863,
+   "usd_per_solve": 0.078,
+   "usd_per_run": 0.078,
+   "requests_per_run": 10.4,
+   "wall_mean": 97.4,
+   "wall_median": 72.7,
+   "input_per_run": 136230,
+   "cached_per_run": 123129,
+   "output_per_run": 3952,
+   "void": 0
+  },
+  "codex": {
+   "runs": 78,
+   "solved": 78,
+   "usd": 6.7215,
+   "usd_per_solve": 0.0862,
+   "usd_per_run": 0.0862,
+   "requests_per_run": 8.1,
+   "wall_mean": 118.1,
+   "wall_median": 86.7,
+   "input_per_run": 132174,
+   "cached_per_run": 117166,
+   "output_per_run": 4444,
+   "void": 0
+  }
+ },
+ "notes": [
+  "Made by hand before bench existed and brought in afterwards; its costs are in the ledger of the proxy on port 8787.",
+  "Only re:agent ran; batch-receipts had the fixed spec."
+ ],
+ "suites_differ": true,
+ "per_challenge": [
+  {
+   "id": "atlas-build",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2666,
+    "wall": 359.4
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2795,
+    "wall": 371.9
+   }
+  },
+  {
+   "id": "card-stream",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1213,
+    "wall": 154.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1706,
+    "wall": 197.5
+   }
+  },
+  {
+   "id": "formula-engine",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1153,
+    "wall": 149.4
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1458,
+    "wall": 176.7
+   }
+  },
+  {
+   "id": "rate-bands",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0464,
+    "wall": 46.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0516,
+    "wall": 43.9
+   }
+  },
+  {
+   "id": "region-rules",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0425,
+    "wall": 51.0
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0561,
+    "wall": 59.0
+   }
+  },
+  {
+   "id": "schema-matrix",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0891,
+    "wall": 123.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0743,
+    "wall": 105.2
+   }
+  },
+  {
+   "id": "sku-remap",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0455,
+    "wall": 33.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0407,
+    "wall": 43.0
+   }
+  },
+  {
+   "id": "stop-calendar",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0482,
+    "wall": 53.0
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0433,
+    "wall": 59.5
+   }
+  },
+  {
+   "id": "cache-alias",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0225,
+    "wall": 31.4
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.033,
+    "wall": 44.4
+   }
+  },
+  {
+   "id": "casebook-queries",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1051,
+    "wall": 134.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1224,
+    "wall": 143.2
+   }
+  },
+  {
+   "id": "batch-convert",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0237,
+    "wall": 31.6
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0294,
+    "wall": 45.3
+   }
+  },
+  {
+   "id": "dispatch-limit",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0545,
+    "wall": 72.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0687,
+    "wall": 89.7
+   }
+  },
+  {
+   "id": "event-expiry",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0302,
+    "wall": 34.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0378,
+    "wall": 54.2
+   }
+  },
+  {
+   "id": "invoice-drift",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0252,
+    "wall": 32.8
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0241,
+    "wall": 43.3
+   }
+  },
+  {
+   "id": "label-index",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.022,
+    "wall": 24.9
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0368,
+    "wall": 37.8
+   }
+  },
+  {
+   "id": "ledger-rollup",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0214,
+    "wall": 29.4
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0328,
+    "wall": 52.1
+   }
+  },
+  {
+   "id": "node-duration",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.015,
+    "wall": 13.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0113,
+    "wall": 24.6
+   }
+  },
+  {
+   "id": "rust-rescale",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0157,
+    "wall": 22.9
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0258,
+    "wall": 35.5
+   }
+  },
+  {
+   "id": "archive-preview",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0358,
+    "wall": 53.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0594,
+    "wall": 91.2
+   }
+  },
+  {
+   "id": "journal-cursor",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0248,
+    "wall": 35.8
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0413,
+    "wall": 65.1
+   }
+  },
+  {
+   "id": "table-export",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0303,
+    "wall": 42.8
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.032,
+    "wall": 56.2
+   }
+  },
+  {
+   "id": "note-indent",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0147,
+    "wall": 19.4
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0164,
+    "wall": 32.8
+   }
+  },
+  {
+   "id": "page-origin",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0181,
+    "wall": 17.1
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0137,
+    "wall": 27.0
+   }
+  },
+  {
+   "id": "promo-range",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0182,
+    "wall": 20.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0137,
+    "wall": 28.2
+   }
+  },
+  {
+   "id": "close-reports",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1424,
+    "wall": 171.3
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1637,
+    "wall": 192.9
+   }
+  },
+  {
+   "id": "vendor-formats",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1461,
+    "wall": 156.1
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1477,
+    "wall": 180.7
+   }
+  },
+  {
+   "id": "batch-receipts",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1845,
+    "wall": 250.0
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.188,
+    "wall": 271.3
+   }
+  },
+  {
+   "id": "catalog-keys",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1182,
+    "wall": 154.6
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1373,
+    "wall": 373.6
+   }
+  },
+  {
+   "id": "parcel-zones",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.062,
+    "wall": 88.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0649,
+    "wall": 102.9
+   }
+  },
+  {
+   "id": "route-prefix",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.124,
+    "wall": 173.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1018,
+    "wall": 147.9
+   }
+  },
+  {
+   "id": "schedule-window",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.101,
+    "wall": 148.8
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.106,
+    "wall": 164.4
+   }
+  },
+  {
+   "id": "audit-envelopes",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0633,
+    "wall": 85.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0572,
+    "wall": 79.1
+   }
+  },
+  {
+   "id": "mail-catalog",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0759,
+    "wall": 102.3
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0642,
+    "wall": 95.0
+   }
+  },
+  {
+   "id": "billing-hotfixes",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1891,
+    "wall": 200.6
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2088,
+    "wall": 234.5
+   }
+  },
+  {
+   "id": "board-regressions",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2166,
+    "wall": 233.3
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2295,
+    "wall": 271.7
+   }
+  },
+  {
+   "id": "snapshot-repairs",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1395,
+    "wall": 151.1
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.163,
+    "wall": 195.7
+   }
+  },
+  {
+   "id": "command-help",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0755,
+    "wall": 93.3
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0848,
+    "wall": 114.3
+   }
+  },
+  {
+   "id": "render-plugins",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0483,
+    "wall": 61.0
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0457,
+    "wall": 65.2
+   }
+  },
+  {
+   "id": "stock-counts",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1046,
+    "wall": 141.6
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1376,
+    "wall": 190.1
+   }
+  }
+ ],
+ "compared": 39,
+ "cheaper_on": 28,
+ "faster_on": 34,
+ "cost_ratio": [
+  0.9055,
+  0.8695,
+  0.9434
+ ],
+ "time_ratio": [
+  0.8245,
+  0.7559,
+  0.8844
+ ],
+ "unsolved": [],
+ "void": [],
+ "complete": true
+}

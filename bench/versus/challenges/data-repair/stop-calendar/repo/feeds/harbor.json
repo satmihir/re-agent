@@ -1,0 +1,13 @@
+{
+  "operator": "Harbor",
+  "routes": [
+    {"route": "H2", "service": "H_PORT", "time": "05:30", "description": "Harbor workers' loop"},
+    {"route": "H10", "service": "H_FERRY", "time": "09:20", "description": "Pier and ferry terminal"},
+    {"route": "H2N", "service": "H_NIGHT", "time": "23:10", "description": "Night port connection"}
+  ],
+  "services": {
+    "H_PORT": {"start": "2026-10-01", "end": "2027-05-01", "weekdays": [0,1,2,3,4,5], "exceptions": {"2026-12-25": 2, "2026-12-26": 1, "2027-01-01": 2}},
+    "H_FERRY": {"start": "2026-10-01", "end": "2027-05-01", "weekdays": [5,6], "exceptions": {"2026-12-26": 1}},
+    "H_NIGHT": {"start": "2026-10-01", "end": "2027-05-01", "weekdays": [4,5], "exceptions": {"2026-12-25": 2}}
+  }
+}

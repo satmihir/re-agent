@@ -1,0 +1,6 @@
+id = "schedule-window"
+category = "migration"
+base = "python"
+test = "python -m unittest discover -s tests -v"
+timeout_secs = 120
+summary = "Migrate a weekly service scheduler to multiple overnight windows and exclusions"

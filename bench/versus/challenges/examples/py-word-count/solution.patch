@@ -1,0 +1,13 @@
+diff --git a/textstats/__init__.py b/textstats/__init__.py
+index 121abb7..1275a4f 100644
+--- a/textstats/__init__.py
++++ b/textstats/__init__.py
+@@ -3,7 +3,7 @@
+ 
+ def word_count(text):
+     """The number of words in text, separated by whitespace."""
+-    return len(text.split(" "))
++    return len(text.split())
+ 
+ 
+ def average_word_length(text):

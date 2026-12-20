@@ -1,0 +1,8 @@
+{
+  "region": "Briar",
+  "service": "briar-road",
+  "notes": "Rural route; dangerous and temperature-controlled consignments excluded.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":25000, "max_length_mm":1000, "excluded_goods":["perfume","explosives","frozen"], "blocked_prefixes":["B70","B71"], "allowed_prefixes":[]}
+  ]
+}

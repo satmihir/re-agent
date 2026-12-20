@@ -1,0 +1,6 @@
+id = "journal-cursor"
+category = "feature"
+base = "rust"
+test = "cargo test --offline -q"
+timeout_secs = 300
+summary = "Resume a journal replay after a checkpoint sequence"

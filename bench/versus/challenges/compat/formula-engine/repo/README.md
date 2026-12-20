@@ -1,0 +1,26 @@
+# Ledger sheet
+
+Ledger sheet is a small in-memory single-sheet calculator. `Workbook.set(address, value)` accepts a Python number, text, or a formula beginning `=`; `get(address)` returns the calculated number, text, boolean, or an error string. `copy(source, destination)` copies a literal or shifts the references in a formula, like filling a spreadsheet. Addresses are case-insensitive, column letters A..ZZ and positive rows 1..9999. Empty cells evaluate to zero. Use `python -m sheet.cli FILE` to evaluate a JSON object mapping addresses to values; the output is a JSON object mapping the same addresses to results.
+
+## Formula v2 contract
+
+Whitespace outside strings is ignored. Numbers are decimal integers or decimals; double-quoted strings escape a quote as `""`. Cell references are A1-style with optional `$` before column and/or row. References with no `$` shift in that dimension when copied; fixed dimensions stay fixed. A copy shifting a reference outside the address bounds raises `ValueError` and leaves the destination unchanged. Copying or filling a formula tokenizes its source to identify references; an invalid token in that formula raises `ValueError` without publishing the copy or fill. A formula with valid tokens but invalid grammar can be copied and still evaluates to `#PARSE!`. References inside strings are never shifted. A range `A1:B3` includes the rectangular endpoints in row-major order, regardless of endpoint order; it is an argument to functions, not a scalar. Both endpoints shift independently on copy.
+
+Parentheses, unary `+`/`-`, `*`/`/`, `+`/`-`, and comparisons `=`, `<>`, `<`, `<=`, `>` and `>=` are supported, in that precedence order. Arithmetic operators are left-associative; comparisons compare two scalar values and may not be chained. Arithmetic accepts numbers, including booleans, but not text. Equality works on scalar values; ordered comparisons require two numbers or two strings. Division by zero yields `#DIV/0!`.
+
+Function names are case-insensitive. `SUM`, `MIN`, and `MAX` take one or more scalar or range arguments, evaluated left to right; they require numbers. `IF(condition, yes, no)` takes exactly three scalar arguments, evaluates the condition and only the selected branch, and uses Python truthiness. Unknown functions return `#NAME?`; syntax errors return `#PARSE!`; invalid types or arity return `#VALUE!`; references to formulas in a cycle return `#CYCLE!` and that error propagates to dependents. Errors are propagated left to right before applying an operation. Error strings produced by the engine propagate as errors; literal strings equal to an error code are also treated as errors. `set` invalidates previous calculations, including transitive and range dependents. The CLI exits nonzero on malformed input, but formula errors are values and do not fail the CLI.
+
+## Editing sessions
+
+For importing a group of changes atomically, `Workbook.apply_batch(edits)` accepts a list of operation objects. Each operation is processed in order, so later operations see earlier operations in that batch. An invalid operation, malformed address, invalid cell value, or translated reference outside the sheet raises `ValueError` and leaves every cell and undo/redo history unchanged; setting a syntactically invalid formula stores it and reports `#PARSE!` when calculated; copying or filling it follows the tokenization rule above. Valid operations, with exactly the keys shown, are:
+
+* `{'op':'set', 'cell':'A1', 'value': 4}` stores a value as `set` does.
+* `{'op':'clear', 'region':'A1:B3'}` removes every stored cell in the inclusive rectangle (a single address is also a region); a removed cell evaluates to zero.
+* `{'op':'copy', 'source':'A1', 'destination':'B2'}` behaves like `copy`, including writing zero when the source is empty.
+* `{'op':'fill', 'source':'A1:B2', 'destination':'C1:F4'}` tiles a rectangular source pattern across the destination, starting at its top left. Either endpoint order is allowed. Each formula moves from its actual source location to its target, honoring `$`. An absent source cell clears the corresponding target. All source cells are snapshotted before a fill, so overlapping regions do not cascade.
+
+A batch that changes cells creates exactly one undo point; empty or unchanged batches create none and do not discard redo. `undo()` and `redo()` return `True` if a state was restored, `False` otherwise, and invalidate cached calculations. A new changed batch after undo discards redo. Direct `set` or `copy` clears both histories; a failed batch does not. Snapshot contents include raw formulas and absence, not just calculated values.
+
+`python -m sheet.cli --session FILE` accepts an object with exactly `cells` (initial address-to-value object), `commands` (list), and `read` (list of addresses). Commands are `{'op':'batch', 'edits':[...]}`, `{'op':'undo'}`, or `{'op':'redo'}`. The JSON output is `{'values': {address: result, ...}, 'outcomes': [...]}`, with one boolean outcome per command (successful batches yield true even when unchanged). Invalid input or edits exit nonzero with a message on stderr and no stdout. The original one-file JSON CLI remains unchanged.
+
+Run the conformance suite with `python -m unittest discover -s tests` (offline, standard library only).

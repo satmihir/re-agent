@@ -1,0 +1,8 @@
+{
+  "region": "Delta",
+  "service": "delta-line",
+  "notes": "Small parcel sortation; avoid oversize items and pressurized containers.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":18000, "max_length_mm":1200, "excluded_goods":["aerosols"], "blocked_prefixes":["D8"], "allowed_prefixes":[]}
+  ]
+}

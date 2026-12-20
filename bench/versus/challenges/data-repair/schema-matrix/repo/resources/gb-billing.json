@@ -1,0 +1,1 @@
+{"locale":"en-GB","domain":"billing","fallback":"en-US","groups":{"tax":{"label":"VAT included","detail":"VAT: {amount}"}},"entries":{"paid":{"text":"Payment received: {amount}."}}}

@@ -1,0 +1,6 @@
+id = "stop-calendar"
+category = "data-repair"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 180
+summary = "Apply holiday service corrections across independent transit feeds"

@@ -1,0 +1,1 @@
+{"locale":"en-US","domain":"billing","strings":{"paid":"Payment of {amount} received.","refund":"Refund sent to {card}."},"entries":{"invoices":{"variable":"count","plural":{"one":"{count} invoice due","other":"{count} invoices due"}}}}

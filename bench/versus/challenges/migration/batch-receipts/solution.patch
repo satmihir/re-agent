@@ -1,0 +1,465 @@
+diff --git a/receipts/__main__.py b/receipts/__main__.py
+--- a/receipts/__main__.py
++++ b/receipts/__main__.py
+@@ -15,7 +15,8 @@ def main():
+     parser.add_argument('--output-format', choices=['csv', 'json'], required=True)
+     args = parser.parse_args()
+     service = Service.load(Path(args.state).read_text(encoding='utf-8'))
+-    text = Path(args.input).read_text(encoding='utf-8')
++    with Path(args.input).open(encoding='utf-8', newline='') as source:
++        text = source.read()
+     rows = (csvio.read if args.input_format == 'csv' else jsonio.read)(text)
+     result = service.ingest(rows)
+     Path(args.state).write_text(service.dump(), encoding='utf-8')
+diff --git a/receipts/batch.py b/receipts/batch.py
+index c2d3a25..77827fa 100644
+--- a/receipts/batch.py
++++ b/receipts/batch.py
+@@ -1,16 +1,32 @@
+-"""Legacy all-or-nothing import transaction."""
+-from . import charge, journal, receipt, schema
++"""Process each input row as an independent, replayable transaction."""
++from copy import deepcopy
++from . import charge, diagnostics, journal, receipt, replay, schema
++from .identity import invoice_hint, valid_id
+ 
+ 
+ def import_rows(state, rows):
+-    candidate = state.clone()
+-    posted = []
++    if not isinstance(rows, list):
++        raise ValueError('expected list of records')
++    outcomes = []
+     for row in rows:
+-        data = schema.parse(row)
+-        posted.append(charge.post(candidate, data))
+-    summary = receipt.summary(posted)
+-    journal.append(candidate.events, summary)
+-    state.customers = candidate.customers
+-    state.invoices = candidate.invoices
+-    state.events = candidate.events
+-    return summary
++        key = row.get('key') if isinstance(row, dict) else None
++        invoice = invoice_hint(row)
++        if not valid_id(key):
++            outcomes.append(receipt.rejected('', invoice, 'invalid_key'))
++            continue
++        prior = replay.lookup(state.receipts, key, row, invoice)
++        if prior is not None:
++            outcomes.append(prior)
++            continue
++        try:
++            data = schema.parse(row)
++            candidate = state.clone()
++            amounts = charge.post(candidate, data)
++            result = receipt.accepted(key, data['invoice'], amounts)
++            state.commit_financials(candidate)
++        except ValueError as error:
++            result = receipt.rejected(key, invoice, diagnostics.code_for(error))
++        replay.remember(state.receipts, key, row, result)
++        journal.append(state.events, result)
++        outcomes.append(deepcopy(result))
++    return outcomes
+diff --git a/receipts/csvio.py b/receipts/csvio.py
+index d4f8605..96b7f33 100644
+--- a/receipts/csvio.py
++++ b/receipts/csvio.py
+@@ -1,4 +1,4 @@
+-"""Read files produced by the invoice desk's CSV export."""
++"""Read CSV while preserving the exact source field values."""
+ import csv
+ import io
+ from .schema import FIELDS
+@@ -6,14 +6,14 @@ from .schema import FIELDS
+ 
+ def read(text):
+     reader = csv.DictReader(io.StringIO(text, newline=''), strict=True)
+-    if reader.fieldnames != list(FIELDS):
+-        raise ValueError('invalid CSV header')
+-    rows = []
+     try:
++        if reader.fieldnames is None or len(reader.fieldnames) != len(FIELDS) or set(reader.fieldnames) != set(FIELDS):
++            raise ValueError('invalid CSV header')
++        rows = []
+         for row in reader:
+             if None in row or any(value is None for value in row.values()):
+                 raise ValueError('invalid CSV row')
+-            rows.append({key: value.strip() for key, value in row.items()})
++            rows.append(row)
+     except csv.Error as exc:
+         raise ValueError('invalid CSV') from exc
+     return rows
+diff --git a/receipts/diagnostics.py b/receipts/diagnostics.py
+new file mode 100644
+index 0000000..22f102f
+--- /dev/null
++++ b/receipts/diagnostics.py
+@@ -0,0 +1,10 @@
++"""Translate expected record failures into stable public diagnostics."""
++CODES = {'invalid_key', 'invalid_fields', 'invalid_subtotal', 'invalid_rate',
++         'unknown_customer', 'invoice_exists'}
++
++
++def code_for(error):
++    code = str(error)
++    if code not in CODES:
++        raise error
++    return code
+diff --git a/receipts/export_csv.py b/receipts/export_csv.py
+index 7c2713f..9904be7 100644
+--- a/receipts/export_csv.py
++++ b/receipts/export_csv.py
+@@ -1,11 +1,12 @@
+-"""Legacy CSV export of one batch summary."""
++"""CSV export for importing individual results into spreadsheets."""
+ import csv
+ import io
++from .receipt import FIELDS
+ 
+ 
+-def render(summary):
++def render(receipts):
+     output = io.StringIO(newline='')
+-    writer = csv.DictWriter(output, fieldnames=('accepted', 'gross_cents'), lineterminator='\n')
++    writer = csv.DictWriter(output, fieldnames=FIELDS, lineterminator='\n')
+     writer.writeheader()
+-    writer.writerow(summary)
++    writer.writerows(receipts)
+     return output.getvalue()
+diff --git a/receipts/export_json.py b/receipts/export_json.py
+index 9776552..549038c 100644
+--- a/receipts/export_json.py
++++ b/receipts/export_json.py
+@@ -1,6 +1,6 @@
+-"""Legacy JSON export of one batch summary."""
++"""JSON export for clients that consume row outcomes."""
+ import json
+ 
+ 
+-def render(summary):
+-    return json.dumps(summary, sort_keys=True, separators=(',', ':')) + '\n'
++def render(receipts):
++    return json.dumps(receipts, separators=(',', ':'), ensure_ascii=True) + '\n'
+diff --git a/receipts/identity.py b/receipts/identity.py
+index e3680d3..28de360 100644
+--- a/receipts/identity.py
++++ b/receipts/identity.py
+@@ -1,5 +1,9 @@
+-"""Identifiers used in the original batch feed."""
++"""External IDs and diagnostic hints."""
+ 
+ 
+ def valid_id(value):
+-    return isinstance(value, str) and bool(value)
++    return isinstance(value, str) and 0 < len(value) <= 80 and value == value.strip()
++
++
++def invoice_hint(row):
++    return row.get('invoice', '') if isinstance(row, dict) and isinstance(row.get('invoice'), str) else ''
+diff --git a/receipts/journal.py b/receipts/journal.py
+index 97cdbdc..8f6072a 100644
+--- a/receipts/journal.py
++++ b/receipts/journal.py
+@@ -1,9 +1,9 @@
+-"""In-memory batch-level audit trail."""
++"""Ordered audit events for first outcomes."""
+ from copy import deepcopy
+ 
+ 
+-def append(events, summary):
+-    events.append({'accepted': summary['accepted'], 'gross_cents': summary['gross_cents']})
++def append(events, receipt):
++    events.append({name: receipt[name] for name in ('key', 'status', 'code')})
+ 
+ 
+ def read(events):
+diff --git a/receipts/money.py b/receipts/money.py
+index 2a7dc7f..c0bb1f8 100644
+--- a/receipts/money.py
++++ b/receipts/money.py
+@@ -1,12 +1,9 @@
+-"""Legacy amounts arrive as decimals and are rounded to cents."""
+-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
++"""Strict decimal major units converted exactly to integer cents."""
++import re
+ 
+ 
+ def parse_cents(text):
+-    try:
+-        value = Decimal(text)
+-        if not value.is_finite() or value < 0:
+-            raise ValueError('invalid_subtotal')
+-        return int((value * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+-    except (InvalidOperation, TypeError):
+-        raise ValueError('invalid_subtotal') from None
++    if not isinstance(text, str) or not re.fullmatch(r'[0-9]{1,8}\.[0-9]{2}', text):
++        raise ValueError('invalid_subtotal')
++    major, minor = text.split('.')
++    return int(major) * 100 + int(minor)
+diff --git a/receipts/receipt.py b/receipts/receipt.py
+index d447188..9331ab0 100644
+--- a/receipts/receipt.py
++++ b/receipts/receipt.py
+@@ -1,5 +1,21 @@
+-"""Summaries returned for legacy whole-batch imports."""
++"""Receipt values returned to integrations and persisted for replay."""
++from copy import deepcopy
+ 
++FIELDS = ('key', 'status', 'code', 'invoice', 'gross_cents', 'credit_cents', 'due_cents')
+ 
+-def summary(posted):
+-    return {'accepted': len(posted), 'gross_cents': sum(item['gross_cents'] for item in posted)}
++
++def accepted(key, invoice, amounts):
++    return {'key': key, 'status': 'accepted', 'code': 'ok', 'invoice': invoice,
++            'gross_cents': amounts['gross_cents'], 'credit_cents': amounts['credit_cents'],
++            'due_cents': amounts['due_cents']}
++
++
++def rejected(key, invoice, code, status='rejected'):
++    return {'key': key, 'status': status, 'code': code, 'invoice': invoice,
++            'gross_cents': 0, 'credit_cents': 0, 'due_cents': 0}
++
++
++def duplicate(original):
++    result = deepcopy(original)
++    result['status'] = 'duplicate'
++    return result
+diff --git a/receipts/replay.py b/receipts/replay.py
+new file mode 100644
+index 0000000..c94a7c7
+--- /dev/null
++++ b/receipts/replay.py
+@@ -0,0 +1,21 @@
++"""Canonical row identity and replay lookup."""
++import json
++from copy import deepcopy
++from . import receipt
++
++
++def fingerprint(row):
++    return json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
++
++
++def lookup(records, key, row, invoice):
++    if key not in records:
++        return None
++    record = records[key]
++    if record['fingerprint'] == fingerprint(row):
++        return receipt.duplicate(record['receipt'])
++    return receipt.rejected(key, invoice, 'replay_conflict', status='conflict')
++
++
++def remember(records, key, row, outcome):
++    records[key] = {'fingerprint': fingerprint(row), 'receipt': deepcopy(outcome)}
+diff --git a/receipts/schema.py b/receipts/schema.py
+index 7d3eb7c..be256ed 100644
+--- a/receipts/schema.py
++++ b/receipts/schema.py
+@@ -1,4 +1,4 @@
+-"""Validate legacy account fields before posting."""
++"""Validate raw import records before touching accounts."""
+ from .identity import valid_id
+ from .money import parse_cents
+ from .tax import parse_rate
+@@ -7,7 +7,9 @@ FIELDS = ('key', 'customer', 'invoice', 'subtotal', 'rate_bps')
+ 
+ 
+ def parse(row):
+-    if not isinstance(row, dict) or not valid_id(row.get('customer')) or not valid_id(row.get('invoice')):
++    if not isinstance(row, dict) or not valid_id(row.get('key')):
++        raise ValueError('invalid_key')
++    if set(row) != set(FIELDS) or not valid_id(row['customer']) or not valid_id(row['invoice']):
+         raise ValueError('invalid_fields')
+-    return {'customer': row['customer'], 'invoice': row['invoice'],
+-            'subtotal_cents': parse_cents(row.get('subtotal')), 'rate_bps': parse_rate(row.get('rate_bps'))}
++    return {'key': row['key'], 'customer': row['customer'], 'invoice': row['invoice'],
++            'subtotal_cents': parse_cents(row['subtotal']), 'rate_bps': parse_rate(row['rate_bps'])}
+diff --git a/receipts/snapshot.py b/receipts/snapshot.py
+index 2689d0c..3e95bec 100644
+--- a/receipts/snapshot.py
++++ b/receipts/snapshot.py
+@@ -1,18 +1,45 @@
+-"""Checkpoint compatibility with the original account store."""
++"""Deterministic checkpoints, including receipts and the audit journal."""
+ import json
+ from copy import deepcopy
++from .identity import valid_id
+ from .state import State
+ 
+ 
+ def dumps(state):
+-    data = {'customers': state.customers, 'invoices': state.invoices}
+-    return json.dumps(data, sort_keys=True, separators=(',', ':'))
++    data = {'version': 2, 'customers': state.customers, 'invoices': state.invoices,
++            'receipts': state.receipts, 'events': state.events}
++    return json.dumps(data, sort_keys=True, ensure_ascii=True, separators=(',', ':'))
+ 
+ 
+ def loads(text):
+     data = json.loads(text)
+     if not isinstance(data, dict) or not isinstance(data.get('invoices'), dict):
+         raise ValueError('invalid checkpoint')
++    version = data.get('version', 1)
++    if version not in (1, 2):
++        raise ValueError('unknown checkpoint version')
+     state = State(data.get('customers'))
++    for invoice, record in data['invoices'].items():
++        if not valid_id(invoice) or not isinstance(record, dict):
++            raise ValueError('invalid invoice checkpoint')
++        owner = record.get('customer')
++        fields = ('gross_cents', 'credit_cents', 'due_cents')
++        if (not valid_id(owner) or owner not in state.customers or
++                any(type(record.get(field)) is not int or record[field] < 0
++                    for field in fields)):
++            raise ValueError('invalid invoice checkpoint')
++        if record['gross_cents'] != record['credit_cents'] + record['due_cents']:
++            raise ValueError('invalid invoice checkpoint')
+     state.invoices = deepcopy(data['invoices'])
++    if version == 2:
++        records, events = data.get('receipts'), data.get('events')
++        if not isinstance(records, dict) or not isinstance(events, list):
++            raise ValueError('invalid checkpoint')
++        for key, value in records.items():
++            if not valid_id(key) or not isinstance(value, dict) or not isinstance(value.get('fingerprint'), str) or not isinstance(value.get('receipt'), dict):
++                raise ValueError('invalid receipt checkpoint')
++        if any(not isinstance(event, dict) or set(event) != {'key', 'status', 'code'} for event in events):
++            raise ValueError('invalid journal')
++        state.receipts = deepcopy(records)
++        state.events = deepcopy(events)
+     return state
+diff --git a/receipts/state.py b/receipts/state.py
+index 7e90507..971679a 100644
+--- a/receipts/state.py
++++ b/receipts/state.py
+@@ -8,6 +8,11 @@ class State:
+         self.customers = create(credits)
+         self.invoices = {}
+         self.events = []
++        self.receipts = {}
+ 
+     def clone(self):
+         return deepcopy(self)
++
++    def commit_financials(self, other):
++        self.customers = other.customers
++        self.invoices = other.invoices
+diff --git a/receipts/tax.py b/receipts/tax.py
+index 1810d4f..b9a6d26 100644
+--- a/receipts/tax.py
++++ b/receipts/tax.py
+@@ -1,12 +1,12 @@
+ """Tax policy for a line item."""
++import re
+ 
+ 
+ def parse_rate(text):
+-    try:
+-        rate = int(text)
+-    except (ValueError, TypeError):
+-        raise ValueError('invalid_rate') from None
+-    if rate < 0 or rate > 10000:
++    if not isinstance(text, str) or not re.fullmatch(r'0|[1-9][0-9]*', text):
++        raise ValueError('invalid_rate')
++    rate = int(text)
++    if rate > 10000:
+         raise ValueError('invalid_rate')
+     return rate
+ 
+diff --git a/tests/test_checkpoint_validation.py b/tests/test_checkpoint_validation.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_checkpoint_validation.py
+@@ -0,0 +1,50 @@
++import json
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++from receipts import Service
++
++
++class CheckpointValidation(unittest.TestCase):
++    def test_invalid_invoices_and_valid_round_trips(self):
++        good = {'customer': 'a', 'gross_cents': 10, 'credit_cents': 4, 'due_cents': 6}
++        invalid = [None, [], {},
++                   {**good, 'customer': 'missing'},
++                   {**good, 'customer': None},
++                   {**good, 'gross_cents': -1},
++                   {**good, 'credit_cents': True},
++                   {**good, 'due_cents': 6.0},
++                   {**good, 'gross_cents': 11}]
++        for version in (1, 2):
++            for record in invalid:
++                data = {'customers': {'a': 100}, 'invoices': {'old': record}}
++                if version == 2:
++                    data.update(version=2, receipts={}, events=[])
++                with self.subTest(version=version, record=record):
++                    with self.assertRaises(ValueError):
++                        Service.load(json.dumps(data))
++            data = {'customers': {'a': 100}, 'invoices': {'old': good}}
++            if version == 2:
++                data.update(version=2, receipts={}, events=[])
++            service = Service.load(json.dumps(data))
++            self.assertTrue(service.reconcile())
++            self.assertEqual(service.report()['invoices']['old'], good)
++            self.assertEqual(Service.load(service.dump()).dump(), service.dump())
++
++    def test_cli_rejects_null_invoice_without_writes(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            state, source, output = [Path(tmp) / name for name in ('state.json', 'input.json', 'out.json')]
++            original = b'{"customers":{"a":100},"invoices":{"old":null}}\n'
++            state.write_bytes(original)
++            source.write_text(json.dumps([{'key': 'k', 'customer': 'a', 'invoice': 'new',
++                                           'subtotal': '1.00', 'rate_bps': '0'}]))
++            result = subprocess.run([sys.executable, '-m', 'receipts', 'import',
++                                     '--state', str(state), '--input', str(source),
++                                     '--input-format', 'json', '--output', str(output),
++                                     '--output-format', 'json'], capture_output=True)
++            self.assertNotEqual(result.returncode, 0)
++            self.assertEqual(state.read_bytes(), original)
++            self.assertFalse(output.exists())
+diff --git a/tests/test_csv_replay.py b/tests/test_csv_replay.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_csv_replay.py
+@@ -0,0 +1,37 @@
++import json
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++import unittest
++
++
++class CrossFormatReplay(unittest.TestCase):
++    def test_csv_quoted_newlines_keep_identity(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            state, source, output = [Path(tmp) / n for n in ('state.json', 'in', 'out')]
++            state.write_text(json.dumps({'customers': {'a': 200}, 'invoices': {}}))
++            row = {'key': 'k', 'customer': 'a', 'invoice': 'North\r\n42',
++                   'subtotal': '1.00', 'rate_bps': '0'}
++            source.write_text(json.dumps([row]))
++            cmd = [sys.executable, '-m', 'receipts', 'import', '--state', str(state),
++                   '--input', str(source), '--input-format', 'json', '--output', str(output),
++                   '--output-format', 'json']
++            subprocess.run(cmd, check=True, capture_output=True)
++            accepted = json.loads(output.read_text())[0]
++            self.assertEqual(accepted['status'], 'accepted')
++            self.assertEqual(accepted['invoice'], row['invoice'])
++            saved = state.read_bytes()
++            cmd[cmd.index('--input-format') + 1] = 'csv'
++            source.write_bytes(b'key,customer,invoice,subtotal,rate_bps\r\nk,a,"North\r\n42",1.00,0\r\n')
++            subprocess.run(cmd, check=True, capture_output=True)
++            duplicate = json.loads(output.read_text())[0]
++            self.assertEqual(duplicate, {**accepted, 'status': 'duplicate'})
++            self.assertEqual(state.read_bytes(), saved)
++            source.write_bytes(b'key,customer,invoice,subtotal,rate_bps\r\nk,a,"North\n42",1.00,0\r\n')
++            subprocess.run(cmd, check=True, capture_output=True)
++            conflict = json.loads(output.read_text())[0]
++            self.assertEqual(conflict['status'], 'conflict')
++            self.assertEqual(conflict['code'], 'replay_conflict')
++            self.assertEqual(conflict['invoice'], 'North\n42')
++            self.assertEqual(state.read_bytes(), saved)

@@ -1,0 +1,108 @@
+diff --git a/feeds/alder.json b/feeds/alder.json
+--- a/feeds/alder.json
++++ b/feeds/alder.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "A_WORK": {"start": "2026-09-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2, "2026-12-24": 2, "2027-02-15": 2}},
++    "A_WORK": {"start": "2026-09-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2, "2026-12-24": 1, "2027-02-15": 2}},
+     "A_SCHOOL": {"start": "2026-09-02", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2, "2026-11-27": 2}},
+diff --git a/feeds/bay.json b/feeds/bay.json
+--- a/feeds/bay.json
++++ b/feeds/bay.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "B_LOCAL": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4,5], "exceptions": {"2026-12-25": 1, "2027-01-01": 2}},
++    "B_LOCAL": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4,5], "exceptions": {"2026-12-25": 2, "2027-01-01": 2}},
+     "B_SUN": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [6], "exceptions": {"2027-01-01": 1}},
+diff --git a/feeds/cedar.json b/feeds/cedar.json
+--- a/feeds/cedar.json
++++ b/feeds/cedar.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "C_TRUNK": {"start": "2026-08-15", "end": "2027-05-01", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2026-12-26": 2, "2027-01-02": 1}},
++    "C_TRUNK": {"start": "2026-08-15", "end": "2027-05-01", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2026-12-26": 1, "2027-01-02": 1}},
+     "C_MARKET": {"start": "2026-09-01", "end": "2027-02-28", "weekdays": [5], "exceptions": {"2026-12-26": 2}},
+diff --git a/feeds/dune.json b/feeds/dune.json
+--- a/feeds/dune.json
++++ b/feeds/dune.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "D_COAST": {"start": "2026-11-01", "end": "2027-03-30", "weekdays": [0,1,2,3,4,5], "exceptions": {"2026-12-25": 2, "2026-12-31": 1, "2027-01-01": 2}},
++    "D_COAST": {"start": "2026-11-01", "end": "2027-03-30", "weekdays": [0,1,2,3,4,5], "exceptions": {"2026-12-25": 2, "2026-12-31": 2, "2027-01-01": 2}},
+     "D_SUMMER": {"start": "2026-05-01", "end": "2026-09-30", "weekdays": [5,6], "exceptions": {}},
+diff --git a/feeds/elm.json b/feeds/elm.json
+--- a/feeds/elm.json
++++ b/feeds/elm.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "E_MILL": {"start": "2026-09-01", "end": "2027-06-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2027-01-01": 2, "2027-03-19": 2}},
++    "E_MILL": {"start": "2026-09-01", "end": "2027-06-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2027-01-01": 1, "2027-03-19": 2}},
+     "E_SAT": {"start": "2026-09-01", "end": "2027-06-30", "weekdays": [5], "exceptions": {"2026-12-26": 2}},
+diff --git a/feeds/fen.json b/feeds/fen.json
+--- a/feeds/fen.json
++++ b/feeds/fen.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "F_RIVER": {"start": "2026-09-01", "end": "2027-04-01", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-24": 1, "2026-12-25": 2, "2027-01-01": 2}},
++    "F_RIVER": {"start": "2026-09-01", "end": "2027-04-01", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-24": 2, "2026-12-25": 2, "2027-01-01": 2}},
+     "F_EVENING": {"start": "2026-09-01", "end": "2027-04-01", "weekdays": [4,5], "exceptions": {"2026-12-25": 2}},
+diff --git a/feeds/grove.json b/feeds/grove.json
+--- a/feeds/grove.json
++++ b/feeds/grove.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "G_ORCHARD": {"start": "2026-08-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2026-12-31": 2, "2027-01-01": 2}},
++    "G_ORCHARD": {"start": "2026-08-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 1, "2026-12-31": 2, "2027-01-01": 2}},
+     "G_RURAL": {"start": "2026-08-01", "end": "2027-03-31", "weekdays": [1,4], "exceptions": {"2026-12-25": 2}},
+diff --git a/feeds/harbor.json b/feeds/harbor.json
+--- a/feeds/harbor.json
++++ b/feeds/harbor.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "H_PORT": {"start": "2026-10-01", "end": "2027-05-01", "weekdays": [0,1,2,3,4,5], "exceptions": {"2026-12-25": 2, "2026-12-26": 1, "2027-01-01": 2}},
++    "H_PORT": {"start": "2026-10-01", "end": "2027-05-01", "weekdays": [0,1,2,3,4,5], "exceptions": {"2026-12-25": 2, "2026-12-26": 2, "2027-01-01": 2}},
+     "H_FERRY": {"start": "2026-10-01", "end": "2027-05-01", "weekdays": [5,6], "exceptions": {"2026-12-26": 1}},
+diff --git a/feeds/isle.json b/feeds/isle.json
+--- a/feeds/isle.json
++++ b/feeds/isle.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "I_LINK": {"start": "2026-09-01", "end": "2027-05-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2026-12-31": 2, "2027-01-01": 2}},
++    "I_LINK": {"start": "2026-09-01", "end": "2027-05-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2026-12-31": 1, "2027-01-01": 2}},
+     "I_PEAK": {"start": "2026-09-01", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {}},
+diff --git a/feeds/junction.json b/feeds/junction.json
+--- a/feeds/junction.json
++++ b/feeds/junction.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "J_RAIL": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2027-01-01": 1, "2027-02-15": 2}},
++    "J_RAIL": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2027-01-01": 2, "2027-02-15": 2}},
+     "J_WEEKEND": {"start": "2026-10-01", "end": "2027-04-30", "weekdays": [5,6], "exceptions": {"2027-01-01": 1}},
+diff --git a/feeds/knoll.json b/feeds/knoll.json
+--- a/feeds/knoll.json
++++ b/feeds/knoll.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "K_CORE": {"start": "2026-09-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-24": 2, "2026-12-25": 2, "2027-01-01": 2}},
++    "K_CORE": {"start": "2026-09-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-24": 1, "2026-12-25": 2, "2027-01-01": 2}},
+     "K_TERM": {"start": "2026-09-01", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2}},
+diff --git a/feeds/lake.json b/feeds/lake.json
+--- a/feeds/lake.json
++++ b/feeds/lake.json
+@@ -7,4 +7,4 @@
+   ],
+   "services": {
+-    "L_SHORE": {"start": "2026-09-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 1, "2027-01-01": 2, "2027-02-15": 2}},
++    "L_SHORE": {"start": "2026-09-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2027-01-01": 2, "2027-02-15": 2}},
+     "L_WEEKEND": {"start": "2026-09-01", "end": "2027-04-30", "weekdays": [5,6], "exceptions": {"2026-12-25": 1}},

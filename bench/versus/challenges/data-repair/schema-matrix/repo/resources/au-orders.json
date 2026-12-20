@@ -1,0 +1,1 @@
+{"locale":"en-AU","domain":"orders","fallback":"en-US","entries":{"arrival":{"text":"Expected on {date}, before {time}."},"service":{"variable":"mode","select":{"express":"Express delivery","other":"Standard delivery"}}},"groups":{"tracking":{"label":"Tracking: {id}"}}}

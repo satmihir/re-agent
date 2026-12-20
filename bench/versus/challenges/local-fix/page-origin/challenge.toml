@@ -1,0 +1,6 @@
+id = "page-origin"
+category = "local-fix"
+base = "node"
+test = "node --test"
+timeout_secs = 120
+summary = "Explicit zero page offset is lost in option precedence"

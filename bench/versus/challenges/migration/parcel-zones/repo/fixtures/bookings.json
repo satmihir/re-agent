@@ -1,0 +1,4 @@
+[
+  {"reference": "A-17", "zone": "Home", "weight_kg": 2},
+  {"reference": "B-28", "zone": "N", "weight_kg": 3, "express": true}
+]

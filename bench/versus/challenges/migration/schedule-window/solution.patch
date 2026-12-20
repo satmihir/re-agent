@@ -1,0 +1,273 @@
+diff --git a/scheduler/clock.py b/scheduler/clock.py
+index b50479e..85a735c 100644
+--- a/scheduler/clock.py
++++ b/scheduler/clock.py
+@@ -1,14 +1,28 @@
+-"""Parsing helpers for local civil time."""
+-from datetime import datetime
++"""Strict parsing helpers for timezone-free civil times."""
++import re
++from datetime import date, datetime
++
++
++def _parse(value, pattern, fmt):
++    if not isinstance(value, str) or not re.fullmatch(pattern, value):
++        raise ValueError('invalid civil time')
++    try:
++        return datetime.strptime(value, fmt)
++    except (TypeError, ValueError) as exc:
++        raise ValueError('invalid civil time') from exc
+ 
+ 
+ def moment(value):
+-    return datetime.strptime(value, '%Y-%m-%dT%H:%M')
++    return _parse(value, r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}', '%Y-%m-%dT%H:%M')
+ 
+ 
+ def clock(value):
+-    return datetime.strptime(value, '%H:%M').time()
++    return _parse(value, r'\d{2}:\d{2}', '%H:%M').time()
++
++
++def civil_date(value):
++    return _parse(value, r'\d{4}-\d{2}-\d{2}', '%Y-%m-%d').date()
+ 
+ 
+ def stamp(value):
+-    return value.strftime('%Y-%m-%dT%H:%M')
++    return value.isoformat(timespec='minutes')
+diff --git a/scheduler/conflicts.py b/scheduler/conflicts.py
+index 827a921..70b6301 100644
+--- a/scheduler/conflicts.py
++++ b/scheduler/conflicts.py
+@@ -3,9 +3,24 @@ from .clock import moment
+ 
+ 
+ def conflicts(bookings):
++    if not isinstance(bookings, list):
++        raise ValueError('expected bookings')
++    parsed = []
++    ids = set()
++    for booking in bookings:
++        if not isinstance(booking, dict) or not {'id', 'start', 'end'} <= set(booking):
++            raise ValueError('invalid booking')
++        ident = booking['id']
++        if not isinstance(ident, str) or ident in ids:
++            raise ValueError('invalid or duplicate id')
++        start, end = moment(booking['start']), moment(booking['end'])
++        if start >= end:
++            raise ValueError('empty booking')
++        ids.add(ident)
++        parsed.append((ident, start, end))
+     result = []
+-    for i, a in enumerate(bookings):
+-        for b in bookings[i + 1:]:
+-            if moment(a['start']) < moment(b['end']) and moment(b['start']) < moment(a['end']):
+-                result.append(tuple(sorted((a['id'], b['id']))))
++    for i, (ident, start, end) in enumerate(parsed):
++        for other, a, b in parsed[i + 1:]:
++            if start < b and a < end:
++                result.append(tuple(sorted((ident, other))))
+     return sorted(result)
+diff --git a/scheduler/exclusions.py b/scheduler/exclusions.py
+index 7852be7..8437100 100644
+--- a/scheduler/exclusions.py
++++ b/scheduler/exclusions.py
+@@ -1,5 +1,18 @@
+-"""Helpers for removing temporary closures from service."""
++"""Remove temporary closures from sorted, merged service intervals."""
++from .clock import moment
+ 
+ 
+ def subtract(intervals, closures):
++    for closure in closures:
++        start, end = moment(closure['start']), moment(closure['end'])
++        remaining = []
++        for a, b in intervals:
++            if b <= start or end <= a:
++                remaining.append((a, b))
++            else:
++                if a < start:
++                    remaining.append((a, start))
++                if end < b:
++                    remaining.append((end, b))
++        intervals = remaining
+     return intervals
+diff --git a/scheduler/expand.py b/scheduler/expand.py
+index fb1c640..649658f 100644
+--- a/scheduler/expand.py
++++ b/scheduler/expand.py
+@@ -1,6 +1,7 @@
+ """Expand weekly shifts to local civil datetimes."""
+ from datetime import datetime, timedelta
+ from .clock import clock, moment, stamp
++from .exclusions import subtract
+ from .normalize import normalize
+ from .overrides import shift_for
+ 
+@@ -11,14 +12,28 @@ def expand(schedule, start, end):
+     if lo >= hi:
+         raise ValueError('empty range')
+     result = []
+-    day = lo.date()
++    day = lo.date()
++    if day > datetime.min.date():
++        day -= timedelta(days=1)
+     while day <= hi.date():
+-        shift = shift_for(schedule, day)
+-        if shift:
+-            a = datetime.combine(day, clock(shift['open']))
+-            b = datetime.combine(day, clock(shift['close']))
++        for shift in shift_for(schedule, day):
++            a = datetime.combine(day, clock(shift['start']))
++            b = datetime.combine(day, clock(shift['end']))
++            if b < a:
++                if day == datetime.max.date():
++                    b = hi
++                else:
++                    b += timedelta(days=1)
+             a, b = max(a, lo), min(b, hi)
+             if a < b:
+-                result.append((stamp(a), stamp(b)))
++                result.append((a, b))
++        if day == hi.date():
++            break
+         day += timedelta(days=1)
+-    return result
++    merged = []
++    for a, b in sorted(result):
++        if merged and a <= merged[-1][1]:
++            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
++        else:
++            merged.append((a, b))
++    return [(stamp(a), stamp(b)) for a, b in subtract(merged, schedule['exclusions'])]
+diff --git a/scheduler/overrides.py b/scheduler/overrides.py
+index ed706cf..a13abf6 100644
+--- a/scheduler/overrides.py
++++ b/scheduler/overrides.py
+@@ -1,6 +1,9 @@
+-"""Lookup for the shift beginning on a given day."""
++"""Lookup for windows beginning on a given date."""
+ from .schema import DAYS
+ 
+ 
+ def shift_for(schedule, day):
+-    return schedule['weekly'].get(DAYS[day.weekday()])
++    key = day.isoformat()
++    if key in schedule['overrides']:
++        return schedule['overrides'][key]
++    return schedule['weekly'][DAYS[day.weekday()]]
+diff --git a/scheduler/reporting.py b/scheduler/reporting.py
+index 09f088a..c2a00a4 100644
+--- a/scheduler/reporting.py
++++ b/scheduler/reporting.py
+@@ -1,11 +1,11 @@
+ """Daily service report."""
+-from datetime import date, datetime, timedelta
+-from .clock import moment, stamp
++from datetime import datetime, timedelta
++from .clock import civil_date, moment, stamp
+ from .expand import expand
+ 
+ 
+ def daily(schedule, day):
+-    start = datetime.combine(date.fromisoformat(day), datetime.min.time())
++    start = datetime.combine(civil_date(day), datetime.min.time())
+     end = start + timedelta(days=1)
+     intervals = expand(schedule, stamp(start), stamp(end))
+     minutes = sum(int((moment(b) - moment(a)).total_seconds() // 60) for a, b in intervals)
+diff --git a/scheduler/schema.py b/scheduler/schema.py
+index 4b4b638..3551568 100644
+--- a/scheduler/schema.py
++++ b/scheduler/schema.py
+@@ -1,13 +1,48 @@
+-"""Validation of the original single-shift weekly schedule."""
+-from .clock import clock
++"""Validate and translate schedule records to the current schema."""
++from .clock import clock, moment, civil_date
+ 
+ DAYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
+ 
+ 
++def day_windows(value):
++    if isinstance(value, dict):
++        if set(value) != {'open', 'close'}:
++            raise ValueError('invalid legacy shift')
++        value = [{'start': value['open'], 'end': value['close']}]
++    if not isinstance(value, list):
++        raise ValueError('expected windows')
++    result = []
++    for item in value:
++        if not isinstance(item, dict) or set(item) != {'start', 'end'}:
++            raise ValueError('invalid window')
++        start, end = item['start'], item['end']
++        if clock(start) == clock(end):
++            raise ValueError('empty window')
++        result.append({'start': start, 'end': end})
++    return sorted(result, key=lambda x: (x['start'], x['end']))
++
++
+ def validate(schedule):
+-    for day, shift in schedule['weekly'].items():
+-        if day not in DAYS:
+-            raise ValueError('unknown weekday')
+-        if clock(shift['open']) >= clock(shift['close']):
+-            raise ValueError('closing must follow opening')
+-    return schedule
++    if not isinstance(schedule, dict) or set(schedule) - {'weekly', 'overrides', 'exclusions'}:
++        raise ValueError('invalid schedule')
++    weekly = schedule.get('weekly')
++    overrides = schedule.get('overrides', {})
++    exclusions = schedule.get('exclusions', [])
++    if not isinstance(weekly, dict) or set(weekly) - set(DAYS):
++        raise ValueError('invalid weekdays')
++    if not isinstance(overrides, dict) or not isinstance(exclusions, list):
++        raise ValueError('invalid overrides or exclusions')
++    normalized_weekly = {day: day_windows(weekly.get(day, [])) for day in DAYS}
++    normalized_overrides = {}
++    for day, shifts in sorted(overrides.items()):
++        civil_date(day)
++        normalized_overrides[day] = day_windows(shifts)
++    normalized_exclusions = []
++    for item in exclusions:
++        if not isinstance(item, dict) or set(item) != {'start', 'end'}:
++            raise ValueError('invalid exclusion')
++        if moment(item['start']) >= moment(item['end']):
++            raise ValueError('empty exclusion')
++        normalized_exclusions.append({'start': item['start'], 'end': item['end']})
++    normalized_exclusions.sort(key=lambda x: (x['start'], x['end']))
++    return {'weekly': normalized_weekly, 'overrides': normalized_overrides, 'exclusions': normalized_exclusions}
+diff --git a/tests/test_calendar_extrema.py b/tests/test_calendar_extrema.py
+new file mode 100644
+index 0000000..771d6bd
+--- /dev/null
++++ b/tests/test_calendar_extrema.py
+@@ -0,0 +1,28 @@
++import unittest
++from scheduler.expand import expand
++
++
++class CalendarExtrema(unittest.TestCase):
++    def test_daytime_overrides_at_the_minimum_and_maximum_dates(self):
++        for day in ('0001-01-01', '9999-12-31'):
++            with self.subTest(day=day):
++                schedule = {'weekly': {}, 'overrides': {day: [{'start': '09:00', 'end': '17:00'}]}}
++                self.assertEqual(expand(schedule, day + 'T08:00', day + 'T12:00'),
++                                 [(day + 'T09:00', day + 'T12:00')])
++
++    def test_last_day_overnight_is_clipped_before_date_overflow(self):
++        schedule = {'weekly': {}, 'overrides': {
++            '9999-12-30': [{'start': '22:00', 'end': '02:00'}],
++            '9999-12-31': [{'start': '22:00', 'end': '02:00'}],
++        }}
++        self.assertEqual(expand(schedule, '9999-12-31T00:30', '9999-12-31T01:30'),
++                         [('9999-12-31T00:30', '9999-12-31T01:30')])
++        self.assertEqual(expand(schedule, '9999-12-31T23:00', '9999-12-31T23:59'),
++                         [('9999-12-31T23:00', '9999-12-31T23:59')])
++
++    def test_ordinary_overnight_and_query_validation(self):
++        schedule = {'weekly': {}, 'overrides': {'2025-01-06': [{'start': '23:00', 'end': '02:00'}]}}
++        self.assertEqual(expand(schedule, '2025-01-07T00:00', '2025-01-07T03:00'),
++                         [('2025-01-07T00:00', '2025-01-07T02:00')])
++        with self.assertRaises(ValueError):
++            expand(schedule, '2025-01-07T03:00', '2025-01-07T03:00')

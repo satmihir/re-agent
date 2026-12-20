@@ -1,0 +1,248 @@
+diff --git a/billing/allocation.py b/billing/allocation.py
+index ceccb13..001e0a9 100644
+--- a/billing/allocation.py
++++ b/billing/allocation.py
+@@ -36,7 +36,7 @@ def allocate(credit_cents, weights):
+         assigned += share
+         remainders.append((remainder, key))
+     # Stable identifier ordering is needed when two lines have equal remainders.
+-    remainders.sort(key=lambda item: (item[0], item[1]))
++    remainders.sort(key=lambda item: (-item[0], item[1]))
+     for _, key in remainders[:credit_cents - assigned]:
+         allocation[key] += 1
+     return allocation
+diff --git a/billing/discounts.py b/billing/discounts.py
+index a14bcff..a5a6768 100644
+--- a/billing/discounts.py
++++ b/billing/discounts.py
+@@ -51,7 +51,7 @@ def select_tier(gross_cents, tiers):
+     integer(gross_cents, 'gross cents', 0)
+     selected = None
+     for tier in validate_tiers(tiers):
+-        if gross_cents > tier.minimum_cents:
++        if gross_cents >= tier.minimum_cents:
+             selected = tier
+     return selected
+ 
+diff --git a/billing/importer.py b/billing/importer.py
+index 1edd2c2..9cd053b 100644
+--- a/billing/importer.py
++++ b/billing/importer.py
+@@ -32,7 +32,7 @@ def _taxable(value, row_number):
+ def read_invoices(text):
+     if not isinstance(text, str):
+         raise ValueError('CSV text required')
+-    reader = csv.DictReader(io.StringIO(text, newline=''))
++    reader = csv.DictReader(io.StringIO(text.removeprefix('\ufeff'), newline=''))
+     if tuple(reader.fieldnames or ()) != COLUMNS:
+         raise ValueError('unexpected CSV header')
+     grouped = OrderedDict()
+diff --git a/billing/journal.py b/billing/journal.py
+index 73d356d..daf6b2f 100644
+--- a/billing/journal.py
++++ b/billing/journal.py
+@@ -28,6 +28,8 @@ class Journal:
+         record = self._records.get(key)
+         if record is None:
+             return None
++        if record['request'] != request:
++            raise ValueError('idempotency key reused with different request')
+         return copy.deepcopy(record['response'])
+ 
+     def remember(self, key, request, response):
+diff --git a/billing/ledger.py b/billing/ledger.py
+index 231ad1d..4c76aca 100644
+--- a/billing/ledger.py
++++ b/billing/ledger.py
+@@ -73,11 +73,8 @@ class Ledger:
+         raise ValueError('unknown payment')
+ 
+     def refunded(self, payment_id):
+-        payment = self.payment(payment_id)
+-        # The export groups refunds by the invoice their payment belongs to.
+-        invoice = payment['invoice_id']
+-        matching = {p['id'] for p in self._payments if p['invoice_id'] == invoice}
+-        return sum(r['amount_cents'] for r in self._refunds if r['payment_id'] in matching)
++        self.payment(payment_id)  # Reject an unknown capture, even if no refunds exist.
++        return sum(r['amount_cents'] for r in self._refunds if r['payment_id'] == payment_id)
+ 
+     def capture(self, key, record):
+         self._validate_payment(record)
+diff --git a/billing/money.py b/billing/money.py
+index a93c013..1abdef4 100644
+--- a/billing/money.py
++++ b/billing/money.py
+@@ -33,7 +33,8 @@ def round_ratio(numerator, denominator):
+     """Round a rational cent amount to the nearest cent, ties away from zero."""
+     integer(numerator, 'numerator')
+     integer(denominator, 'denominator', 1)
+-    return (numerator + denominator // 2) // denominator
++    magnitude = (abs(numerator) + denominator // 2) // denominator
++    return -magnitude if numerator < 0 else magnitude
+ 
+ 
+ def percent(cents, basis_points):
+diff --git a/billing/pricing.py b/billing/pricing.py
+index 4547601..a927a9f 100644
+--- a/billing/pricing.py
++++ b/billing/pricing.py
+@@ -34,7 +34,7 @@ def quote(invoice, tiers=(), tax_basis_points=0):
+             'gross_cents': gross, 'discount_cents': discount['cents'],
+             'net_cents': net_total, 'tax_cents': tax_total,
+             'adjustment_cents': invoice.adjustment_cents,
+-            'total_cents': max(0, balance), 'lines': lines}
++            'total_cents': balance, 'lines': lines}
+ 
+ 
+ def credit_tax(taxable_credit_cents, tax_basis_points):
+diff --git a/billing/proration.py b/billing/proration.py
+index 2066d55..77fb7e4 100644
+--- a/billing/proration.py
++++ b/billing/proration.py
+@@ -49,8 +49,7 @@ def prorate(amount_cents, billing_period, service_period):
+     overlap = billing_period.intersection(service_period)
+     if overlap is None:
+         return 0
+-    # Both boundary dates were historically counted by the reporting screen.
+-    covered_days = overlap.days + 1
++    covered_days = overlap.days
+     return round_ratio(amount_cents * covered_days, billing_period.days)
+ 
+ 
+diff --git a/billing/retries.py b/billing/retries.py
+index 1997b23..410455e 100644
+--- a/billing/retries.py
++++ b/billing/retries.py
+@@ -30,7 +30,7 @@ class RetryQueue:
+     def due(self, now):
+         now = timestamp(now, 'now')
+         ready = [dict(job) for job in self._jobs.values()
+-                 if timestamp(job['next_at']) < now]
++                 if timestamp(job['next_at']) <= now]
+         return sorted(ready, key=lambda job: (job['next_at'], job['id']))
+ 
+     def fail(self, job_id, now):
+diff --git a/billing/statements.py b/billing/statements.py
+index 82b91bc..35fab0a 100644
+--- a/billing/statements.py
++++ b/billing/statements.py
+@@ -41,7 +41,7 @@ def statement(customer, start, end, invoices, payments=(), refunds=()):
+             if record['id'] in seen:
+                 raise ValueError(f'duplicate {kind} id')
+             seen.add(record['id'])
+-            if record['customer'] == customer and start <= record['date'] <= end:
++            if record['customer'] == customer and start <= record['date'] < end:
+                 result[kind].append(dict(record))
+         result[kind].sort(key=lambda item: (item['date'], item['id']))
+     result['invoiced_cents'] = sum(item['amount_cents'] for item in result['invoices'])
+diff --git a/billing/store.py b/billing/store.py
+index aeb57c8..a521f0d 100644
+--- a/billing/store.py
++++ b/billing/store.py
+@@ -47,7 +47,7 @@ class Archive:
+     def next_id(self):
+         suffixes = [key[4:] for key in self._invoices
+                     if key.startswith('INV-') and key[4:].isdigit()]
+-        last = int(max(suffixes)) if suffixes else 0
++        last = max((int(suffix) for suffix in suffixes), default=0)
+         return f'INV-{last + 1}'
+ 
+     def to_dict(self):
+diff --git a/RELEASE-NOTES.md b/RELEASE-NOTES.md
+new file mode 100644
+--- /dev/null
++++ b/RELEASE-NOTES.md
+@@ -0,0 +1,15 @@
++# Settlement maintenance release
++
++- Import: BOM-prefixed partner CSV previously failed header validation; it now imports the same records as the unmarked file.
++- Discounts: the 1,000-cent threshold previously gave zero discount; it now gives 100 cents at 10%.
++- Allocation: a one-cent credit on weights 1 and 2 previously went to the smaller remainder; it now goes to the larger.
++- Tax credits: a negative half-cent previously rounded to zero; it now rounds to minus one cent.
++- Proration: a one-day share of a 29-day, 2,900-cent period previously billed 200 cents; it now bills 100.
++- Adjustments: a 100-cent invoice with a minus-250-cent adjustment previously returned zero; it now returns minus 150.
++- Refunds: one capture's refund previously consumed another capture's limit; separate captures now retain their own limits.
++- Idempotency: conflicting reuse of a recorded key previously returned the old result; it now raises without mutation, including after restore.
++- Retries: a job at the dispatch timestamp previously was not due; it now is.
++- Statements: events on the exclusive end date previously appeared in the prior period; they are now excluded.
++- Archive: INV-9 and INV-10 previously produced INV-10 as the next ID; numeric ordering now produces INV-11.
++
++Compatibility: keep the existing USD cents, JSON and CSV formats; no archive migration is required. The legacy integration suite passed on the original baseline and after repair. The 11 backport regression cases were run together: all failed on the baseline (nine failures and two errors), then all passed with the combined reference fixes. This does not claim separate sequential backport runs. The full visible and hidden unittest suite also passed with the combined fixes.
+diff --git a/tests/test_backports.py b/tests/test_backports.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_backports.py
+@@ -0,0 +1,73 @@
++"""Focused customer regressions for the settlement maintenance release."""
++import unittest
++
++from billing.allocation import allocate
++from billing.discounts import discount_for
++from billing.importer import read_invoices
++from billing.journal import Journal
++from billing.ledger import Ledger
++from billing.models import Invoice, Line
++from billing.money import round_ratio
++from billing.pricing import quote
++from billing.proration import Period, prorate
++from billing.retries import RetryQueue
++from billing.statements import statement
++from billing.store import Archive
++
++
++class BackportRegressions(unittest.TestCase):
++    def test_bom_partner_csv(self):
++        text = ('\ufeffinvoice_id,customer,issued,line_id,description,quantity,unit_price,taxable\n'
++                'I,desk,2025-01-01,L,"Shipping, express",1,1.00,yes\n')
++        self.assertEqual(read_invoices(text)[0].lines[0].description, 'Shipping, express')
++
++    def test_volume_discount_includes_threshold(self):
++        tiers = [{'id': 'bulk', 'minimum_cents': 2000, 'basis_points': 500}]
++        self.assertEqual(discount_for(2000, tiers), {'tier': 'bulk', 'cents': 100})
++
++    def test_credit_remainder_goes_to_largest_fraction(self):
++        self.assertEqual(allocate(4, {'A': 2, 'B': 3, 'C': 5}), {'A': 1, 'B': 1, 'C': 2})
++
++    def test_negative_tax_half_cent_rounds_away_from_zero(self):
++        self.assertEqual(round_ratio(-5, 2), -3)
++        self.assertEqual(round_ratio(5, 2), 3)
++
++    def test_proration_excludes_final_day(self):
++        self.assertEqual(prorate(3000, Period('2025-01-01', '2025-01-31'),
++                                 Period('2025-01-05', '2025-01-06')), 100)
++
++    def test_adjustment_preserves_customer_credit(self):
++        invoice = Invoice('I', 'desk', '2025-01-01', (Line('L', 'work', 1, 100),), -250)
++        self.assertEqual(quote(invoice)['total_cents'], -150)
++
++    def test_refund_limit_is_per_capture(self):
++        ledger = Ledger()
++        for number in (1, 2):
++            ledger.capture(f'pay{number}', {'id': f'P{number}', 'invoice_id': 'I',
++                                           'amount_cents': 100, 'date': '2025-01-01'})
++        ledger.refund('r1', {'id': 'R1', 'payment_id': 'P1', 'amount_cents': 90, 'date': '2025-01-02'})
++        ledger.refund('r2', {'id': 'R2', 'payment_id': 'P2', 'amount_cents': 100, 'date': '2025-01-02'})
++        self.assertEqual(ledger.refunded('P2'), 100)
++
++    def test_key_reuse_with_different_request_is_rejected(self):
++        journal = Journal()
++        journal.remember('key', {'amount': 100}, {'accepted': True})
++        with self.assertRaises(ValueError):
++            journal.lookup('key', {'amount': 200})
++        self.assertEqual(journal.lookup('key', {'amount': 100}), {'accepted': True})
++
++    def test_retry_is_due_at_scheduled_instant(self):
++        queue = RetryQueue()
++        queue.add('job', '2025-01-01T12:00:00')
++        self.assertEqual([job['id'] for job in queue.due('2025-01-01T12:00:00')], ['job'])
++
++    def test_statement_end_date_is_exclusive(self):
++        items = [{'id': 'I', 'customer': 'desk', 'date': '2025-02-01', 'amount_cents': 100}]
++        report = statement('desk', '2025-01-01', '2025-02-01', items)
++        self.assertEqual(report['invoices'], [])
++        self.assertEqual(report['due_cents'], 0)
++
++    def test_archive_sequence_is_numeric(self):
++        def invoice(number):
++            return Invoice(f'INV-{number}', 'desk', '2025-01-01', (Line('L', 'work', 1, 100),))
++        self.assertEqual(Archive([invoice(9), invoice(10)]).next_id(), 'INV-11')

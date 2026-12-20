@@ -1,0 +1,6 @@
+id = "casebook-queries"
+category = "diagnosis"
+base = "python"
+test = "python -m unittest discover -s tests -v"
+timeout_secs = 180
+summary = "Reduce database and metadata requests for case management screens"

@@ -1,0 +1,6 @@
+id = "rust-rescale"
+category = "examples"
+base = "rust"
+test = "cargo test --offline -q"
+timeout_secs = 300
+summary = "rescale does not clamp to the target range as its doc says"

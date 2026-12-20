@@ -1,0 +1,330 @@
+diff --git a/src/build.js b/src/build.js
+--- a/src/build.js
++++ b/src/build.js
+@@ -1,31 +1,57 @@
+ import fs from 'node:fs/promises';
+ import path from 'node:path';
+-import { read } from './files.js';
++import { digest, read } from './files.js';
+ import { loadSite } from './site.js';
+-import { outputFor } from './routes.js';
++import { outputFor, urlFor } from './routes.js';
+ import { navigation } from './navigation.js';
+ import { renderPage } from './render.js';
++import { MANIFEST, loadManifest, hashes, validDeps } from './manifest.js';
++import { publish } from './publish.js';
++
++async function exists(file) {
++  try { return (await fs.stat(file)).isFile(); } catch { return false; }
++}
+ 
+-// The original builder wrote every output on each invocation. The preview
+-// command calls this too, but incremental state is not yet wired up.
+ export async function build(siteDir, outputDir, { incremental = false } = {}) {
+   const root = path.resolve(siteDir), output = path.resolve(outputDir);
++  if (root === output || output.startsWith(root + path.sep) || root.startsWith(output + path.sep)) throw new Error('source and output must be separate');
++  const previous = await loadManifest(output);
+   const site = await loadSite(root);
+   const nav = navigation(site.pages);
+-  const rendered = [], copied = [];
+-  await fs.mkdir(output, { recursive: true });
++  const routes = JSON.stringify([...site.pages.values()].map(p => [p.source, urlFor(p.source), p.title, p.order]).sort());
++  const signature = digest(Buffer.from(routes + '\n' + site.name));
++  const owned = new Set([MANIFEST]);
++  const writes = new Map(), pages = {}, assets = {}, rendered = [], copied = [];
++  function claim(name) {
++    if (owned.has(name)) throw new Error(`output collision: ${name}`);
++    owned.add(name);
++  }
++  for (const page of site.pages.values()) claim(outputFor(page.source));
++  for (const asset of site.assets) claim(asset);
++  // An unchanged page has already had its links and template validated. Routes
++  // are part of its signature, so a removed target forces revalidation.
+   for (const page of site.pages.values()) {
+-    const result = await renderPage(root, page, site, nav);
+-    const destination = path.join(output, outputFor(page.source));
+-    await fs.mkdir(path.dirname(destination), { recursive: true });
+-    await fs.writeFile(destination, result.html);
+-    rendered.push(page.source);
++    const destination = outputFor(page.source);
++    const old = previous?.pages?.[page.source];
++    const reusable = incremental && old && old.output === destination && old.signature === signature && old.deps?.[page.source] && await validDeps(root, old.deps) && await exists(path.join(output, destination));
++    if (reusable) pages[page.source] = old;
++    else {
++      const result = await renderPage(root, page, site, nav);
++      pages[page.source] = { output: destination, signature, deps: await hashes(root, result.deps) };
++      writes.set(destination, result.html);
++      rendered.push(page.source);
++    }
+   }
+   for (const asset of site.assets) {
+-    const destination = path.join(output, asset);
+-    await fs.mkdir(path.dirname(destination), { recursive: true });
+-    await fs.writeFile(destination, await read(root, asset));
+-    copied.push(asset);
++    const bytes = await read(root, asset);
++    const hash = digest(bytes);
++    assets[asset] = hash;
++    if (!incremental || previous?.assets?.[asset] !== hash || !await exists(path.join(output, asset))) {
++      writes.set(asset, bytes);
++      copied.push(asset);
++    }
+   }
+-  return { rendered: rendered.sort(), copied: copied.sort(), removed: [] };
++  const manifest = { version: 2, pages, assets, owned: [...owned].filter(x => x !== MANIFEST).sort() };
++  const removed = await publish(output, writes, previous?.owned ?? [], owned, manifest);
++  return { rendered: rendered.sort(), copied: copied.sort(), removed };
+ }
+diff --git a/src/files.js b/src/files.js
+--- a/src/files.js
++++ b/src/files.js
+@@ -4,12 +4,17 @@ import crypto from 'node:crypto';
+ 
+ export const slash = value => value.split(path.sep).join('/');
+ 
+-// v1 pages and assets were all immediate children of their folders.
+ export async function walk(root, prefix = '') {
+   let entries;
+   try { entries = await fs.readdir(path.join(root, prefix), { withFileTypes: true }); }
+   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+-  return entries.filter(entry => entry.isFile()).map(entry => path.posix.join(prefix, entry.name)).sort();
++  const result = [];
++  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
++    const rel = path.posix.join(prefix, entry.name);
++    if (entry.isDirectory()) result.push(...await walk(root, rel));
++    else if (entry.isFile()) result.push(rel);
++  }
++  return result;
+ }
+ 
+ export function within(root, relative) {
+diff --git a/src/includes.js b/src/includes.js
+--- a/src/includes.js
++++ b/src/includes.js
+@@ -1,15 +1,17 @@
+ import path from 'node:path';
+-import { read } from './files.js';
++import { read, within } from './files.js';
+ 
+-// v1 include files were standalone snippets; expansion is one level deep.
+-export async function expandIncludes(root, source, text, deps) {
++export async function expandIncludes(root, source, text, deps, stack = [source]) {
+   const regex = /\{\{include\s+([^}\s]+)\}\}/g;
+   let result = '', last = 0;
+   for (const match of text.matchAll(regex)) {
+     result += text.slice(last, match.index);
+-    const relative = path.posix.join(path.posix.dirname(source), match[1]);
+-    result += (await read(root, relative)).toString('utf8');
++    const relative = path.posix.normalize(path.posix.join(path.posix.dirname(source), match[1]));
++    within(root, relative);
++    if (stack.includes(relative)) throw new Error(`include cycle: ${relative}`);
++    const content = (await read(root, relative)).toString('utf8');
+     deps.add(relative);
++    result += await expandIncludes(root, relative, content, deps, [...stack, relative]);
+     last = match.index + match[0].length;
+   }
+   return result + text.slice(last);
+diff --git a/src/navigation.js b/src/navigation.js
+--- a/src/navigation.js
++++ b/src/navigation.js
+@@ -2,6 +2,6 @@ import { escapeHtml } from './escape.js';
+ import { urlFor } from './routes.js';
+ 
+ export function navigation(pages) {
+-  const sorted = [...pages.values()].sort((a, b) => a.title.localeCompare(b.title));
++  const sorted = [...pages.values()].sort((a, b) => a.order - b.order || urlFor(a.source).localeCompare(urlFor(b.source)));
+   return '<ul>' + sorted.map(p => `<li><a href="${escapeHtml(urlFor(p.source))}">${escapeHtml(p.title)}</a></li>`).join('') + '</ul>';
+ }
+diff --git a/src/routes.js b/src/routes.js
+--- a/src/routes.js
++++ b/src/routes.js
+@@ -1,14 +1,19 @@
+ import path from 'node:path';
+ 
+ export function outputFor(source) {
+-  return path.posix.basename(source).replace(/\.md$/, '.html');
++  return source.slice('pages/'.length).replace(/\.md$/, '.html');
+ }
+ export function urlFor(source) {
+-  return '/' + outputFor(source);
++  const output = outputFor(source);
++  if (output === 'index.html') return '/';
++  if (output.endsWith('/index.html')) return '/' + output.slice(0, -'index.html'.length);
++  return '/' + output;
+ }
+ export function linkTo(source, target, pages) {
+   if (target.startsWith('#') || /^https:\/\//.test(target)) return target;
+   const [name, fragment] = target.split('#', 2);
+   if (!name.endsWith('.md')) return target;
+-  return '/' + path.posix.basename(name, '.md') + '.html' + (fragment === undefined ? '' : '#' + fragment);
++  const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), name));
++  if (!pages.has(resolved)) throw new Error(`missing page link: ${source} -> ${target}`);
++  return urlFor(resolved) + (fragment === undefined ? '' : '#' + fragment);
+ }
+diff --git a/src/templates.js b/src/templates.js
+--- a/src/templates.js
++++ b/src/templates.js
+@@ -1,17 +1,30 @@
+ import path from 'node:path';
+-import { read } from './files.js';
++import { read, within } from './files.js';
+ import { escapeHtml } from './escape.js';
+ 
++async function expand(root, file, variables, deps, stack) {
++  within(root, file);
++  if (stack.includes(file)) throw new Error(`partial cycle: ${file}`);
++  deps.add(file);
++  const text = (await read(root, file)).toString('utf8');
++  const pattern = /\{\{\s*(>\s*[^}\s]+|[\w.]+)\s*\}\}/g;
++  let result = '', last = 0;
++  for (const m of text.matchAll(pattern)) {
++    result += text.slice(last, m.index);
++    if (m[1].startsWith('>')) {
++      const name = m[1].slice(1).trim();
++      const partial = path.posix.join('partials', name + '.html');
++      if (!partial.startsWith('partials/')) throw new Error(`invalid partial: ${name}`);
++      result += await expand(root, partial, variables, deps, [...stack, file]);
++    } else if (Object.hasOwn(variables, m[1])) result += variables[m[1]];
++    else throw new Error(`unknown template variable: ${m[1]}`);
++    last = m.index + m[0].length;
++  }
++  return result + text.slice(last);
++}
++
+ export async function renderTemplate(root, page, body, nav, siteName, deps) {
+   const layout = path.posix.join('layouts', page.layout + '.html');
+-  deps.add(layout);
+-  let text = (await read(root, layout)).toString('utf8');
+-  const pattern = /\{\{>\s*([^}\s]+)\s*\}\}/g;
+-  for (const m of [...text.matchAll(pattern)]) {
+-    const partial = path.posix.join('partials', m[1] + '.html');
+-    deps.add(partial);
+-    text = text.replace(m[0], (await read(root, partial)).toString('utf8'));
+-  }
+-  const values = { title: escapeHtml(page.title), body, nav, 'site.name': escapeHtml(siteName) };
+-  return text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key) => values[key] ?? '');
++  if (!layout.startsWith('layouts/')) throw new Error(`invalid layout: ${page.layout}`);
++  return expand(root, layout, { title: escapeHtml(page.title), body, nav, 'site.name': escapeHtml(siteName) }, deps, []);
+ }
+diff --git a/src/manifest.js b/src/manifest.js
+new file mode 100644
+--- /dev/null
++++ b/src/manifest.js
+@@ -0,0 +1,30 @@
++import fs from 'node:fs/promises';
++import path from 'node:path';
++import { digest, read } from './files.js';
++
++export const MANIFEST = '.atlas-manifest.json';
++
++export async function loadManifest(output) {
++  try {
++    const data = JSON.parse(await fs.readFile(path.join(output, MANIFEST), 'utf8'));
++    if (data.version !== 2 || !data.pages || !data.assets || !Array.isArray(data.owned)) return null;
++    if (data.owned.some(name => typeof name !== 'string' || name.startsWith('/') || name.split('/').includes('..'))) return null;
++    return data;
++  } catch { return null; }
++}
++
++export async function hashes(root, deps) {
++  const result = {};
++  for (const file of [...deps].sort()) result[file] = digest(await read(root, file));
++  return result;
++}
++
++export async function validDeps(root, deps) {
++  if (!deps || typeof deps !== 'object') return false;
++  try {
++    for (const [file, hash] of Object.entries(deps)) {
++      if (digest(await read(root, file)) !== hash) return false;
++    }
++    return true;
++  } catch { return false; }
++}
+diff --git a/src/publish.js b/src/publish.js
+new file mode 100644
+--- /dev/null
++++ b/src/publish.js
+@@ -0,0 +1,22 @@
++import fs from 'node:fs/promises';
++import path from 'node:path';
++import { within } from './files.js';
++import { MANIFEST } from './manifest.js';
++
++export async function publish(output, writes, oldOwned, newOwned, manifest) {
++  await fs.mkdir(output, { recursive: true });
++  const removed = [];
++  for (const name of oldOwned) {
++    if (!newOwned.has(name)) {
++      await fs.rm(within(output, name), { force: true });
++      removed.push(name);
++    }
++  }
++  for (const [name, bytes] of writes) {
++    const dest = within(output, name);
++    await fs.mkdir(path.dirname(dest), { recursive: true });
++    await fs.writeFile(dest, bytes);
++  }
++  await fs.writeFile(path.join(output, MANIFEST), JSON.stringify(manifest, null, 2) + '\n');
++  return removed.sort();
++}
+diff --git a/src/watch.js b/src/watch.js
+--- a/src/watch.js
++++ b/src/watch.js
+@@ -1,13 +1,25 @@
+ import fs from 'node:fs';
+ import { build } from './build.js';
+ 
+-// Early preview support rebuilds when a source event arrives.
+ export async function watch(site, output, { onBuild = () => {}, onError = console.error } = {}) {
++  let running = false, queued = false, closed = false;
++  const idle = [];
+   async function rebuild() {
+-    try { onBuild(await build(site, output)); }
+-    catch (error) { onError(error); }
++    if (running) { queued = true; return; }
++    running = true;
++    do {
++      queued = false;
++      try { onBuild(await build(site, output, { incremental: true })); }
++      catch (error) { onError(error); }
++    } while (queued && !closed);
++    running = false;
++    for (const resolve of idle.splice(0)) resolve();
+   }
+   await rebuild();
+   const watcher = fs.watch(site, { recursive: true }, () => { void rebuild(); });
+-  return { close() { watcher.close(); } };
++  return { async close() {
++    closed = true;
++    watcher.close();
++    if (running) await new Promise(resolve => idle.push(resolve));
++  } };
+ }
+diff --git a/test/incremental-regression.test.js b/test/incremental-regression.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/incremental-regression.test.js
+@@ -0,0 +1,22 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs/promises';
++import os from 'node:os';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { build } from '../src/build.js';
++
++test('removed owned assets do not remove unrelated output', async t => {
++  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-reference-'));
++  t.after(() => fs.rm(temp, { recursive: true, force: true }));
++  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
++  const site = path.join(temp, 'site'), out = path.join(temp, 'out');
++  await fs.cp(path.join(root, 'example'), site, { recursive: true });
++  await build(site, out);
++  await fs.writeFile(path.join(out, 'manual.txt'), 'unowned');
++  await fs.rm(path.join(site, 'assets/style.css'));
++  await build(site, out, { incremental: true });
++  assert.equal(await fs.readFile(path.join(out, 'manual.txt'), 'utf8'), 'unowned');
++  await assert.rejects(fs.stat(path.join(out, 'assets/style.css')));
++  assert.match(await fs.readFile(path.join(out, 'index.html'), 'utf8'), /Welcome/);
++});

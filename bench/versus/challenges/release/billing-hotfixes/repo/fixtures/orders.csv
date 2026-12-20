@@ -1,0 +1,4 @@
+invoice_id,customer,issued,line_id,description,quantity,unit_price,taxable
+INV-1,harbor,2025-01-10,L1,"Freight, insured",2,12.50,yes
+INV-2,ridge,2025-01-11,R1,Hosting,1,40.00,no
+INV-1,harbor,2025-01-10,L2,Handling,1,5.00,no

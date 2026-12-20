@@ -1,0 +1,6 @@
+id = "board-regressions"
+category = "release"
+base = "node"
+test = "node --test"
+timeout_secs = 120
+summary = "Repair planning board regressions across search, scheduling and persistence"
