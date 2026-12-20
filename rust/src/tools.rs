@@ -1986,6 +1986,38 @@ mod tests {
     }
 
     #[test]
+    fn exec_reads_count_for_file_names_with_spaces_and_quotes() {
+        let directory = tempfile::tempdir().unwrap();
+        let names = [
+            "module notes.rs",
+            "owner's-module.rs",
+            "a b.rs",
+            "it's x.rs",
+            "c\\d e.rs",
+        ];
+        for name in names {
+            fs::write(directory.path().join(name), "one\ntwo\n").unwrap();
+        }
+        let config = json!({"workspace":directory.path()});
+        let mut state = ToolState::new(&config).unwrap();
+        let shows = [
+            json!({"argv":["cat","module notes.rs"],"cwd":"."}),
+            json!({"argv":["cat","-n","owner's-module.rs"],"cwd":"."}),
+            json!({"argv":["sh","-c","cat 'a b.rs'; cat \"it's x.rs\""],"cwd":"."}),
+            json!({"argv":["sh","-c","cat c\\\\d\\ e.rs"],"cwd":"."}),
+        ];
+        for show in shows {
+            let shown = execute(&mut state, &config, "exec", &show.to_string()).unwrap();
+            assert_eq!(shown["ok"], true, "{shown}");
+        }
+        for name in names {
+            let arguments = json!({"path":name,"old_text":"one","new_text":"changed"}).to_string();
+            let edited = execute(&mut state, &config, "edit_file", &arguments).unwrap();
+            assert_eq!(edited["ok"], true, "{name}: {edited}");
+        }
+    }
+
+    #[test]
     fn exec_accepts_the_string_argv_shapes_models_send() {
         let directory = tempfile::tempdir().unwrap();
         let config = json!({"workspace":directory.path()});

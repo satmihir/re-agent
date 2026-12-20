@@ -122,8 +122,9 @@ fn remember_shown(
     }
     let mut named = vec![];
     for word in commands.iter().flatten() {
-        for token in word.split(|c: char| c.is_whitespace() || "'\"`;|&<>()$".contains(c)) {
-            named.extend(expand(dir, token));
+        named.extend(expand(dir, word));
+        for token in shell_words(word) {
+            named.extend(expand(dir, &token));
         }
     }
     named.sort();
@@ -168,6 +169,40 @@ fn collect_stdout(value: &Value, into: &mut String) {
         Value::Array(items) => items.iter().for_each(|v| collect_stdout(v, into)),
         _ => {}
     }
+}
+
+/// shell_words splits a command line into the words a shell would pass, honouring single and
+/// double quotes and backslash escapes, and breaking at whitespace and at `;|&<>()$` and backticks
+/// outside quotes. It expands nothing; a word it cannot read is only a file it does not name.
+fn shell_words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quote) = (vec![], String::new(), None::<char>);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') => match chars.next() {
+                Some(n @ ('"' | '\\' | '$' | '`')) => word.push(n),
+                Some(n) => {
+                    word.push('\\');
+                    word.push(n);
+                }
+                None => word.push('\\'),
+            },
+            (Some(_), c) => word.push(c),
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => word.extend(chars.next()),
+            (None, c) if c.is_whitespace() || ";|&<>()$`".contains(c) => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            (None, c) => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 /// expand resolves one shell word against the command's directory, with a single `*` in its last
