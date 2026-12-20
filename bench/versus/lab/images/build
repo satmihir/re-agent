@@ -1,0 +1,11 @@
+#!/bin/sh
+# Builds the lab's base images (harness-lab/python:1, node:1, rust:1) and its internal network.
+# Run once on the box, from anywhere: lab/images/build
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+for base in python node rust; do
+    docker build -q -t "harness-lab/$base:1" "$here/$base"
+done
+docker network inspect harness-lab >/dev/null 2>&1 \
+    || docker network create --internal --label harness-lab=1 harness-lab >/dev/null
+docker image ls 'harness-lab/*'

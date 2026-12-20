@@ -1,0 +1,6 @@
+id = "batch-receipts"
+category = "migration"
+base = "python"
+test = "python -m unittest discover -s tests -v"
+timeout_secs = 120
+summary = "Migrate accounting batch import to durable per-row receipts and safe replay"

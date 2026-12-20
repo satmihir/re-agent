@@ -1,0 +1,132 @@
+diff --git a/reports/plugins/csv.py b/reports/plugins/csv.py
+--- a/reports/plugins/csv.py
++++ b/reports/plugins/csv.py
+@@ -8,2 +8,2 @@
+-    writer.writerow([c['key'] for c in columns])
++    writer.writerow([c.get('label', c['key']) for c in columns])
+     for row in rows:
+diff --git a/reports/plugins/tsv.py b/reports/plugins/tsv.py
+--- a/reports/plugins/tsv.py
++++ b/reports/plugins/tsv.py
+@@ -8,2 +8,2 @@
+-    writer.writerow([c['key'] for c in columns])
++    writer.writerow([c.get('label', c['key']) for c in columns])
+     for row in rows:
+diff --git a/reports/plugins/fixed.py b/reports/plugins/fixed.py
+--- a/reports/plugins/fixed.py
++++ b/reports/plugins/fixed.py
+@@ -5,2 +5,2 @@
+-    names = [c['key'] for c in columns]
++    names = [c.get('label', c['key']) for c in columns]
+     widths = [max(12, len(name)) for name in names]
+diff --git a/reports/plugins/terminal.py b/reports/plugins/terminal.py
+--- a/reports/plugins/terminal.py
++++ b/reports/plugins/terminal.py
+@@ -5,2 +5,2 @@
+-    names = [c['key'] for c in columns]
++    names = [c.get('label', c['key']) for c in columns]
+     values = [[str(row.get(c['key'], '')) for c in columns] for row in rows]
+diff --git a/reports/plugins/html.py b/reports/plugins/html.py
+--- a/reports/plugins/html.py
++++ b/reports/plugins/html.py
+@@ -6,2 +6,2 @@
+-    headings = ''.join('<th>' + escape(str(c['key'])) + '</th>' for c in columns)
++    headings = ''.join('<th>' + escape(str(c.get('label', c['key']))) + '</th>' for c in columns)
+     body = ''.join('<tr>' + ''.join('<td>' + escape(str(row.get(c['key'], ''))) + '</td>' for c in columns) + '</tr>' for row in rows)
+diff --git a/reports/plugins/xml.py b/reports/plugins/xml.py
+--- a/reports/plugins/xml.py
++++ b/reports/plugins/xml.py
+@@ -10,2 +10,2 @@
+-            lines.append('    <field name=' + quoteattr(c['key']) + '>' + escape(str(row.get(c['key'], ''))) + '</field>')
++            lines.append('    <field name=' + quoteattr(c.get('label', c['key'])) + '>' + escape(str(row.get(c['key'], ''))) + '</field>')
+         lines.append('  </row>')
+diff --git a/reports/plugins/json.py b/reports/plugins/json.py
+--- a/reports/plugins/json.py
++++ b/reports/plugins/json.py
+@@ -6,2 +6,2 @@
+-    records = [{c['key']: row.get(c['key'], '') for c in columns} for row in rows]
++    records = [{c.get('label', c['key']): row.get(c['key'], '') for c in columns} for row in rows]
+     return json.dumps(records, ensure_ascii=False) + '\n'
+diff --git a/reports/plugins/repr.py b/reports/plugins/repr.py
+--- a/reports/plugins/repr.py
++++ b/reports/plugins/repr.py
+@@ -5,2 +5,2 @@
+-    records = [{c['key']: row.get(c['key'], '') for c in columns} for row in rows]
++    records = [{c.get('label', c['key']): row.get(c['key'], '') for c in columns} for row in rows]
+     return repr(records) + '\n'
+diff --git a/reports/plugins/jsonl.py b/reports/plugins/jsonl.py
+--- a/reports/plugins/jsonl.py
++++ b/reports/plugins/jsonl.py
+@@ -5,2 +5,2 @@
+ def render(columns, rows):
+-    return ''.join(json.dumps({c['key']: row.get(c['key'], '') for c in columns}, ensure_ascii=False) + '\n' for row in rows)
++    return ''.join(json.dumps({c.get('label', c['key']): row.get(c['key'], '') for c in columns}, ensure_ascii=False) + '\n' for row in rows)
+diff --git a/reports/plugins/markdown.py b/reports/plugins/markdown.py
+--- a/reports/plugins/markdown.py
++++ b/reports/plugins/markdown.py
+@@ -9,2 +9,2 @@
+-    header = '| ' + ' | '.join(cell(c['key']) for c in columns) + ' |\n'
++    header = '| ' + ' | '.join(cell(c.get('label', c['key'])) for c in columns) + ' |\n'
+     divider = '| ' + ' | '.join('---' for c in columns) + ' |\n'
+diff --git a/reports/plugins/latex.py b/reports/plugins/latex.py
+--- a/reports/plugins/latex.py
++++ b/reports/plugins/latex.py
+@@ -11,2 +11,2 @@
+-    lines.append(' & '.join(escape(c['key']) for c in columns) + r' \\')
++    lines.append(' & '.join(escape(c.get('label', c['key'])) for c in columns) + r' \\')
+     lines.extend(' & '.join(escape(row.get(c['key'], '')) for c in columns) + r' \\' for row in rows)
+diff --git a/reports/plugins/sql.py b/reports/plugins/sql.py
+--- a/reports/plugins/sql.py
++++ b/reports/plugins/sql.py
+@@ -13,2 +13,2 @@
+-    names = ', '.join(identifier(c['key']) for c in columns)
++    names = ', '.join(identifier(c.get('label', c['key'])) for c in columns)
+     return ''.join('INSERT INTO report (' + names + ') VALUES (' + ', '.join(literal(row.get(c['key'], '')) for c in columns) + ');\n' for row in rows)
+diff --git a/reports/plugins/ini.py b/reports/plugins/ini.py
+--- a/reports/plugins/ini.py
++++ b/reports/plugins/ini.py
+@@ -9,2 +9,2 @@
+-            lines.append(c['key'] + ' = ' + str(row.get(c['key'], '')).replace('\n', '\\n'))
++            lines.append(c.get('label', c['key']) + ' = ' + str(row.get(c['key'], '')).replace('\n', '\\n'))
+     return '\n'.join(lines) + ('\n' if lines else '')
+diff --git a/reports/plugins/yaml.py b/reports/plugins/yaml.py
+--- a/reports/plugins/yaml.py
++++ b/reports/plugins/yaml.py
+@@ -16,2 +16,2 @@
+-            lines.append(prefix + scalar(c['key']) + ': ' + scalar(row.get(c['key'], '')))
++            lines.append(prefix + scalar(c.get('label', c['key'])) + ': ' + scalar(row.get(c['key'], '')))
+     return '\n'.join(lines) + '\n'
+diff --git a/tests/test_labels.py b/tests/test_labels.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_labels.py
+@@ -0,0 +1,29 @@
++import importlib
++import json
++import subprocess
++import sys
++
++from reports.__main__ import FORMATS
++
++
++def test_labels_render_with_existing_formatting_and_stable_lookup():
++    columns = [{'key': 'raw', 'label': 'Label, "one"'},
++               {'key': 'second', 'label': ''}, {'key': 'other'}]
++    rows = [{'raw': 'value', 'second': 'zero', 'other': 'last'}, {'raw': 'next'}]
++    # The old key-only API is an oracle for each format's escaping rules.
++    renamed = [{'key': 'Label, "one"'}, {'key': ''}, {'key': 'other'}]
++    remapped = [{'Label, "one"': 'value', '': 'zero', 'other': 'last'},
++                {'Label, "one"': 'next'}]
++    for name in FORMATS:
++        plugin = importlib.import_module('reports.plugins.' + name)
++        assert plugin.render(columns, rows) == plugin.render(renamed, remapped), name
++
++
++def test_cli_honors_aliases_for_each_exporter():
++    report = {'columns': [{'key': 'raw', 'label': 'Title'}], 'rows': [{'raw': 'Ada'}]}
++    for name in FORMATS:
++        result = subprocess.run([sys.executable, '-m', 'reports', name], input=json.dumps(report),
++                                text=True, capture_output=True, check=True)
++        assert 'Title' in result.stdout, name
++        assert 'Ada' in result.stdout, name
++        assert 'raw' not in result.stdout, name

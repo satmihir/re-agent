@@ -1,0 +1,38 @@
+diff --git a/data/alder.csv b/data/alder.csv
+--- a/data/alder.csv
++++ b/data/alder.csv
+@@ -1,4 +1,5 @@
+ supplier_sku,catalog_id,display_name,stock_bin
+ AL-CUP-BLK-12,A-100,"Mug, ink black, 12 oz",A01-04
++AL-MUG-INK-12,A-100,"Mug, ink black, 12 oz",A01-04
+ AL-CUP-RED-08,A-101,"Mug ""Poppy"", red, 8 oz",A01-05
+ AL-BOWL-BLU-06,A-103,"Bowl, blue, 6 in",A02-04
+@@ -26,3 +27,4 @@
+ AL-BOWL-CRM-04,A-125,"Bowl, cream, 4 in",A02-05
+ AL-BOWL-CRM-06,A-102,"Bowl, cream, 6 in",A02-03
++AL-DISH-CRM-06,A-102,"Bowl, cream, 6 in",A02-03
+ AL-BOWL-CRM-08,A-126,"Bowl, cream, 8 in",A02-06
+@@ -44,3 +46,4 @@
+ AL-TEA-RED-02,A-143,"Tea ""Ruby"", red, 2 oz",A03-04
+ AL-TEA-RED-04,A-104,"Tea ""Ruby"", red, 4 oz",A03-02
++AL-INF-RED-04,A-104,"Tea ""Ruby"", red, 4 oz",A03-02
+ AL-TEA-RED-08,A-144,"Tea ""Ruby"", red, 8 oz",A03-05
+diff --git a/data/beacon.csv b/data/beacon.csv
+--- a/data/beacon.csv
++++ b/data/beacon.csv
+@@ -1,4 +1,5 @@
+ supplier_sku,catalog_id,display_name,stock_bin
+ BC-TRAY-OAK-S,B-100,"Oak serving tray, small",B01-06
++BC-SERVE-OAK-S,B-100,"Oak serving tray, small",B01-06
+ BC-TRAY-OAK-L,B-101,"Oak serving tray, large",B01-07
+ BC-CNDL-sge-02,B-103,"Candle, sea glass, 2 pack",B02-09
+@@ -20,3 +21,4 @@
+ BC-CNDL-SGE-01,B-119,"Candle, sage, single",B02-01
+ BC-CNDL-SGE-02,B-102,"Candle, sage, 2 pack",B02-08
++BC-LIGHT-SGE-02,B-102,"Candle, sage, 2 pack",B02-08
+ BC-CNDL-SGE-04,B-120,"Candle, sage, 4 pack",B02-02
+@@ -41,3 +43,4 @@
+ BC-TWL-NAV-M,B-139,"Towel ""Harbor"", navy, medium",B03-01
+ BC-TWL-NAV-L,B-104,"Towel ""Harbor"", navy, large",B03-05
++BC-LINEN-NAV-L,B-104,"Towel ""Harbor"", navy, large",B03-05
+ BC-TWL-WHT-S,B-140,"Towel, white, small",B03-02

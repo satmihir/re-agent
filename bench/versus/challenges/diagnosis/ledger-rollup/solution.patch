@@ -1,0 +1,11 @@
+diff --git a/ledger/aggregate.py b/ledger/aggregate.py
+--- a/ledger/aggregate.py
++++ b/ledger/aggregate.py
+@@ -14,5 +14,6 @@ def rollup(paths):
+     totals = {}
+     for path in paths:
+         part = partition_totals(read_postings(path))
+-        totals.update(part)
++        for key, amount in part.items():
++            totals[key] = totals.get(key, 0) + amount
+     return totals

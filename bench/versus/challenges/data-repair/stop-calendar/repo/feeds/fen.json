@@ -1,0 +1,13 @@
+{
+  "operator": "Fen",
+  "routes": [
+    {"route": "F8", "service": "F_RIVER", "time": "06:55", "description": "River crossings to the depot"},
+    {"route": "F8E", "service": "F_EVENING", "time": "20:15", "description": "Late river crossing"},
+    {"route": "F1", "service": "F_MARKET", "time": "09:00", "description": "Fen market days"}
+  ],
+  "services": {
+    "F_RIVER": {"start": "2026-09-01", "end": "2027-04-01", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-24": 1, "2026-12-25": 2, "2027-01-01": 2}},
+    "F_EVENING": {"start": "2026-09-01", "end": "2027-04-01", "weekdays": [4,5], "exceptions": {"2026-12-25": 2}},
+    "F_MARKET": {"start": "2026-09-01", "end": "2027-04-01", "weekdays": [2,5], "exceptions": {"2026-12-26": 2}}
+  }
+}

@@ -1,0 +1,452 @@
+diff --git a/sheet/evaluator.py b/sheet/evaluator.py
+index 386b952..378f732 100644
+--- a/sheet/evaluator.py
++++ b/sheet/evaluator.py
+@@ -11,7 +11,7 @@ def evaluate(node, lookup):
+     if kind == 'ref':
+         return lookup(node[1])
+     if kind == 'range':
+-        return [lookup(node[1]), lookup(node[2])]
++        return [lookup(address) for address in rectangle(node[1], node[2])]
+     if kind == 'call':
+         return call(node[1], node[2], lambda child: evaluate(child, lookup))
+     if kind == 'unary':
+diff --git a/sheet/functions.py b/sheet/functions.py
+index e4070ee..c615148 100644
+--- a/sheet/functions.py
++++ b/sheet/functions.py
+@@ -15,13 +15,9 @@ def call(name, args, evaluate):
+             return condition
+         if isinstance(condition, list):
+             return '#VALUE!'
+-        yes = evaluate(args[1])
+-        no = evaluate(args[2])
+-        for result in (yes, no):
+-            if is_error(result):
+-                return result
+-        return yes if condition else no
+-    if name != 'SUM':
++        result = evaluate(args[1] if condition else args[2])
++        return '#VALUE!' if isinstance(result, list) else result
++    if name not in ('SUM', 'MIN', 'MAX'):
+         return '#NAME?'
+     if not args:
+         return '#VALUE!'
+diff --git a/sheet/parser.py b/sheet/parser.py
+index 1eaaede..86603f3 100644
+--- a/sheet/parser.py
++++ b/sheet/parser.py
+@@ -32,20 +32,20 @@ class Parser:
+ 
+     def add(self):
+         node = self.multiply()
+-        if self.peek() in ('+', '-'):
++        while self.peek() in ('+', '-'):
+             op = self.take()[1]
+-            node = ('binary', op, node, self.add())
++            node = ('binary', op, node, self.multiply())
+         return node
+ 
+     def multiply(self):
+         node = self.unary()
+-        if self.peek() in ('*', '/'):
++        while self.peek() in ('*', '/'):
+             op = self.take()[1]
+-            node = ('binary', op, node, self.multiply())
++            node = ('binary', op, node, self.unary())
+         return node
+ 
+     def unary(self):
+-        if self.peek() == '+':
++        if self.peek() in ('+', '-'):
+             return ('unary', self.take()[1], self.unary())
+         return self.primary()
+ 
+@@ -54,7 +54,7 @@ class Parser:
+         if kind == 'number':
+             return ('literal', float(value) if '.' in value else int(value))
+         if kind == 'string':
+-            return ('literal', value[1:-1])
++            return ('literal', value[1:-1].replace('""', '"'))
+         if kind == 'ref':
+             if self.peek() == ':':
+                 self.take(':')
+diff --git a/sheet/workbook.py b/sheet/workbook.py
+index a1d8f0d..a6f2e07 100644
+--- a/sheet/workbook.py
++++ b/sheet/workbook.py
+@@ -1,7 +1,7 @@
+ """Cell storage, calculation, and formula fill."""
+-from .addresses import canonical, decode, shift
++from .addresses import canonical
++from .edits import copy_cell, plan
+ from .evaluator import evaluate
+-from .lexer import tokenize
+ from .parser import parse
+ 
+ 
+@@ -9,13 +9,41 @@ class Workbook:
+     def __init__(self):
+         self.cells = {}
+         self.cache = {}
++        self._undo = []
++        self._redo = []
+ 
+     def set(self, address, value):
+         address = canonical(address)
+         if not isinstance(value, (str, int, float)):
+             raise ValueError('cell value must be number or text')
+         self.cells[address] = value
+-        self.cache.pop(address, None)
++        self.cache.clear()
++        self._undo.clear()
++        self._redo.clear()
++
++    def apply_batch(self, operations):
++        updated = plan(self.cells, operations)
++        if updated != self.cells:
++            self._undo.append(self.cells.copy())
++            self._redo.clear()
++            self.cells = updated
++            self.cache.clear()
++
++    def undo(self):
++        if not self._undo:
++            return False
++        self._redo.append(self.cells.copy())
++        self.cells = self._undo.pop()
++        self.cache.clear()
++        return True
++
++    def redo(self):
++        if not self._redo:
++            return False
++        self._undo.append(self.cells.copy())
++        self.cells = self._redo.pop()
++        self.cache.clear()
++        return True
+ 
+     def get(self, address):
+         return self._get(canonical(address), set())
+@@ -23,40 +51,62 @@ class Workbook:
+     def _get(self, address, active):
+         address = canonical(address)
+-        if address in active:
+-            return '#VALUE!'
+-        if address in self.cache:
+-            return self.cache[address]
+-        value = self.cells.get(address, 0)
+-        if isinstance(value, str) and value.startswith('='):
+-            try:
+-                node = parse(value[1:])
+-            except ValueError:
+-                return '#PARSE!'
+-            active.add(address)
+-            try:
+-                value = evaluate(node, lambda ref: self._get(ref, active))
+-                if isinstance(value, list):
+-                    value = '#VALUE!'
+-            finally:
+-                active.remove(address)
+-        self.cache[address] = value
+-        return value
++        class NeedCell(Exception):
++            def __init__(self, ref):
++                self.ref = ref
++
++        def lookup(ref):
++            ref = canonical(ref)
++            if ref in active:
++                return '#CYCLE!'
++            if ref not in self.cache:
++                raise NeedCell(ref)
++            return self.cache[ref]
++
++        # Suspend the current expression at the first unresolved reference.
++        # Once that cell is cached, retry it. Evaluating only the references
++        # actually requested by evaluate preserves left-to-right and lazy IF.
++        stack = [(address, None)]
++        while stack:
++            current, node = stack[-1]
++            if node is None:
++                if current in self.cache:
++                    stack.pop()
++                    continue
++                value = self.cells.get(current, 0)
++                if not isinstance(value, str) or not value.startswith('='):
++                    self.cache[current] = value
++                    stack.pop()
++                    continue
++                try:
++                    node = parse(value[1:])
++                except ValueError:
++                    self.cache[current] = '#PARSE!'
++                    stack.pop()
++                    continue
++                active.add(current)
++                stack[-1] = (current, node)
++            try:
++                value = evaluate(node, lookup)
++            except NeedCell as missing:
++                stack.append((missing.ref, None))
++                continue
++            if isinstance(value, list):
++                value = '#VALUE!'
++            active.remove(current)
++            self.cache[current] = value
++            stack.pop()
++        return self.cache[address]
+ 
+     def copy(self, source, destination):
++        # Historical copy of an empty cell writes zero rather than removing it.
+         source = canonical(source)
+         destination = canonical(destination)
+-        value = self.cells.get(source, 0)
+-        if isinstance(value, str) and value.startswith('='):
+-            sc, sr, _, _ = decode(source)
+-            dc, dr, _, _ = decode(destination)
+-            text = value[1:]
+-            tokens = tokenize(text)
+-            parts = []
+-            previous = 0
+-            for kind, raw, start, end in tokens:
+-                if kind == 'ref':
+-                    parts.extend((text[previous:start], raw))
+-                    previous = end
+-            parts.append(text[previous:])
+-            value = '=' + ''.join(parts)
+-        self.set(destination, value)
++        cells = self.cells.copy()
++        if source not in cells:
++            cells[destination] = 0
++        else:
++            copy_cell(cells, source, destination)
++        self.cells = cells
++        self.cache.clear()
++        self._undo.clear()
++        self._redo.clear()
+diff --git a/sheet/cli.py b/sheet/cli.py
+index da8a040..b9d9877 100644
+--- a/sheet/cli.py
++++ b/sheet/cli.py
+@@ -1,16 +1,51 @@
+-"""Calculate a JSON workbook from a file."""
++"""Calculate a JSON workbook or run an editing session from a file."""
+ import json
+ import sys
+ from .workbook import Workbook
+ 
+ 
+-def main(args):
+-    if len(args) != 1:
+-        raise ValueError('usage: python -m sheet.cli FILE')
+-    with open(args[0], encoding='utf8') as stream:
++def load_object(path):
++    with open(path, encoding='utf8') as stream:
+         data = json.load(stream)
+     if not isinstance(data, dict):
+         raise ValueError('workbook must be a JSON object')
++    return data
++
++
++def session(data):
++    if set(data) != {'cells', 'commands', 'read'}:
++        raise ValueError('session needs cells, commands and read')
++    if not isinstance(data['cells'], dict):
++        raise ValueError('cells must be an object')
++    if not isinstance(data['commands'], list) or not isinstance(data['read'], list):
++        raise ValueError('commands and read must be lists')
++    book = Workbook()
++    for address, value in data['cells'].items():
++        book.set(address, value)
++    outcomes = []
++    for command in data['commands']:
++        if not isinstance(command, dict):
++            raise ValueError('command must be an object')
++        kind = command.get('op')
++        if kind == 'batch' and set(command) == {'op', 'edits'}:
++            book.apply_batch(command['edits'])
++            outcomes.append(True)
++        elif kind == 'undo' and set(command) == {'op'}:
++            outcomes.append(book.undo())
++        elif kind == 'redo' and set(command) == {'op'}:
++            outcomes.append(book.redo())
++        else:
++            raise ValueError('unknown or malformed command')
++    return {'values': {address: book.get(address) for address in data['read']},
++            'outcomes': outcomes}
++
++
++def main(args):
++    if len(args) == 2 and args[0] == '--session':
++        return session(load_object(args[1]))
++    if len(args) != 1:
++        raise ValueError('usage: python -m sheet.cli [--session] FILE')
++    data = load_object(args[0])
+     workbook = Workbook()
+     for address, value in data.items():
+         workbook.set(address, value)
+diff --git a/sheet/edits.py b/sheet/edits.py
+new file mode 100644
+index 0000000..d1e6901
+--- /dev/null
++++ b/sheet/edits.py
+@@ -0,0 +1,103 @@
++"""Plan a group of spreadsheet edits against an isolated working copy.
++
++Operations are processed in order; a failed operation raises before any planned
++state is published. Fill takes a source snapshot, because source and destination
++regions may overlap. Formulas are translated relative to their original cell.
++"""
++from .addresses import canonical, decode, encode, shift
++from .lexer import tokenize
++
++
++def translated(value, source, destination):
++    if not isinstance(value, str) or not value.startswith('='):
++        return value
++    sc, sr, _, _ = decode(source)
++    dc, dr, _, _ = decode(destination)
++    text = value[1:]
++    parts, previous = [], 0
++    for kind, raw, start, end in tokenize(text):
++        if kind == 'ref':
++            parts.extend((text[previous:start], shift(raw, dc - sc, dr - sr)))
++            previous = end
++    parts.append(text[previous:])
++    return '=' + ''.join(parts)
++
++
++def bounds(spec):
++    if not isinstance(spec, str):
++        raise ValueError('region must be a string')
++    parts = spec.split(':')
++    if len(parts) not in (1, 2):
++        raise ValueError('invalid region')
++    start = decode(canonical(parts[0]))
++    end = decode(canonical(parts[-1]))
++    return (min(start[0], end[0]), min(start[1], end[1]),
++            max(start[0], end[0]), max(start[1], end[1]))
++
++
++def addresses(region):
++    left, top, right, bottom = bounds(region)
++    for row in range(top, bottom + 1):
++        for col in range(left, right + 1):
++            yield encode(col, row)
++
++
++def copy_cell(cells, source, destination):
++    source, destination = canonical(source), canonical(destination)
++    if source in cells:
++        cells[destination] = translated(cells[source], source, destination)
++    else:
++        cells[destination] = 0
++
++
++def fill(cells, source, destination):
++    left, top, right, bottom = bounds(source)
++    width, height = right - left + 1, bottom - top + 1
++    out_left, out_top, out_right, out_bottom = bounds(destination)
++    # Snapshot first, including absence: overlapping fills must not cascade.
++    snapshot = {address: cells[address] for address in addresses(source) if address in cells}
++    planned = []
++    for row in range(out_top, out_bottom + 1):
++        for col in range(out_left, out_right + 1):
++            source_cell = encode(left + (col - out_left) % width,
++                                 top + (row - out_top) % height)
++            target = encode(col, row)
++            value = translated(snapshot[source_cell], source_cell, target) if source_cell in snapshot else None
++            planned.append((target, value))
++    for target, value in planned:
++        if value is None:
++            cells.pop(target, None)
++        else:
++            cells[target] = value
++
++
++def plan(initial, operations):
++    if not isinstance(operations, list):
++        raise ValueError('operations must be a list')
++    cells = initial.copy()
++    for operation in operations:
++        if not isinstance(operation, dict):
++            raise ValueError('operation must be an object')
++        kind = operation.get('op')
++        # Exact keys catch typos rather than silently applying a partial edit.
++        keys = {
++            'set': {'op', 'cell', 'value'},
++            'clear': {'op', 'region'},
++            'copy': {'op', 'source', 'destination'},
++            'fill': {'op', 'source', 'destination'},
++        }
++        if not isinstance(kind, str) or kind not in keys or set(operation) != keys[kind]:
++            raise ValueError('unknown or malformed operation')
++        if kind == 'set':
++            value = operation['value']
++            if not isinstance(value, (str, int, float)):
++                raise ValueError('cell value must be number or text')
++            cells[canonical(operation['cell'])] = value
++        elif kind == 'clear':
++            for address in addresses(operation['region']):
++                cells.pop(address, None)
++        elif kind == 'copy':
++            copy_cell(cells, operation['source'], operation['destination'])
++        else:
++            fill(cells, operation['source'], operation['destination'])
++    return cells
+diff --git a/tests/test_formula_history_regression.py b/tests/test_formula_history_regression.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_formula_history_regression.py
+@@ -0,0 +1,16 @@
++import unittest
++from sheet import Workbook
++
++
++class FormulaHistoryRegression(unittest.TestCase):
++    def test_undo_redo_recalculates_lazy_branch(self):
++        book = Workbook()
++        book.set('A1', 0)
++        book.set('B1', '=IF(A1=0,9,10/A1)')
++        self.assertEqual(book.get('B1'), 9)
++        book.apply_batch([{'op': 'set', 'cell': 'A1', 'value': 2}])
++        self.assertEqual(book.get('B1'), 5)
++        self.assertTrue(book.undo())
++        self.assertEqual(book.get('B1'), 9)
++        self.assertTrue(book.redo())
++        self.assertEqual(book.get('B1'), 5)
+diff --git a/tests/test_deep_reference.py b/tests/test_deep_reference.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_deep_reference.py
+@@ -0,0 +1,29 @@
++import unittest
++
++from sheet.workbook import Workbook
++
++
++class DeepReferenceTests(unittest.TestCase):
++    def test_filled_balance_cold_and_ordered_reads_and_history(self):
++        book = Workbook()
++        for cell, value in {'A1': 1, 'B1': 1, 'A2': 1, 'B2': '=B1+A2'}.items():
++            book.set(cell, value)
++        book.apply_batch([{'op': 'fill', 'source': 'A2:B2', 'destination': 'A3:B1200'}])
++        self.assertEqual(book.get('B1200'), 1200)
++        self.assertTrue(book.undo())
++        self.assertEqual(book.get('B1200'), 0)
++        self.assertTrue(book.redo())
++        self.assertEqual([book.get(f'B{i}') for i in range(1, 1201)], list(range(1, 1201)))
++        self.assertEqual(book.get('B1200'), 1200)
++
++    def test_deep_cycles_and_lazy_conditionals(self):
++        book = Workbook()
++        book.set('A1', '=A2')
++        book.copy('A1', 'A2')
++        book.apply_batch([{'op': 'fill', 'source': 'A2', 'destination': 'A3:A1000'}])
++        book.set('A1001', '=A1')
++        self.assertEqual(book.get('A1'), '#CYCLE!')
++        book.set('B1', '=IF(1,42,A1)')
++        self.assertEqual(book.get('B1'), 42)
++        book.set('A1001', 7)
++        self.assertEqual(book.get('A1'), 7)

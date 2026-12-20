@@ -1,0 +1,6 @@
+id = "formula-engine"
+category = "compat"
+base = "python"
+test = "python -m unittest discover -s tests"
+timeout_secs = 1200
+summary = "Complete spreadsheet formula and transactional editing upgrade"

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Drives the versus bench on the bench machine from a checkout of this repository.
+
+  benchctl deploy                 copy bench, the lab, the challenges and the prices there
+  benchctl round --reagent REF --codex VERSION --model MODEL --cap DOLLARS [bench's other options]
+                                  REF is a commit, branch or tag of this repository, HEAD, or pr/N;
+                                  its committed source is sent there and built, Codex is fetched if
+                                  it is not there, and the round starts in the background
+  benchctl status [NAME]          what is going there
+  benchctl report NAME [...]      a round's totals (bench's options)
+  benchctl history                one line per round
+  benchctl resume | stop | agents | show | diff | lint | check
+                                  as bench has them; resume starts in the background
+  benchctl build-reagent REF      only send and build that re:agent
+  benchctl fetch-codex VERSION    only fetch that Codex
+  benchctl pull NAME              copy a round's report and totals into rounds/NAME here
+
+BENCH_HOST names the machine, as ssh takes it (user@host). BENCH_DIR is the bench's folder there,
+from the home folder (default versus-bench).
+"""
+
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+HOST = os.environ.get("BENCH_HOST")
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30"]
+REMOTE = os.environ.get("BENCH_DIR", "versus-bench")
+
+
+def fail(message):
+    print(f"benchctl: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def remote(script, check=True, capture=False, stdin=subprocess.DEVNULL):
+    done = subprocess.run([*SSH, HOST, script], stdin=stdin, text=capture, capture_output=capture)
+    if check and done.returncode != 0:
+        fail(f"on {HOST}: `{script[:120]}` failed" + (f": {done.stderr.strip()[-300:]}" if capture else ""))
+    return done
+
+
+def bench(args, check=False):
+    return remote(f"cd {REMOTE} && ./bench " + shlex.join(args), check=check).returncode
+
+
+def rsync(source, target, *options):
+    done = subprocess.run(["rsync", "-ac", "--timeout=60", "-e", " ".join(SSH), *options, source, target],
+                          stdin=subprocess.DEVNULL)
+    if done.returncode != 0:
+        fail(f"rsync of {source} failed")
+
+
+def deploy():
+    remote(f"mkdir -p {REMOTE}/lab {REMOTE}/challenges {REMOTE}/rounds {REMOTE}/agents {REMOTE}/src")
+    rsync(os.path.join(HERE, "lab") + "/", f"{HOST}:{REMOTE}/lab/", "--delete", "--exclude", "__pycache__")
+    rsync(os.path.join(HERE, "challenges") + "/", f"{HOST}:{REMOTE}/challenges/", "--delete",
+          "--exclude", "__pycache__", "--exclude", ".pytest_cache")
+    for name in ("bench", "prices.json", "suite.txt"):
+        rsync(os.path.join(HERE, name), f"{HOST}:{REMOTE}/{name}")
+    print(f"deployed to {HOST}:{REMOTE}")
+
+
+def git(*args, check=True):
+    done = subprocess.run(["git", "-C", REPO, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if check and done.returncode != 0:
+        fail(f"git {' '.join(args[:3])} in {REPO}: {done.stderr.strip()[-300:]}")
+    return done
+
+
+def resolve(ref):
+    """The full commit of a ref: pr/N, HEAD or a commit as they are, a name as origin has it first."""
+    pull = re.fullmatch(r"(?:pr/|#)(\d+)", ref)
+    if pull:
+        git("fetch", "-q", "origin", f"pull/{pull.group(1)}/head")
+        return git("rev-parse", "FETCH_HEAD").stdout.strip()
+    git("fetch", "-q", "origin", check=False)
+    local = ref == "HEAD" or re.fullmatch(r"[0-9a-f]{7,40}", ref)
+    for name in ([ref] if local else [f"origin/{ref}", ref]):
+        found = git("rev-parse", "--verify", "-q", name + "^{commit}", check=False)
+        if found.returncode == 0:
+            return found.stdout.strip()
+    fail(f"{ref} is not a commit, branch or tag here, nor pr/N")
+
+
+def send_source(commit):
+    """Puts rust/ of the commit in src/reagent-SHORT there, unless that build or source is there."""
+    short = commit[:7]
+    there = remote(f"test -f {REMOTE}/agents/reagent-{short} || test -f {REMOTE}/src/reagent-{short}/COMMIT",
+                   check=False)
+    if there.returncode == 0:
+        return
+    print(f"sending the source of re:agent {short}")
+    folder = f"{REMOTE}/src/reagent-{short}"
+    archive = subprocess.Popen(["git", "-C", REPO, "archive", "--format=tar", commit, "rust"], stdout=subprocess.PIPE)
+    done = remote(f"rm -rf {folder} && mkdir -p {folder} && tar -x -C {folder} && echo {commit} > {folder}/COMMIT",
+                  check=False, stdin=archive.stdout)
+    if archive.wait() != 0 or done.returncode != 0:
+        fail(f"could not send the source of {short}")
+
+
+def option(args, name):
+    for i, a in enumerate(args):
+        if a == name and i + 1 < len(args):
+            return i + 1
+        if a.startswith(name + "="):
+            fail(f"write {name} VALUE, not {name}=VALUE")
+    return None
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    if not HOST:
+        fail("set BENCH_HOST to the bench machine, as ssh takes it (user@host)")
+    command, args = argv[0], argv[1:]
+    if command == "deploy":
+        deploy()
+        return 0
+    if command == "round":
+        at = option(args, "--reagent")
+        if at is not None:
+            commit = resolve(args[at])
+            print(f"re:agent {args[at]} is {commit}")
+            args[at] = commit
+        deploy()
+        if at is not None:
+            send_source(args[at])
+        return bench(["round", *args, *([] if "--detach" in args else ["--detach"])])
+    if command == "resume":
+        deploy()
+        return bench(["resume", *args, *([] if "--detach" in args else ["--detach"])])
+    if command == "build-reagent":
+        if len(args) != 1:
+            fail("build-reagent REF")
+        commit = resolve(args[0])
+        print(f"re:agent {args[0]} is {commit}")
+        deploy()
+        send_source(commit)
+        return bench(["build-reagent", commit])
+    if command in ("status", "report", "history", "stop", "agents", "fetch-codex", "show", "diff", "lint", "check"):
+        return bench([command, *args])
+    if command == "pull":
+        if len(args) != 1:
+            fail("pull NAME")
+        target = os.path.join(HERE, "rounds", args[0])
+        os.makedirs(target, exist_ok=True)
+        for name in ("summary.json", "report.md"):
+            rsync(f"{HOST}:{REMOTE}/rounds/{args[0]}/{name}", target + "/")
+        print(f"rounds/{args[0]}/report.md")
+        return 0
+    fail(f"no command {command}; see benchctl --help")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

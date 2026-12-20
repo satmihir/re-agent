@@ -1,0 +1,120 @@
+diff --git a/resources/au-account.json b/resources/au-account.json
+--- a/resources/au-account.json
++++ b/resources/au-account.json
+@@ -1 +1 @@
+-{"locale":"en-AU","domain":"account","fallback":"en-US","groups":{"profile":{"title":"Your profile","edit":"Edit {name}'s profile"}},"entries":{"sessions":{"variable":"count","plural":{"one":"{count} device connected","other":"{count} devices connected"}}}}
++{"locale":"en-AU","domain":"account","fallback":"en-US","messages":{"profile.title":{"type":"text","template":"Your profile"},"profile.edit":{"type":"text","template":"Edit {name}'s profile"},"sessions":{"type":"plural","variable":"count","choices":{"one":"{count} device connected","other":"{count} devices connected"}}}}
+diff --git a/resources/au-billing.json b/resources/au-billing.json
+--- a/resources/au-billing.json
++++ b/resources/au-billing.json
+@@ -1 +1 @@
+-{"locale":"en-AU","domain":"billing","fallback":"en-US","groups":{"tax":{"label":"GST included","detail":"GST: {amount}"}},"strings":{"refund":"Refund issued to {card}."}}
++{"locale":"en-AU","domain":"billing","fallback":"en-US","messages":{"tax.label":{"type":"text","template":"GST included"},"tax.detail":{"type":"text","template":"GST: {amount}"},"refund":{"type":"text","template":"Refund issued to {card}."}}}
+diff --git a/resources/au-inventory.json b/resources/au-inventory.json
+--- a/resources/au-inventory.json
++++ b/resources/au-inventory.json
+@@ -1 +1 @@
+-{"locale":"en-AU","domain":"inventory","fallback":"en-US","entries":{"available":{"text":"Available from {store}."},"delivery":{"variable":"method","select":{"pickup":"Collect in store","other":"Delivery available"}}},"groups":{"stock":{"notice":"Stock may change."}}}
++{"locale":"en-AU","domain":"inventory","fallback":"en-US","messages":{"available":{"type":"text","template":"Available from {store}."},"delivery":{"type":"select","variable":"method","choices":{"pickup":"Collect in store","other":"Delivery available"}},"stock.notice":{"type":"text","template":"Stock may change."}}}
+diff --git a/resources/au-orders.json b/resources/au-orders.json
+--- a/resources/au-orders.json
++++ b/resources/au-orders.json
+@@ -1 +1 @@
+-{"locale":"en-AU","domain":"orders","fallback":"en-US","entries":{"arrival":{"text":"Expected on {date}, before {time}."},"service":{"variable":"mode","select":{"express":"Express delivery","other":"Standard delivery"}}},"groups":{"tracking":{"label":"Tracking: {id}"}}}
++{"locale":"en-AU","domain":"orders","fallback":"en-US","messages":{"arrival":{"type":"text","template":"Expected on {date}, before {time}."},"service":{"type":"select","variable":"mode","choices":{"express":"Express delivery","other":"Standard delivery"}},"tracking.label":{"type":"text","template":"Tracking: {id}"}}}
+diff --git a/resources/au-support.json b/resources/au-support.json
+--- a/resources/au-support.json
++++ b/resources/au-support.json
+@@ -1 +1 @@
+-{"locale":"en-AU","domain":"support","fallback":"en-US","groups":{"hours":{"weekdays":"Weekdays {start}–{end}","weekend":"Weekend support unavailable"}},"entries":{"contact":{"text":"Call {phone} for help."}}}
++{"locale":"en-AU","domain":"support","fallback":"en-US","messages":{"hours.weekdays":{"type":"text","template":"Weekdays {start}–{end}"},"hours.weekend":{"type":"text","template":"Weekend support unavailable"},"contact":{"type":"text","template":"Call {phone} for help."}}}
+diff --git a/resources/ca-account.json b/resources/ca-account.json
+--- a/resources/ca-account.json
++++ b/resources/ca-account.json
+@@ -1 +1 @@
+-{"locale":"en-CA","domain":"account","fallback":"en-US","entries":{"status":{"variable":"state","select":{"locked":"Account locked","other":"Account active"}},"greeting":{"text":"Hello {name}, welcome back."}},"strings":{"signedOut":"You have signed out."}}
++{"locale":"en-CA","domain":"account","fallback":"en-US","messages":{"status":{"type":"select","variable":"state","choices":{"locked":"Account locked","other":"Account active"}},"greeting":{"type":"text","template":"Hello {name}, welcome back."},"signedOut":{"type":"text","template":"You have signed out."}}}
+diff --git a/resources/ca-billing.json b/resources/ca-billing.json
+--- a/resources/ca-billing.json
++++ b/resources/ca-billing.json
+@@ -1 +1 @@
+-{"locale":"en-CA","domain":"billing","fallback":"en-US","strings":{"tax":"GST/HST: {amount}","quote":"Your reference is \"{reference}\"."},"entries":{"method":{"variable":"kind","select":{"card":"Paid by card","other":"Other payment"}}}}
++{"locale":"en-CA","domain":"billing","fallback":"en-US","messages":{"tax":{"type":"text","template":"GST/HST: {amount}"},"quote":{"type":"text","template":"Your reference is \"{reference}\"."},"method":{"type":"select","variable":"kind","choices":{"card":"Paid by card","other":"Other payment"}}}}
+diff --git a/resources/ca-inventory.json b/resources/ca-inventory.json
+--- a/resources/ca-inventory.json
++++ b/resources/ca-inventory.json
+@@ -1 +1 @@
+-{"locale":"en-CA","domain":"inventory","fallback":"en-US","groups":{"stock":{"store":"In store: {count}","online":"Online: {count}"}},"entries":{"delivery":{"variable":"method","select":{"pickup":"Pickup available","other":"Shipping available"}}}}
++{"locale":"en-CA","domain":"inventory","fallback":"en-US","messages":{"stock.store":{"type":"text","template":"In store: {count}"},"stock.online":{"type":"text","template":"Online: {count}"},"delivery":{"type":"select","variable":"method","choices":{"pickup":"Pickup available","other":"Shipping available"}}}}
+diff --git a/resources/ca-orders.json b/resources/ca-orders.json
+--- a/resources/ca-orders.json
++++ b/resources/ca-orders.json
+@@ -1 +1 @@
+-{"locale":"en-CA","domain":"orders","fallback":"en-US","strings":{"placed":"We received order {id}.","returns":"Return by {date}."},"entries":{"boxes":{"variable":"count","plural":{"one":"{count} box ready","other":"{count} boxes ready"}}}}
++{"locale":"en-CA","domain":"orders","fallback":"en-US","messages":{"placed":{"type":"text","template":"We received order {id}."},"returns":{"type":"text","template":"Return by {date}."},"boxes":{"type":"plural","variable":"count","choices":{"one":"{count} box ready","other":"{count} boxes ready"}}}}
+diff --git a/resources/ca-support.json b/resources/ca-support.json
+--- a/resources/ca-support.json
++++ b/resources/ca-support.json
+@@ -1 +1 @@
+-{"locale":"en-CA","domain":"support","fallback":"en-US","entries":{"queue":{"variable":"priority","select":{"urgent":"Urgent queue","other":"Standard queue"}}},"strings":{"ticket":"Request {id} is open."}}
++{"locale":"en-CA","domain":"support","fallback":"en-US","messages":{"queue":{"type":"select","variable":"priority","choices":{"urgent":"Urgent queue","other":"Standard queue"}},"ticket":{"type":"text","template":"Request {id} is open."}}}
+diff --git a/resources/gb-account.json b/resources/gb-account.json
+--- a/resources/gb-account.json
++++ b/resources/gb-account.json
+@@ -1 +1 @@
+-{"locale":"en-GB","domain":"account","fallback":"en-US","groups":{"security":{"reset":"Reset your password","changed":"Password changed on {date}."}},"entries":{"welcome":{"text":"Welcome back, {name}."}}}
++{"locale":"en-GB","domain":"account","fallback":"en-US","messages":{"security.reset":{"type":"text","template":"Reset your password"},"security.changed":{"type":"text","template":"Password changed on {date}."},"welcome":{"type":"text","template":"Welcome back, {name}."}}}
+diff --git a/resources/gb-billing.json b/resources/gb-billing.json
+--- a/resources/gb-billing.json
++++ b/resources/gb-billing.json
+@@ -1 +1 @@
+-{"locale":"en-GB","domain":"billing","fallback":"en-US","groups":{"tax":{"label":"VAT included","detail":"VAT: {amount}"}},"entries":{"paid":{"text":"Payment received: {amount}."}}}
++{"locale":"en-GB","domain":"billing","fallback":"en-US","messages":{"tax.label":{"type":"text","template":"VAT included"},"tax.detail":{"type":"text","template":"VAT: {amount}"},"paid":{"type":"text","template":"Payment received: {amount}."}}}
+diff --git a/resources/gb-inventory.json b/resources/gb-inventory.json
+--- a/resources/gb-inventory.json
++++ b/resources/gb-inventory.json
+@@ -1 +1 @@
+-{"locale":"en-GB","domain":"inventory","fallback":"en-US","strings":{"available":"In stock at {store}.","empty":"Currently unavailable."},"entries":{"quantity":{"variable":"count","plural":{"one":"{count} item remaining","other":"{count} items remaining"}}}}
++{"locale":"en-GB","domain":"inventory","fallback":"en-US","messages":{"available":{"type":"text","template":"In stock at {store}."},"empty":{"type":"text","template":"Currently unavailable."},"quantity":{"type":"plural","variable":"count","choices":{"one":"{count} item remaining","other":"{count} items remaining"}}}}
+diff --git a/resources/gb-orders.json b/resources/gb-orders.json
+--- a/resources/gb-orders.json
++++ b/resources/gb-orders.json
+@@ -1 +1 @@
+-{"locale":"en-GB","domain":"orders","fallback":"en-US","groups":{"delivery":{"notice":"Your parcel is on its way.","later":"Delivery after {time}."}},"entries":{"collect":{"variable":"mode","select":{"pickup":"Collect from {location}","other":"Delivered to {location}"}}}}
++{"locale":"en-GB","domain":"orders","fallback":"en-US","messages":{"delivery.notice":{"type":"text","template":"Your parcel is on its way."},"delivery.later":{"type":"text","template":"Delivery after {time}."},"collect":{"type":"select","variable":"mode","choices":{"pickup":"Collect from {location}","other":"Delivered to {location}"}}}}
+diff --git a/resources/gb-support.json b/resources/gb-support.json
+--- a/resources/gb-support.json
++++ b/resources/gb-support.json
+@@ -1 +1 @@
+-{"locale":"en-GB","domain":"support","fallback":"en-US","strings":{"ticket":"Enquiry {id} is open.","contact":"Contact us on {phone}."},"groups":{"hours":{"weekdays":"Monday to Friday","weekend":"Closed at weekends"}}}
++{"locale":"en-GB","domain":"support","fallback":"en-US","messages":{"ticket":{"type":"text","template":"Enquiry {id} is open."},"contact":{"type":"text","template":"Contact us on {phone}."},"hours.weekdays":{"type":"text","template":"Monday to Friday"},"hours.weekend":{"type":"text","template":"Closed at weekends"}}}
+diff --git a/resources/us-account.json b/resources/us-account.json
+--- a/resources/us-account.json
++++ b/resources/us-account.json
+@@ -1 +1 @@
+-{"locale":"en-US","domain":"account","strings":{"welcome":"Welcome, {name}!","signedOut":"You are signed out."},"entries":{"sessions":{"variable":"count","plural":{"one":"{count} active session","other":"{count} active sessions"}}}}
++{"locale":"en-US","domain":"account","messages":{"welcome":{"type":"text","template":"Welcome, {name}!"},"signedOut":{"type":"text","template":"You are signed out."},"sessions":{"type":"plural","variable":"count","choices":{"one":"{count} active session","other":"{count} active sessions"}}}}
+diff --git a/resources/us-billing.json b/resources/us-billing.json
+--- a/resources/us-billing.json
++++ b/resources/us-billing.json
+@@ -1 +1 @@
+-{"locale":"en-US","domain":"billing","strings":{"paid":"Payment of {amount} received.","refund":"Refund sent to {card}."},"entries":{"invoices":{"variable":"count","plural":{"one":"{count} invoice due","other":"{count} invoices due"}}}}
++{"locale":"en-US","domain":"billing","messages":{"paid":{"type":"text","template":"Payment of {amount} received."},"refund":{"type":"text","template":"Refund sent to {card}."},"invoices":{"type":"plural","variable":"count","choices":{"one":"{count} invoice due","other":"{count} invoices due"}}}}
+diff --git a/resources/us-inventory.json b/resources/us-inventory.json
+--- a/resources/us-inventory.json
++++ b/resources/us-inventory.json
+@@ -1 +1 @@
+-{"locale":"en-US","domain":"inventory","strings":{"available":"Available at {store}.","empty":"Out of stock."},"entries":{"quantity":{"variable":"count","plural":{"one":"{count} unit left","other":"{count} units left"}}}}
++{"locale":"en-US","domain":"inventory","messages":{"available":{"type":"text","template":"Available at {store}."},"empty":{"type":"text","template":"Out of stock."},"quantity":{"type":"plural","variable":"count","choices":{"one":"{count} unit left","other":"{count} units left"}}}}
+diff --git a/resources/us-orders.json b/resources/us-orders.json
+--- a/resources/us-orders.json
++++ b/resources/us-orders.json
+@@ -1 +1 @@
+-{"locale":"en-US","domain":"orders","messages":{"cancelled":{"type":"text","template":"Order {id} was cancelled."}},"strings":{"placed":"Order {id} was placed.","literal":"Use {{code}} at checkout."},"entries":{"items":{"variable":"count","plural":{"one":"{count} item in your order","other":"{count} items in your order"}}}}
++{"locale":"en-US","domain":"orders","messages":{"cancelled":{"type":"text","template":"Order {id} was cancelled."},"placed":{"type":"text","template":"Order {id} was placed."},"literal":{"type":"text","template":"Use {{code}} at checkout."},"items":{"type":"plural","variable":"count","choices":{"one":"{count} item in your order","other":"{count} items in your order"}}}}
+diff --git a/resources/us-support.json b/resources/us-support.json
+--- a/resources/us-support.json
++++ b/resources/us-support.json
+@@ -1 +1 @@
+-{"locale":"en-US","domain":"support","entries":{"ticket":{"text":"Case {id} is open."},"wait":{"variable":"count","plural":{"one":"Wait {count} minute","other":"Wait {count} minutes"}}},"strings":{"closed":"This case is closed."}}
++{"locale":"en-US","domain":"support","messages":{"ticket":{"type":"text","template":"Case {id} is open."},"wait":{"type":"plural","variable":"count","choices":{"one":"Wait {count} minute","other":"Wait {count} minutes"}},"closed":{"type":"text","template":"This case is closed."}}}

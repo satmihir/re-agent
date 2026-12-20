@@ -1,0 +1,337 @@
+diff --git a/catalog/app.py b/catalog/app.py
+index b086a73..8a9dd20 100644
+--- a/catalog/app.py
++++ b/catalog/app.py
+@@ -25,13 +25,13 @@ class Catalog:
+         self.partners = Partners(self)
+         self.bookings = {}
+ 
+-    def lookup(self, reference):
+-        return lookup(self, reference)
++    def lookup(self, reference, tenant=None):
++        return lookup(self, reference, tenant)
+ 
+-    def set_promotion(self, reference, price_cents):
++    def set_promotion(self, reference, price_cents, tenant=None):
+         # A promotion must refer to an existing item.
+-        self.lookup(reference)
+-        self.promotions.set(reference, price_cents)
++        record = self.lookup(reference, tenant)
++        self.promotions.set(record['id'], price_cents)
+ 
+     def reserve(self, lines):
+         allocations = reserve(self.stock, lines)
+@@ -44,11 +44,11 @@ class Catalog:
+     def partner_inventory(self, partner):
+         return self.partners.export(partner)
+ 
+-    def transfer(self, source, destination, quantity):
+-        return transfer(self, source, destination, quantity)
++    def transfer(self, source, destination, quantity, source_tenant=None, destination_tenant=None):
++        return transfer(self, source, destination, quantity, source_tenant, destination_tenant)
+ 
+-    def book(self, order_id, lines):
+-        return book(self, order_id, lines)
++    def book(self, order_id, lines, tenant=None):
++        return book(self, order_id, lines, tenant)
+ 
+     def merge(self, path):
+         merge_snapshot(self, path)
+diff --git a/catalog/cli.py b/catalog/cli.py
+--- a/catalog/cli.py
++++ b/catalog/cli.py
+@@ -13,6 +13,8 @@ def main():
+     parser.add_argument('catalog')
+     parser.add_argument('--format', choices=['json', 'csv'], default='json')
+     parser.add_argument('--id')
++    parser.add_argument('--tenant')
++    parser.add_argument('--to-tenant')
+     parser.add_argument('--orders')
+     parser.add_argument('--partner-file')
+     parser.add_argument('--partner')
+@@ -23,12 +25,16 @@ def main():
+     parser.add_argument('--snapshot-out')
+     args = parser.parse_args()
+     try:
++        if args.tenant is not None and args.command not in ('lookup', 'transfer', 'book'):
++            raise ValueError('--tenant not valid for this command')
++        if args.to_tenant is not None and args.command != 'transfer':
++            raise ValueError('--to-tenant only valid for transfer')
+         rows = (read_json if args.format == 'json' else read_csv)(args.catalog)
+         catalog = Catalog(rows)
+         if args.snapshot_in:
+             catalog.merge(args.snapshot_in)
+         if args.command == 'lookup':
+-            result = catalog.lookup(args.id)
++            result = catalog.lookup(args.id, tenant=args.tenant)
+         elif args.command == 'inventory':
+             result = catalog.inventory()
+         elif args.command == 'prices':
+@@ -37,11 +43,15 @@ def main():
+             catalog.import_partner(args.partner_file)
+             result = catalog.partner_inventory(args.partner)
+         elif args.command == 'transfer':
+-            result = {'transfer': catalog.transfer(args.id, args.to, args.quantity),
++            result = {'transfer': catalog.transfer(args.id, args.to, args.quantity, args.tenant, args.to_tenant),
+                       'inventory': catalog.inventory(), 'audit': catalog.audit_log()}
+         else:
+-            lines = read_orders(args.orders)
+-            allocations = catalog.book(args.order_id, lines) if args.command == 'book' else catalog.reserve(lines)
++            if args.command == 'book':
++                with open(args.orders, encoding='utf-8') as stream:
++                    lines = json.load(stream)
++                allocations = catalog.book(args.order_id, lines, args.tenant)
++            else:
++                allocations = catalog.reserve(read_orders(args.orders))
+             result = {'allocations': allocations, 'inventory': catalog.inventory(), 'audit': catalog.audit_log()}
+         if args.snapshot_out:
+             catalog.save(args.snapshot_out)
+diff --git a/catalog/keys.py b/catalog/keys.py
+index 9ea2897..6294c8d 100644
+--- a/catalog/keys.py
++++ b/catalog/keys.py
+@@ -4,7 +4,27 @@ import re
+ PART = re.compile(r'[A-Za-z0-9_-]+\Z', re.ASCII)
+ 
+ 
+-def item_key(value):
+-    if not isinstance(value, str) or not PART.fullmatch(value):
++def item_key(value, tenant=None):
++    if tenant is not None and tenant != '':
++        if not isinstance(tenant, str) or not PART.fullmatch(tenant):
++            raise ValueError('invalid tenant')
++    else:
++        tenant = None
++    if not isinstance(value, str):
+         raise ValueError('invalid item id')
+-    return value
++    parts = value.split('/')
++    if len(parts) == 1:
++        group, local = tenant or 'public', parts[0]
++    elif len(parts) == 2:
++        group, local = parts
++        if tenant is not None and tenant != group:
++            raise ValueError('tenant mismatch')
++    else:
++        raise ValueError('invalid item id')
++    if not PART.fullmatch(group) or not PART.fullmatch(local):
++        raise ValueError('invalid item id')
++    return local if group == 'public' else group + '/' + local
++
++
++def key_tenant(key):
++    return key.split('/')[0] if '/' in key else 'public'
+diff --git a/catalog/lookup.py b/catalog/lookup.py
+index c1af75e..15f9494 100644
+--- a/catalog/lookup.py
++++ b/catalog/lookup.py
+@@ -2,8 +2,8 @@
+ from .keys import item_key
+ 
+ 
+-def lookup(catalog, reference):
+-    key = item_key(reference)
++def lookup(catalog, reference, tenant=None):
++    key = item_key(reference, tenant)
+     row = catalog.items[key]
+     return {'id': key, 'name': row['name'], 'stock': catalog.stock.available(key),
+             'price_cents': catalog.promotions.price(key, catalog.prices.get(key))}
+diff --git a/catalog/models.py b/catalog/models.py
+index 698d650..f2e5f17 100644
+--- a/catalog/models.py
++++ b/catalog/models.py
+@@ -9,7 +9,7 @@ def _number(value, field):
+ 
+ 
+ def item(row):
+-    key = item_key(row['id'])
++    key = item_key(row['id'], row.get('tenant'))
+     name = row['name']
+     if not isinstance(name, str) or not name.strip():
+         raise ValueError('name required')
+diff --git a/catalog/orders.py b/catalog/orders.py
+index 232a3c6..26b3640 100644
+--- a/catalog/orders.py
++++ b/catalog/orders.py
+@@ -8,4 +8,4 @@ def read_orders(path):
+         rows = json.load(stream)
+     if not isinstance(rows, list):
+         raise ValueError('orders must be an array')
+-    return [{'id': item_key(row['id']), 'quantity': row['quantity']} for row in rows]
++    return [{'id': item_key(row['id'], row.get('tenant')), 'quantity': row['quantity']} for row in rows]
+diff --git a/catalog/reservations.py b/catalog/reservations.py
+index 1456cbf..bb0f83d 100644
+--- a/catalog/reservations.py
++++ b/catalog/reservations.py
+@@ -5,7 +5,7 @@ from .keys import item_key
+ def reserve(stock, lines):
+     needed = {}
+     for line in lines:
+-        key = item_key(line['id'])
++        key = item_key(line['id'], line.get('tenant'))
+         quantity = line['quantity']
+         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+             raise ValueError('quantity must be a positive integer')
+diff --git a/catalog/bookings.py b/catalog/bookings.py
+--- a/catalog/bookings.py
++++ b/catalog/bookings.py
+@@ -1,12 +1,16 @@
+ """Record an order once; retries with the same demand do not reserve again."""
+-from .keys import item_key
++from .keys import item_key, key_tenant
+ 
+ 
+-def book(catalog, order_id, lines):
+-    order = item_key(order_id)
++def book(catalog, order_id, lines, tenant=None):
++    order = item_key(order_id, tenant)
++    group = key_tenant(order)
+     totals = {}
+     for line in lines:
+-        key = item_key(line['id'])
++        supplied = line.get('tenant')
++        key = item_key(line['id'], supplied if supplied not in (None, '') else group)
++        if key_tenant(key) != group:
++            raise ValueError('order tenant mismatch')
+         quantity = line['quantity']
+         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+             raise ValueError('quantity must be a positive integer')
+diff --git a/catalog/partners.py b/catalog/partners.py
+--- a/catalog/partners.py
++++ b/catalog/partners.py
+@@ -1,6 +1,12 @@
+ """Partner feed maps partner SKUs to the desk's item ids."""
+ import csv
+-from .keys import item_key
++from .keys import item_key, PART
++
++
++def label(value):
++    if not isinstance(value, str) or not PART.fullmatch(value):
++        raise ValueError('invalid partner or SKU')
++    return value
+ 
+ 
+ class Partners:
+@@ -13,15 +19,15 @@ class Partners:
+             rows = list(csv.DictReader(stream))
+         pending = {}
+         for row in rows:
+-            partner = item_key(row['partner'])
+-            sku = item_key(row['sku'])
+-            key = item_key(row['id'])
++            partner = label(row['partner'])
++            sku = label(row['sku'])
++            key = item_key(row['id'], row.get('tenant'))
+             self.catalog.lookup(key)
+             pending[(partner, sku)] = key
+         self.mappings.update(pending)
+ 
+     def export(self, partner):
+-        partner = item_key(partner)
++        partner = label(partner)
+         result = []
+         for (name, sku), key in self.mappings.items():
+             if name == partner:
+@@ -36,8 +42,8 @@ class Partners:
+ 
+     def restore(self, rows):
+         for row in rows:
+-            partner = item_key(row['partner'])
+-            sku = item_key(row['sku'])
+-            key = item_key(row['id'])
++            partner = label(row['partner'])
++            sku = label(row['sku'])
++            key = item_key(row['id'], row.get('tenant'))
+             self.catalog.lookup(key)
+             self.mappings[(partner, sku)] = key
+diff --git a/catalog/snapshot.py b/catalog/snapshot.py
+--- a/catalog/snapshot.py
++++ b/catalog/snapshot.py
+@@ -1,9 +1,10 @@
+ """Versioned persistence of catalog, desk state, and partner mappings."""
+ import json
++from .keys import item_key, key_tenant
+ 
+ 
+ def dump_snapshot(catalog, path):
+-    data = {'version': 1,
++    data = {'version': 2,
+             'items': [{'id': key, 'name': row['name'],
+                        'stock': catalog.stock.available(key), 'price_cents': catalog.prices.get(key)}
+                       for key, row in catalog.items.items()],
+@@ -18,21 +19,46 @@ def load_snapshot(path):
+     from .app import Catalog
+     with open(path, encoding='utf-8') as stream:
+         data = json.load(stream)
+-    if data.get('version', 1) != 1:
++    if data.get('version', 1) not in (1, 2):
+         raise ValueError('unsupported snapshot version')
+     catalog = Catalog(data['items'])
+     for key, price in data.get('promotions', {}).items():
+         catalog.set_promotion(key, price)
+-    catalog.audit.events = list(data.get('audit', []))
++    for raw in data.get('audit', []):
++        event = dict(raw)
++        for field in ('id', 'source', 'destination'):
++            if field in event:
++                event[field] = item_key(event[field])
++        catalog.audit.events.append(event)
+     catalog.partners.restore(data.get('partners', []))
+-    catalog.bookings = dict(data.get('bookings', {}))
++    for raw_order, lines in data.get('bookings', {}).items():
++        order = item_key(raw_order)
++        group = key_tenant(order)
++        totals = {}
++        for line in lines:
++            key = item_key(line['id'], group)
++            quantity = line['quantity']
++            if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
++                raise ValueError('invalid booking quantity')
++            totals[key] = totals.get(key, 0) + quantity
++        normalized = [{'id': key, 'quantity': qty} for key, qty in totals.items()]
++        if order in catalog.bookings and _totals(catalog.bookings[order]) != totals:
++            raise ValueError('order conflict')
++        catalog.bookings.setdefault(order, normalized)
+     return catalog
+ 
+ 
++def _totals(lines):
++    totals = {}
++    for line in lines:
++        totals[line['id']] = totals.get(line['id'], 0) + line['quantity']
++    return totals
++
++
+ def merge_snapshot(catalog, path):
+     incoming = load_snapshot(path)
+     for order, lines in incoming.bookings.items():
+-        if order in catalog.bookings and catalog.bookings[order] != lines:
++        if order in catalog.bookings and _totals(catalog.bookings[order]) != _totals(lines):
+             raise ValueError('order conflict')
+     for key, row in incoming.items.items():
+         catalog.items[key] = dict(row)
+@@ -40,5 +66,6 @@ def merge_snapshot(catalog, path):
+         catalog.prices.amounts[key] = incoming.prices.get(key)
+     catalog.promotions.overrides.update(incoming.promotions.overrides)
+     catalog.partners.mappings.update(incoming.partners.mappings)
+-    catalog.bookings.update(incoming.bookings)
++    for order, lines in incoming.bookings.items():
++        catalog.bookings.setdefault(order, lines)
+     catalog.audit.events.extend(incoming.audit.export())
+diff --git a/catalog/transfers.py b/catalog/transfers.py
+--- a/catalog/transfers.py
++++ b/catalog/transfers.py
+@@ -2,9 +2,9 @@
+ from .keys import item_key
+ 
+ 
+-def transfer(catalog, source, destination, quantity):
+-    src = item_key(source)
+-    dst = item_key(destination)
++def transfer(catalog, source, destination, quantity, source_tenant=None, destination_tenant=None):
++    src = item_key(source, source_tenant)
++    dst = item_key(destination, destination_tenant)
+     if src == dst:
+         raise ValueError('source and destination are the same')
+     if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:

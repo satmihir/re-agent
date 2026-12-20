@@ -1,0 +1,6 @@
+id = "node-duration"
+category = "examples"
+base = "node"
+test = "node --test"
+timeout_secs = 120
+summary = "parseDuration keeps only the last unit of a compound duration"

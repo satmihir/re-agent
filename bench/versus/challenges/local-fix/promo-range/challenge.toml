@@ -1,0 +1,6 @@
+id = "promo-range"
+category = "local-fix"
+base = "node"
+test = "node --test"
+timeout_secs = 120
+summary = "Cart promotions reject the instant their campaign starts"

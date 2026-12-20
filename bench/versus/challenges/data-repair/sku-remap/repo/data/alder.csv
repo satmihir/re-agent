@@ -1,0 +1,151 @@
+supplier_sku,catalog_id,display_name,stock_bin
+AL-CUP-BLK-12,A-100,"Mug, ink black, 12 oz",A01-04
+AL-CUP-RED-08,A-101,"Mug ""Poppy"", red, 8 oz",A01-05
+AL-BOWL-BLU-06,A-103,"Bowl, blue, 6 in",A02-04
+AL-TEA-GRN-04,A-105,"Tea, garden green, 4 oz",A03-03
+AL-CUP-BLK-08,A-106,"Mug, ink black, 8 oz",A01-06
+AL-CUP-BLK-16,A-107,"Mug, ink black, 16 oz",A01-07
+AL-CUP-WHT-08,A-108,"Mug, cloud white, 8 oz",A01-08
+AL-CUP-WHT-12,A-109,"Mug, cloud white, 12 oz",A01-09
+AL-CUP-WHT-16,A-110,"Mug, cloud white, 16 oz",A01-10
+AL-CUP-RED-12,A-111,"Mug ""Poppy"", red, 12 oz",A01-11
+AL-CUP-RED-16,A-112,"Mug ""Poppy"", red, 16 oz",A01-12
+AL-CUP-GRN-08,A-113,"Mug, forest green, 8 oz",A01-13
+AL-CUP-GRN-12,A-114,"Mug, forest green, 12 oz",A01-14
+AL-CUP-GRN-16,A-115,"Mug, forest green, 16 oz",A01-15
+AL-CUP-SND-08,A-116,"Mug, sandstone, 8 oz",A01-16
+AL-CUP-SND-12,A-117,"Mug, sandstone, 12 oz",A01-17
+AL-CUP-SND-16,A-118,"Mug, sandstone, 16 oz",A01-18
+AL-CUP-PLM-08,A-119,"Mug, plum, 8 oz",A01-19
+AL-CUP-PLM-12,A-120,"Mug, plum, 12 oz",A01-20
+AL-CUP-PLM-16,A-121,"Mug, plum, 16 oz",A01-21
+AL-CUP-SKY-08,A-122,"Mug, sky blue, 8 oz",A01-22
+AL-CUP-SKY-12,A-123,"Mug, sky blue, 12 oz",A01-23
+AL-CUP-SKY-16,A-124,"Mug, sky blue, 16 oz",A01-24
+AL-BOWL-CRM-04,A-125,"Bowl, cream, 4 in",A02-05
+AL-BOWL-CRM-06,A-102,"Bowl, cream, 6 in",A02-03
+AL-BOWL-CRM-08,A-126,"Bowl, cream, 8 in",A02-06
+AL-BOWL-CRM-10,A-127,"Bowl, cream, 10 in",A02-07
+AL-BOWL-BLU-04,A-128,"Bowl, blue, 4 in",A02-08
+AL-BOWL-BLU-08,A-129,"Bowl, blue, 8 in",A02-09
+AL-BOWL-BLU-10,A-130,"Bowl, blue, 10 in",A02-10
+AL-BOWL-GRN-04,A-131,"Bowl, moss, 4 in",A02-11
+AL-BOWL-GRN-06,A-132,"Bowl, moss, 6 in",A02-12
+AL-BOWL-GRN-08,A-133,"Bowl, moss, 8 in",A02-13
+AL-BOWL-GRN-10,A-134,"Bowl, moss, 10 in",A02-14
+AL-BOWL-RST-04,A-135,"Bowl, rust, 4 in",A02-15
+AL-BOWL-RST-06,A-136,"Bowl, rust, 6 in",A02-16
+AL-BOWL-RST-08,A-137,"Bowl, rust, 8 in",A02-17
+AL-BOWL-RST-10,A-138,"Bowl, rust, 10 in",A02-18
+AL-BOWL-INK-04,A-139,"Bowl, ink, 4 in",A02-19
+AL-BOWL-INK-06,A-140,"Bowl, ink, 6 in",A02-20
+AL-BOWL-INK-08,A-141,"Bowl, ink, 8 in",A02-21
+AL-BOWL-INK-10,A-142,"Bowl, ink, 10 in",A02-22
+AL-TEA-RED-02,A-143,"Tea ""Ruby"", red, 2 oz",A03-04
+AL-TEA-RED-04,A-104,"Tea ""Ruby"", red, 4 oz",A03-02
+AL-TEA-RED-08,A-144,"Tea ""Ruby"", red, 8 oz",A03-05
+AL-TEA-GRN-02,A-145,"Tea, garden green, 2 oz",A03-06
+AL-TEA-GRN-08,A-146,"Tea, garden green, 8 oz",A03-07
+AL-TEA-BLK-02,A-147,"Tea, breakfast black, 2 oz",A03-08
+AL-TEA-BLK-04,A-148,"Tea, breakfast black, 4 oz",A03-09
+AL-TEA-BLK-08,A-149,"Tea, breakfast black, 8 oz",A03-10
+AL-TEA-MNT-02,A-150,"Tea, mint, 2 oz",A03-11
+AL-TEA-MNT-04,A-151,"Tea, mint, 4 oz",A03-12
+AL-TEA-MNT-08,A-152,"Tea, mint, 8 oz",A03-13
+AL-TEA-CHM-02,A-153,"Tea, chamomile, 2 oz",A03-14
+AL-TEA-CHM-04,A-154,"Tea, chamomile, 4 oz",A03-15
+AL-TEA-CHM-08,A-155,"Tea, chamomile, 8 oz",A03-16
+AL-TEA-ROO-02,A-156,"Tea, rooibos, 2 oz",A03-17
+AL-TEA-ROO-04,A-157,"Tea, rooibos, 4 oz",A03-18
+AL-TEA-ROO-08,A-158,"Tea, rooibos, 8 oz",A03-19
+AL-PLATE-CRM-06,A-159,"Plate, cream, 6 in",A04-01
+AL-PLATE-CRM-08,A-160,"Plate, cream, 8 in",A04-02
+AL-PLATE-CRM-10,A-161,"Plate, cream, 10 in",A04-03
+AL-PLATE-BLU-06,A-162,"Plate, blue, 6 in",A04-04
+AL-PLATE-BLU-08,A-163,"Plate, blue, 8 in",A04-05
+AL-PLATE-BLU-10,A-164,"Plate, blue, 10 in",A04-06
+AL-PLATE-GRN-06,A-165,"Plate, moss, 6 in",A04-07
+AL-PLATE-GRN-08,A-166,"Plate, moss, 8 in",A04-08
+AL-PLATE-GRN-10,A-167,"Plate, moss, 10 in",A04-09
+AL-PLATE-RST-06,A-168,"Plate, rust, 6 in",A04-10
+AL-PLATE-RST-08,A-169,"Plate, rust, 8 in",A04-11
+AL-PLATE-RST-10,A-170,"Plate, rust, 10 in",A04-12
+AL-PLATE-INK-06,A-171,"Plate, ink, 6 in",A04-13
+AL-PLATE-INK-08,A-172,"Plate, ink, 8 in",A04-14
+AL-PLATE-INK-10,A-173,"Plate, ink, 10 in",A04-15
+AL-JAR-CLR-08,A-174,"Storage jar, clear, 8 oz",A05-01
+AL-JAR-CLR-16,A-175,"Storage jar, clear, 16 oz",A05-02
+AL-JAR-CLR-32,A-176,"Storage jar, clear, 32 oz",A05-03
+AL-JAR-AMB-08,A-177,"Storage jar, amber, 8 oz",A05-04
+AL-JAR-AMB-16,A-178,"Storage jar, amber, 16 oz",A05-05
+AL-JAR-AMB-32,A-179,"Storage jar, amber, 32 oz",A05-06
+AL-JAR-GRN-08,A-180,"Storage jar, green, 8 oz",A05-07
+AL-JAR-GRN-16,A-181,"Storage jar, green, 16 oz",A05-08
+AL-JAR-GRN-32,A-182,"Storage jar, green, 32 oz",A05-09
+AL-JAR-BLU-08,A-183,"Storage jar, blue, 8 oz",A05-10
+AL-JAR-BLU-16,A-184,"Storage jar, blue, 16 oz",A05-11
+AL-JAR-BLU-32,A-185,"Storage jar, blue, 32 oz",A05-12
+AL-POT-CRM-01,A-186,"Teapot, cream, 1 cup",A06-01
+AL-POT-CRM-02,A-187,"Teapot, cream, 2 cup",A06-02
+AL-POT-CRM-04,A-188,"Teapot, cream, 4 cup",A06-03
+AL-POT-BLU-01,A-189,"Teapot, blue, 1 cup",A06-04
+AL-POT-BLU-02,A-190,"Teapot, blue, 2 cup",A06-05
+AL-POT-BLU-04,A-191,"Teapot, blue, 4 cup",A06-06
+AL-POT-GRN-01,A-192,"Teapot, moss, 1 cup",A06-07
+AL-POT-GRN-02,A-193,"Teapot, moss, 2 cup",A06-08
+AL-POT-GRN-04,A-194,"Teapot, moss, 4 cup",A06-09
+AL-POT-INK-01,A-195,"Teapot, ink, 1 cup",A06-10
+AL-POT-INK-02,A-196,"Teapot, ink, 2 cup",A06-11
+AL-POT-INK-04,A-197,"Teapot, ink, 4 cup",A06-12
+AL-POT-RST-01,A-198,"Teapot, rust, 1 cup",A06-13
+AL-POT-RST-02,A-199,"Teapot, rust, 2 cup",A06-14
+AL-POT-RST-04,A-200,"Teapot, rust, 4 cup",A06-15
+AL-GLASS-CLR-04,A-201,"Glass, clear, 4 oz",A07-01
+AL-GLASS-CLR-08,A-202,"Glass, clear, 8 oz",A07-02
+AL-GLASS-CLR-12,A-203,"Glass, clear, 12 oz",A07-03
+AL-GLASS-CLR-16,A-204,"Glass, clear, 16 oz",A07-04
+AL-GLASS-BLU-04,A-205,"Glass, blue, 4 oz",A07-05
+AL-GLASS-BLU-08,A-206,"Glass, blue, 8 oz",A07-06
+AL-GLASS-BLU-12,A-207,"Glass, blue, 12 oz",A07-07
+AL-GLASS-BLU-16,A-208,"Glass, blue, 16 oz",A07-08
+AL-GLASS-GRN-04,A-209,"Glass, green, 4 oz",A07-09
+AL-GLASS-GRN-08,A-210,"Glass, green, 8 oz",A07-10
+AL-GLASS-GRN-12,A-211,"Glass, green, 12 oz",A07-11
+AL-GLASS-GRN-16,A-212,"Glass, green, 16 oz",A07-12
+AL-GLASS-AMB-04,A-213,"Glass, amber, 4 oz",A07-13
+AL-GLASS-AMB-08,A-214,"Glass, amber, 8 oz",A07-14
+AL-GLASS-AMB-12,A-215,"Glass, amber, 12 oz",A07-15
+AL-GLASS-AMB-16,A-216,"Glass, amber, 16 oz",A07-16
+AL-CLOTH-NAT-S,A-217,"Napkin, natural, small",A08-01
+AL-CLOTH-NAT-M,A-218,"Napkin, natural, medium",A08-02
+AL-CLOTH-NAT-L,A-219,"Napkin, natural, large",A08-03
+AL-CLOTH-WHT-S,A-220,"Napkin, white, small",A08-04
+AL-CLOTH-WHT-M,A-221,"Napkin, white, medium",A08-05
+AL-CLOTH-WHT-L,A-222,"Napkin, white, large",A08-06
+AL-CLOTH-BLU-S,A-223,"Napkin, blue, small",A08-07
+AL-CLOTH-BLU-M,A-224,"Napkin, blue, medium",A08-08
+AL-CLOTH-BLU-L,A-225,"Napkin, blue, large",A08-09
+AL-CLOTH-GRN-S,A-226,"Napkin, green, small",A08-10
+AL-CLOTH-GRN-M,A-227,"Napkin, green, medium",A08-11
+AL-CLOTH-GRN-L,A-228,"Napkin, green, large",A08-12
+AL-CLOTH-RED-S,A-229,"Napkin, red, small",A08-13
+AL-CLOTH-RED-M,A-230,"Napkin, red, medium",A08-14
+AL-CLOTH-RED-L,A-231,"Napkin, red, large",A08-15
+AL-SPOON-WAL-S,A-232,"Walnut spoon, small",A09-01
+AL-SPOON-WAL-M,A-233,"Walnut spoon, medium",A09-02
+AL-SPOON-WAL-L,A-234,"Walnut spoon, large",A09-03
+AL-SPOON-OAK-S,A-235,"Oak spoon, small",A09-04
+AL-SPOON-OAK-M,A-236,"Oak spoon, medium",A09-05
+AL-SPOON-OAK-L,A-237,"Oak spoon, large",A09-06
+AL-SPOON-ASH-S,A-238,"Ash spoon, small",A09-07
+AL-SPOON-ASH-M,A-239,"Ash spoon, medium",A09-08
+AL-SPOON-ASH-L,A-240,"Ash spoon, large",A09-09
+AL-FORK-WAL-S,A-241,"Walnut fork, small",A09-10
+AL-FORK-WAL-M,A-242,"Walnut fork, medium",A09-11
+AL-FORK-WAL-L,A-243,"Walnut fork, large",A09-12
+AL-FORK-OAK-S,A-244,"Oak fork, small",A09-13
+AL-FORK-OAK-M,A-245,"Oak fork, medium",A09-14
+AL-FORK-OAK-L,A-246,"Oak fork, large",A09-15
+AL-FORK-ASH-S,A-247,"Ash fork, small",A09-16
+AL-FORK-ASH-M,A-248,"Ash fork, medium",A09-17
+AL-FORK-ASH-L,A-249,"Ash fork, large",A09-18

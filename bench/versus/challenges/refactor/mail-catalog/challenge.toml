@@ -1,0 +1,6 @@
+id = "mail-catalog"
+category = "refactor"
+base = "node"
+test = "node --test"
+timeout_secs = 900
+summary = "Localize customer lifecycle email text via runtime catalog"

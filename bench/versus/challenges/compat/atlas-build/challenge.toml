@@ -1,0 +1,6 @@
+id = "atlas-build"
+category = "compat"
+base = "node"
+test = "node --test"
+timeout_secs = 1200
+summary = "Complete incremental static-site builds and watch mode"

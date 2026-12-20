@@ -1,0 +1,6 @@
+id = "batch-convert"
+category = "diagnosis-cli"
+base = "node"
+test = "node --test"
+timeout_secs = 180
+summary = "Leading UTF-8 signature is treated as document content"

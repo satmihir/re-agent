@@ -1,0 +1,1 @@
+{"locale":"en-CA","domain":"support","fallback":"en-US","entries":{"queue":{"variable":"priority","select":{"urgent":"Urgent queue","other":"Standard queue"}}},"strings":{"ticket":"Request {id} is open."}}

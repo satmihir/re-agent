@@ -1,0 +1,11 @@
+diff --git a/src/checkpoint.rs b/src/checkpoint.rs
+--- a/src/checkpoint.rs
++++ b/src/checkpoint.rs
+@@ -20,6 +20,6 @@ impl Checkpoints {
+ 
+     /// The completed position used to limit removal; None means no hold.
+     pub fn completed_through(&self, stream: &str) -> Option<u64> {
+-        self.streams.get(stream).and_then(|consumers| consumers.values().copied().max())
++        self.streams.get(stream).and_then(|consumers| consumers.values().copied().min())
+     }
+ }

@@ -1,0 +1,8 @@
+{
+  "region": "Grove",
+  "service": "grove-direct",
+  "notes": "Town-centre service; refrigerated goods require a separate operator.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":30000, "max_length_mm":1500, "excluded_goods":["frozen","explosives"], "blocked_prefixes":[], "allowed_prefixes":[]}
+  ]
+}

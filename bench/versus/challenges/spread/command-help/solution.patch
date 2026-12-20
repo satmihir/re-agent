@@ -1,0 +1,178 @@
+diff --git a/plugins/blank.js b/plugins/blank.js
+--- a/plugins/blank.js
++++ b/plugins/blank.js
+@@ -1,1 +1,2 @@
++export const help = {name:'blank', summary:'Remove blank lines', options:[{name:'whitespace', type:'boolean', default:true}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/case.js b/plugins/case.js
+--- a/plugins/case.js
++++ b/plugins/case.js
+@@ -1,1 +1,2 @@
++export const help = {name:'case', summary:'Change letter case', options:[{name:'mode', type:'string', default:'upper', choices:['upper','lower']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/count.js b/plugins/count.js
+--- a/plugins/count.js
++++ b/plugins/count.js
+@@ -1,1 +1,2 @@
++export const help = {name:'count', summary:'Count text units', options:[{name:'unit', type:'string', default:'words', choices:['words','lines','chars']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/encode.js b/plugins/encode.js
+--- a/plugins/encode.js
++++ b/plugins/encode.js
+@@ -1,1 +1,2 @@
++export const help = {name:'encode', summary:'Encode UTF-8 bytes', options:[{name:'format', type:'string', default:'base64', choices:['base64','hex']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/head.js b/plugins/head.js
+--- a/plugins/head.js
++++ b/plugins/head.js
+@@ -1,1 +1,2 @@
++export const help = {name:'head', summary:'Select first lines', options:[{name:'count', type:'integer', default:10, min:0}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/indent.js b/plugins/indent.js
+--- a/plugins/indent.js
++++ b/plugins/indent.js
+@@ -1,1 +1,2 @@
++export const help = {name:'indent', summary:'Indent lines', options:[{name:'spaces', type:'integer', default:2, min:0}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/number.js b/plugins/number.js
+--- a/plugins/number.js
++++ b/plugins/number.js
+@@ -1,1 +1,2 @@
++export const help = {name:'number', summary:'Number lines', options:[{name:'start', type:'integer', default:1}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/prefix.js b/plugins/prefix.js
+--- a/plugins/prefix.js
++++ b/plugins/prefix.js
+@@ -1,1 +1,2 @@
++export const help = {name:'prefix', summary:'Prefix each line', options:[{name:'marker', type:'string', default:'> '}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/quote.js b/plugins/quote.js
+--- a/plugins/quote.js
++++ b/plugins/quote.js
+@@ -1,1 +1,2 @@
++export const help = {name:'quote', summary:'Quote each line', options:[{name:'style', type:'string', default:'double', choices:['single','double']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/replace.js b/plugins/replace.js
+--- a/plugins/replace.js
++++ b/plugins/replace.js
+@@ -1,1 +1,2 @@
++export const help = {name:'replace', summary:'Replace whitespace', options:[{name:'replacement', type:'string', default:'-'}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/reverse.js b/plugins/reverse.js
+--- a/plugins/reverse.js
++++ b/plugins/reverse.js
+@@ -1,1 +1,2 @@
++export const help = {name:'reverse', summary:'Reverse text units', options:[{name:'unit', type:'string', default:'chars', choices:['chars','words','lines']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/slug.js b/plugins/slug.js
+--- a/plugins/slug.js
++++ b/plugins/slug.js
+@@ -1,1 +1,2 @@
++export const help = {name:'slug', summary:'Create a text slug', options:[{name:'separator', type:'string', default:'dash', choices:['dash','underscore']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/sort.js b/plugins/sort.js
+--- a/plugins/sort.js
++++ b/plugins/sort.js
+@@ -1,1 +1,2 @@
++export const help = {name:'sort', summary:'Sort lines', options:[{name:'order', type:'string', default:'asc', choices:['asc','desc']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/suffix.js b/plugins/suffix.js
+--- a/plugins/suffix.js
++++ b/plugins/suffix.js
+@@ -1,1 +1,2 @@
++export const help = {name:'suffix', summary:'Append to each line', options:[{name:'marker', type:'string', default:';'}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/tail.js b/plugins/tail.js
+--- a/plugins/tail.js
++++ b/plugins/tail.js
+@@ -1,1 +1,2 @@
++export const help = {name:'tail', summary:'Select last lines', options:[{name:'count', type:'integer', default:10, min:0}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/trim.js b/plugins/trim.js
+--- a/plugins/trim.js
++++ b/plugins/trim.js
+@@ -1,1 +1,2 @@
++export const help = {name:'trim', summary:'Trim whitespace', options:[{name:'side', type:'string', default:'both', choices:['both','start','end']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/unique.js b/plugins/unique.js
+--- a/plugins/unique.js
++++ b/plugins/unique.js
+@@ -1,1 +1,2 @@
++export const help = {name:'unique', summary:'Remove duplicate lines', options:[{name:'mode', type:'string', default:'exact', choices:['exact','fold']}]};
+ export function run(text, options = {}) {
+diff --git a/plugins/wrap.js b/plugins/wrap.js
+--- a/plugins/wrap.js
++++ b/plugins/wrap.js
+@@ -1,1 +1,2 @@
++export const help = {name:'wrap', summary:'Wrap words into lines', options:[{name:'width', type:'integer', default:40, min:1}]};
+ export function run(text, options = {}) {
+diff --git a/runner.js b/runner.js
+--- a/runner.js
++++ b/runner.js
+@@ -28,5 +28,7 @@ export function createRunner(registry = plugins) {
+   }
+   return {
+     run(name, text, options = {}) { return get(name).run(text, options); },
++    describe(name) { return get(name).help; },
++    listHelp() { return Object.keys(registry).sort().map(name => get(name).help); },
+   };
+ }
+diff --git a/cli.js b/cli.js
+--- a/cli.js
++++ b/cli.js
+@@ -2,9 +2,14 @@ import { createRunner } from './runner.js';
+ 
+ const [command, text, options = '{}'] = process.argv.slice(2);
+ try {
+-  if (text === undefined) throw new Error('usage: node cli.js COMMAND TEXT [OPTIONS_JSON]');
+-  const result = createRunner().run(command, text, JSON.parse(options));
+-  process.stdout.write(result + '\n');
++  const runner = createRunner();
++  if (command === '--help-json') {
++    console.log(JSON.stringify(text === undefined ? runner.listHelp() : runner.describe(text)));
++  } else {
++    if (text === undefined) throw new Error('usage: node cli.js COMMAND TEXT [OPTIONS_JSON]');
++    const result = runner.run(command, text, JSON.parse(options));
++    process.stdout.write(result + '\n');
++  }
+ } catch (error) {
+   console.error(error.message);
+   process.exitCode = 1;
+diff --git a/test/help-regression.test.js b/test/help-regression.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/help-regression.test.js
+@@ -0,0 +1,33 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { createRunner, plugins } from '../runner.js';
++import * as trim from '../plugins/trim.js';
++
++test('plugin help describes real defaults and choices', () => {
++  const runner = createRunner();
++  assert.deepEqual(trim.help.options[0], {name: 'side', type: 'string', default: 'both', choices: ['both', 'start', 'end']});
++  assert.deepEqual(runner.describe('trim'), trim.help);
++  assert.equal(trim.run(' x '), trim.run(' x ', {side: trim.help.options[0].default}));
++  assert.deepEqual(runner.listHelp().map(h => h.name), Object.keys(plugins).sort());
++  assert.throws(() => runner.describe('missing'));
++});
++
++test('help discovery never calls a custom plugin', () => {
++  let calls = 0;
++  const help = {name: 'demo', summary: 'A demo', options: []};
++  const runner = createRunner({demo: {help, run() { calls++; throw Error('executed'); }}});
++  assert.deepEqual(runner.describe('demo'), help);
++  assert.deepEqual(runner.listHelp(), [help]);
++  assert.equal(calls, 0);
++});
++
++test('CLI serves help JSON and diagnoses unknown commands', () => {
++  const cli = (...args) => spawnSync(process.execPath, ['cli.js', ...args], {encoding: 'utf8'});
++  const list = cli('--help-json');
++  assert.equal(list.status, 0, list.stderr);
++  assert.deepEqual(JSON.parse(list.stdout), createRunner().listHelp());
++  assert.deepEqual(JSON.parse(cli('--help-json', 'trim').stdout), trim.help);
++  const bad = cli('--help-json', 'missing');
++  assert.notEqual(bad.status, 0); assert.ok(bad.stderr.trim());
++});

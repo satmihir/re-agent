@@ -1,0 +1,6 @@
+id = "dispatch-limit"
+category = "diagnosis"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 300
+summary = "Repair a dispatch planner after a deterministic-core port"

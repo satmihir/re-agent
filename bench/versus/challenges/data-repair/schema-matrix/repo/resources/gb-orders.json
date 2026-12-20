@@ -1,0 +1,1 @@
+{"locale":"en-GB","domain":"orders","fallback":"en-US","groups":{"delivery":{"notice":"Your parcel is on its way.","later":"Delivery after {time}."}},"entries":{"collect":{"variable":"mode","select":{"pickup":"Collect from {location}","other":"Delivered to {location}"}}}}

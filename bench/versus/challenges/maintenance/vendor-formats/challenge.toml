@@ -1,0 +1,6 @@
+id = "vendor-formats"
+category = "maintenance"
+base = "node"
+test = "node --test"
+timeout_secs = 600
+summary = "Independently repair ten vendor catalog and accounting adapters"

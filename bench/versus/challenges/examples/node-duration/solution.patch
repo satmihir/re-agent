@@ -1,0 +1,13 @@
+diff --git a/src/duration.js b/src/duration.js
+index a697149..ca79018 100644
+--- a/src/duration.js
++++ b/src/duration.js
+@@ -4,7 +4,7 @@ const UNITS = { h: 3600, m: 60, s: 1 };
+ export function parseDuration(text) {
+   let total = 0;
+   for (const [, amount, unit] of text.matchAll(/(\d+)([hms])/g)) {
+-    total = Number(amount) * UNITS[unit];
++    total += Number(amount) * UNITS[unit];
+   }
+   return total;
+ }

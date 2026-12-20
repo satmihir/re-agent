@@ -1,0 +1,8 @@
+{
+  "region": "Juniper",
+  "service": "juniper-link",
+  "notes": "Cross-dock schedule; livestock and perishables use a specialist.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":28000, "max_length_mm":1300, "excluded_goods":["live-animals","frozen"], "blocked_prefixes":["J4"], "allowed_prefixes":[]}
+  ]
+}

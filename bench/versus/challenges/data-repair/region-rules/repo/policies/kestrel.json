@@ -1,0 +1,8 @@
+{
+  "region": "Kestrel",
+  "service": "kestrel-parcel",
+  "notes": "Mountain corridor; some postcodes need a local handoff.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":14000, "max_length_mm":900, "excluded_goods":["explosives","liquids"], "blocked_prefixes":["K6","K7"], "allowed_prefixes":["K61"]}
+  ]
+}

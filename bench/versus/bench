@@ -1,0 +1,1066 @@
+#!/usr/bin/env python3
+"""re:agent versus Codex on the same challenges, model and effort, and how they compare.
+
+Runs on the bench machine (Linux with Docker), from the folder it is in; `benchctl` drives it from
+another machine. A round is one folder, rounds/NAME, with its own proxy, ledger, results and report.
+
+  bench round --reagent COMMIT --codex VERSION --model MODEL --cap DOLLARS
+              [--effort medium] [--repeat 2] [--jobs 4] [--only reagent|codex] [--ids a,b,...]
+              [--name NAME] [--no-smoke] [--save-pairs] [--detach]
+                              run every challenge of suite.txt --repeat times with each agent, both
+                              agents of a challenge at the same time, then write the report
+  bench resume NAME [--cap DOLLARS] [--repeat N] [--jobs N] [--detach]
+                              go on with a round that stopped; --cap is the round's new total
+  bench stop NAME             start no more runs of a round; those going finish
+  bench status [NAME]         what is going, how far it is and what it has spent
+  bench report NAME [--codex-from ROUND] [--reagent-from ROUND]
+                              the round's totals, written to its report.md and summary.json; one
+                              side can be taken from another round of the same model and effort
+  bench history               one line per round
+  bench show NAME RUN_ID      one run of a round, turn by turn
+  bench diff NAME CHALLENGE [--brief]
+                              the latest run of each agent on a challenge, side by side
+  bench lint                  check the form of every challenge (no Docker)
+  bench check [-j N] [ID ...] prove challenges: the hidden tests fail on repo/ and pass with
+                              solution.patch, in time
+  bench agents                the builds on this machine
+  bench build-reagent COMMIT  build re:agent from src/reagent-COMMIT/rust (benchctl puts it there)
+  bench fetch-codex VERSION   fetch that Codex from npm, and its model list from its source
+
+--cap is required: a round spends money, and the proxy refuses requests past it.
+"""
+
+import argparse
+import concurrent.futures
+import datetime
+import hashlib
+import json
+import os
+import random
+import shutil
+import signal
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+HOME = os.path.dirname(os.path.abspath(__file__))
+LAB = os.path.join(HOME, "lab")  # runs and grades one agent on one challenge
+sys.path.insert(0, LAB)
+
+AGENTS = ("reagent", "codex")
+NAMES = {"reagent": "re:agent", "codex": "Codex"}
+SMOKE = "py-word-count"
+TARGET = "x86_64-unknown-linux-musl"
+DEFAULTS = {
+    "proxy_bin": "bin/swarm",          # the metered proxy; the README says what it must do
+    "listen_host": "172.17.0.1",       # docker0; the proxy binds nothing wider
+    "upstream": "chatgpt",             # the proxy's own login; this program never reads it
+    "network": "harness-lab",
+    "run_cap_usd": 4.0,
+    "agent_timeout_secs": 1800,
+    "cpus": 4,
+    "memory": "8g",
+    "rust_toolchain": "1.99.1",
+    "images": {"python": "harness-lab/python:1", "node": "harness-lab/node:1", "rust": "harness-lab/rust:1"},
+}
+
+
+class BenchError(Exception):
+    pass
+
+
+def settings():
+    import labtoml
+
+    out = dict(DEFAULTS)
+    path = os.path.join(HOME, "machine.toml")
+    if os.path.exists(path):
+        out.update(labtoml.load_file(path))
+    return out
+
+
+def at_home(path):
+    path = os.path.expanduser(path)
+    return path if os.path.isabs(path) else os.path.join(HOME, path)
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def say(line):
+    print(f"{datetime.datetime.now().strftime('%H:%M:%S')} {line}", flush=True)
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, value):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(value, f, indent=1)
+        f.write("\n")
+    os.replace(path + ".tmp", path)
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def tree_sha256(top, only=None):
+    """One hash over the files under top (or under the folders only names), by path and content."""
+    digest = hashlib.sha256()
+    for folder in sorted(only if only is not None else [top]):
+        for dirpath, dirnames, filenames in os.walk(folder):
+            dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", ".pytest_cache"))
+            for name in sorted(filenames):
+                path = os.path.join(dirpath, name)
+                digest.update(os.path.relpath(path, top).encode() + b"\0")
+                digest.update(file_sha256(path).encode() + b"\n")
+    return digest.hexdigest()[:16]
+
+
+# Agents.
+
+def agents_dir():
+    return os.path.join(HOME, "agents")
+
+
+def reagent_build(commit):
+    """The build of re:agent at a commit (its first 7 characters name it), or None."""
+    short = commit[:7]
+    binary = os.path.join(agents_dir(), "reagent-" + short)
+    if not os.path.isfile(binary):
+        return None
+    note = read_json(binary + ".json", {})
+    return {"commit": note.get("commit", short), "short": short, "binary": binary,
+            "version": "re:agent " + short, "sha256": file_sha256(binary)}
+
+
+def build_reagent(commit, st):
+    short = commit[:7]
+    src = os.path.join(HOME, "src", "reagent-" + short)
+    if not os.path.isfile(os.path.join(src, "rust", "Cargo.toml")):
+        raise BenchError(f"no source for re:agent {short} at {src}; `benchctl round` puts it there, or copy "
+                         f"`git archive COMMIT rust` into it")
+    env = dict(os.environ, CARGO_TARGET_DIR=os.path.join(HOME, "cache", "target"),
+               PATH=os.path.expanduser("~/.cargo/bin") + os.pathsep + os.environ.get("PATH", ""))
+    env["CC_" + TARGET.replace("-", "_")] = "cc"  # ring's C, built natively as the first builds were
+    say(f"building re:agent {short} (a few minutes when the cache is cold)")
+    done = subprocess.run(["cargo", "+" + st["rust_toolchain"], "build", "--release", "--locked", "--quiet",
+                           "--target", TARGET], cwd=os.path.join(src, "rust"), env=env, stdin=subprocess.DEVNULL)
+    if done.returncode != 0:
+        raise BenchError(f"the build of re:agent {short} failed")
+    os.makedirs(agents_dir(), exist_ok=True)
+    binary = os.path.join(agents_dir(), "reagent-" + short)
+    shutil.copy2(os.path.join(env["CARGO_TARGET_DIR"], TARGET, "release", "reagent"), binary + ".new")
+    os.chmod(binary + ".new", 0o755)
+    os.replace(binary + ".new", binary)
+    try:
+        with open(os.path.join(src, "COMMIT")) as f:
+            full = f.read().strip() or short
+    except OSError:
+        full = short
+    write_json(binary + ".json", {"commit": full, "built": now(), "sha256": file_sha256(binary)})
+    say(f"built {binary}")
+    return reagent_build(commit)
+
+
+def codex_build(version):
+    folder = os.path.join(agents_dir(), "codex-" + version)
+    catalog = folder + "-models.json"
+    if not os.path.isfile(os.path.join(folder, "bin", "codex")) or not os.path.isfile(catalog):
+        return None
+    return {"version": "codex " + version, "dir": folder, "catalog": catalog,
+            "sha256": file_sha256(os.path.join(folder, "bin", "codex"))}
+
+
+def fetch_codex(version):
+    """The linux-x64 build of @openai/codex VERSION from npm (npm checks it against the registry's
+    integrity; no install script runs), and the model list of the same release from its source."""
+    package = f"@openai/codex@{version}-linux-x64"
+    folder = os.path.join(agents_dir(), "codex-" + version)
+    os.makedirs(agents_dir(), exist_ok=True)
+    work = tempfile.mkdtemp(prefix="bench-codex-")
+    try:
+        env = dict(os.environ, npm_config_cache=os.path.join(work, "npm-cache"))
+        say(f"fetching {package} from npm")
+        done = subprocess.run(["npm", "pack", "--silent", "--ignore-scripts", package], cwd=work, env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        packs = [f for f in os.listdir(work) if f.endswith(".tgz")]
+        if done.returncode != 0 or len(packs) != 1:
+            raise BenchError(f"npm has no {package}: {done.stderr.strip()[-300:]}")
+        subprocess.run(["tar", "-xzf", packs[0]], cwd=work, check=True)
+        vendor = os.path.join(work, "package", "vendor", TARGET)
+        if not os.path.isfile(os.path.join(vendor, "bin", "codex")):
+            raise BenchError(f"{package} is not laid out as 0.179.0 was (no vendor/{TARGET}/bin/codex)")
+        if os.path.isdir(folder):
+            shutil.rmtree(folder)
+        shutil.copytree(vendor, folder, symlinks=True)
+        found = (read_json(os.path.join(folder, "codex-package.json")) or {}).get("version")
+        if found != version:
+            raise BenchError(f"{package} says it is version {found}")
+        url = f"https://raw.githubusercontent.com/openai/codex/rust-v{version}/codex-rs/models-manager/models.json"
+        say(f"fetching its model list from {url}")
+        with urllib.request.urlopen(url, timeout=60) as response:
+            models = json.load(response)
+        if not isinstance(models.get("models"), list):
+            raise BenchError("the model list is not {\"models\": [...]}")
+        write_json(folder + "-models.json", models)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    shown = subprocess.run([os.path.join(folder, "bin", "codex"), "--version"], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, CODEX_HOME=tempfile.gettempdir()))
+    say(f"fetched {folder}: {shown.stdout.strip() or shown.stderr.strip()[-200:]}")
+    return codex_build(version)
+
+
+def catalog_has(build, model_name):
+    models = (read_json(build["catalog"]) or {}).get("models") or []
+    return any(m.get("slug") == model_name for m in models)
+
+
+# Rounds on disk.
+
+def round_dir(name):
+    return os.path.join(HOME, "rounds", name)
+
+
+def load_spec(name):
+    spec = read_json(os.path.join(round_dir(name), "round.json"))
+    if spec is None:
+        raise BenchError(f"no round {name} (rounds/{name}/round.json)")
+    return spec
+
+
+def round_names():
+    top = os.path.join(HOME, "rounds")
+    names = [n for n in (os.listdir(top) if os.path.isdir(top) else [])
+             if os.path.isfile(os.path.join(top, n, "round.json"))]
+    return sorted(names, key=lambda n: (load_spec(n).get("created", ""), n))
+
+
+def running_pid(name):
+    try:
+        with open(os.path.join(round_dir(name), "pid")) as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 0)
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return pid if b"bench" in f.read() else None
+    except OSError:
+        return pid
+
+
+def void_reason(result):
+    """Why a result cannot be counted, or None. A request the proxy refused (the cap) or usage it
+    could not give is the bench's fault, not the agent's, and the run is done again on resume."""
+    usage = result.get("usage") or {}
+    if "error" in usage:
+        return "no usage from the proxy"
+    if usage.get("refused"):
+        return f"the proxy refused {usage['refused']} request(s)"
+    if not isinstance(usage.get("usd"), (int, float)):
+        return "no cost"
+    return None
+
+
+def load_results(name, agent=None):
+    """The results of a round, oldest first, without their turns; each has _void (a reason or None)."""
+    import model
+
+    out = []
+    for path in model.result_files(round_dir(name)):
+        result = read_json(path)
+        if not isinstance(result, dict) or (agent and result.get("agent") != agent):
+            continue
+        result.pop("turns", None)
+        result["_void"] = void_reason(result)
+        out.append(result)
+    return sorted(out, key=lambda r: (r.get("started", ""), r.get("run_id", "")))
+
+
+def ledger_spent(name):
+    total = 0.0
+    try:
+        with open(os.path.join(round_dir(name), "ledger", "ledger.jsonl"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    total += json.loads(line).get("usd") or 0.0
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+# The proxy of a round.
+
+def die_with_parent():
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    except OSError:
+        pass
+
+
+class Proxy:
+    def __init__(self, st, spec, cap):
+        rdir = round_dir(spec["name"])
+        prices = read_json(os.path.join(HOME, "prices.json"), {})
+        if spec["model"] not in prices:
+            raise BenchError(f"prices.json has no price for {spec['model']}; add it (dollars per million tokens)")
+        binary = at_home(st["proxy_bin"])
+        if not os.path.isfile(binary):
+            raise BenchError(f"no proxy at {binary} (proxy_bin in machine.toml); the README says what it must be")
+        lines = [f'model = "{spec["model"]}"', f'effort = "{spec["effort"]}"', f'upstream = "{st["upstream"]}"',
+                 f"cap_usd = {float(cap)}", f"run_cap_usd = {float(st['run_cap_usd'])}",
+                 f"save_pairs = {'true' if spec.get('save_pairs') else 'false'}"]
+        # For a stand-in model: machine.toml may send the proxy elsewhere, with a key from the environment.
+        lines += [f'{key} = "{st[key]}"' for key in ("base_url", "api_key_env") if st.get(key)]
+        lines += ["", f'[price."{spec["model"]}"]']
+        lines += [f"{k} = {v}" for k, v in prices[spec["model"]].items()]
+        with open(os.path.join(rdir, "proxy.toml"), "w") as f:
+            f.write("# Written by bench for this round.\n" + "\n".join(lines) + "\n")
+        host = st["listen_host"]
+        with socket.socket() as probe:
+            probe.bind((host, 0))
+            port = probe.getsockname()[1]
+        self.url = f"http://{host}:{port}"
+        self.log = open(os.path.join(rdir, "proxy.log"), "a")
+        self.proc = subprocess.Popen([binary, "proxy", "--config", "proxy.toml", "--listen", f"{host}:{port}",
+                                      "--ledger", "ledger"], cwd=rdir, stdout=self.log, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, preexec_fn=die_with_parent)
+        deadline = time.time() + 20
+        while True:
+            if self.proc.poll() is not None:
+                raise BenchError("the proxy did not start; see " + os.path.join(rdir, "proxy.log"))
+            try:
+                socket.create_connection((host, port), timeout=2).close()
+                break
+            except OSError:
+                if time.time() > deadline:
+                    self.close()
+                    raise BenchError("the proxy does not answer; see " + os.path.join(rdir, "proxy.log"))
+                time.sleep(0.3)
+
+    def spent(self):
+        with urllib.request.urlopen(self.url + "/usage", timeout=30) as response:
+            usage = json.load(response)
+        return float(usage.get("usd", usage.get("cost_usd")) or 0.0)
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.log.close()
+
+
+# Running a round.
+
+def lab_config(st, spec, proxy_url, raw_dir):
+    cfg = {"proxy": proxy_url, "model": spec["model"], "effort": spec["effort"],
+           "ledger": os.path.join(round_dir(spec["name"]), "ledger", "ledger.jsonl"), "raw_dir": raw_dir,
+           "network": st["network"], "agent_timeout_secs": st["agent_timeout_secs"], "cpus": st["cpus"],
+           "memory": st["memory"], "images": st["images"]}
+    if "reagent" in spec["builds"]:
+        cfg["reagent"] = {"binary": spec["builds"]["reagent"]["binary"], "version": spec["builds"]["reagent"]["version"]}
+    if "codex" in spec["builds"]:
+        b = spec["builds"]["codex"]
+        cfg["codex"] = {"dir": b["dir"], "version": b["version"], "catalog": b["catalog"]}
+    return cfg
+
+
+class Budget:
+    """Starts no run that could pass the cap: each run going holds an estimate of what it will cost.
+    A run that does not fit waits for those going to end, and is given up only when none is."""
+
+    def __init__(self, proxy, cap):
+        self.proxy, self.cap, self.ready = proxy, cap, threading.Condition()
+        self.held, self.costs = 0.0, []
+
+    def estimate(self):
+        return max(0.10, 1.5 * statistics.mean(self.costs)) if self.costs else 0.30
+
+    def take(self, runs, stopped):
+        with self.ready:
+            while not stopped():
+                need = self.estimate() * runs
+                if self.proxy.spent() + self.held + need <= self.cap:
+                    self.held += need
+                    return need
+                if self.held <= 1e-9:
+                    return None
+                self.ready.wait(timeout=30)
+            return None
+
+    def give_back(self, held, costs):
+        with self.ready:
+            self.held -= held
+            self.costs += [c for c in costs if isinstance(c, (int, float))]
+            self.ready.notify_all()
+
+
+def run_one(runner, cfg, root, challenge, agent, route, problems):
+    """One agent on one challenge, tried again once if the lab itself failed. The result, or None."""
+    for attempt in (1, 2):
+        try:
+            return runner.run_agent(cfg, root, challenge, agent, route, say)
+        except runner.LabError as exc:
+            say(f"{challenge.id} {agent}: lab error (try {attempt}): {exc}")
+            problems.append({"time": now(), "challenge": challenge.id, "agent": agent, "error": str(exc)})
+        except Exception as exc:  # One broken run must not end a round that has spent money.
+            say(f"{challenge.id} {agent}: {type(exc).__name__}: {exc}")
+            problems.append({"time": now(), "challenge": challenge.id, "agent": agent,
+                             "error": f"{type(exc).__name__}: {exc}"})
+            return None
+    return None
+
+
+def together(agents, one):
+    """Runs one(agent) for each agent at the same time; {agent: result}."""
+    out = {}
+
+    def work(agent):
+        out[agent] = one(agent)
+
+    threads = [threading.Thread(target=work, args=(a,)) for a in agents]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return out
+
+
+def smoke(runner, model, cfg, spec, route):
+    """One cheap challenge with each agent before the round spends more: a build that cannot reach the
+    model, or a model the agent does not know, shows here."""
+    rdir = round_dir(spec["name"])
+    root = os.path.join(rdir, "smoke")
+    challenge = model.find_challenge(HOME, SMOKE)
+    if challenge is None:
+        raise BenchError(f"the smoke challenge {SMOKE} is missing from challenges/")
+    done = {}
+    for result in (read_json(p) for p in model.result_files(root)):
+        if result and result.get("resolved") and not void_reason(result):
+            done[result["agent"]] = result
+    need = [a for a in spec["agents"] if a not in done]
+    if not need:
+        return
+    say(f"smoke: {SMOKE} with {', '.join(need)}")
+    problems = []
+    got = together(need, lambda a: run_one(runner, cfg, root, challenge, a, route, problems))
+    for agent in need:
+        result = got.get(agent)
+        if result is None:
+            raise BenchError(f"smoke: {agent} did not run: {problems[-1]['error'] if problems else 'see the log'}")
+        why = void_reason(result) or (None if result["usage"].get("requests") else "it made no request")
+        if why is None and not result["resolved"]:
+            why = f"it did not solve {SMOKE} (agent exit {result.get('agent_exit')}); see {result.get('raw')}"
+        if why:
+            raise BenchError(f"smoke: {agent}: {why}")
+
+
+def run_round(name, cap, detach=False):
+    import model
+    import runner
+
+    spec = load_spec(name)
+    rdir = round_dir(name)
+    if running_pid(name):
+        raise BenchError(f"round {name} is going (pid {running_pid(name)})")
+    others = [n for n in round_names() if n != name and running_pid(n)]
+    if others:
+        raise BenchError(f"round {others[0]} is going; two at once would spoil each other's times")
+    if detach:
+        log = open(os.path.join(rdir, "round.log"), "a")
+        child = subprocess.Popen([sys.executable, os.path.abspath(__file__), "resume", name, "--cap", str(cap)],
+                                 stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 start_new_session=True, cwd=HOME)
+        print(f"round {name} started (pid {child.pid}); log {os.path.join(rdir, 'round.log')}")
+        return 0
+    try:
+        os.unlink(os.path.join(rdir, "stop"))
+    except OSError:
+        pass
+    st = settings()
+    known = {c.id: c for c in model.challenges(HOME)}
+    missing = [i for i in spec["ids"] if i not in known]
+    if missing:
+        raise BenchError("no such challenge: " + ", ".join(missing))
+    suite = tree_sha256(HOME, [known[i].folder for i in spec["ids"]])
+    if suite != spec["suite_sha"]:
+        raise BenchError(f"the challenges changed since this round began ({spec['suite_sha']} then, {suite} now); "
+                         "start a new round")
+    have = {}
+    for result in load_results(name):
+        if not result["_void"]:
+            key = (result["challenge"], result["agent"])
+            have[key] = have.get(key, 0) + 1
+    cells = []
+    for rep in range(spec["repeat"]):
+        for cid in spec["ids"]:
+            need = [a for a in spec["agents"] if have.get((cid, a), 0) <= rep]
+            if need:
+                cells.append((cid, rep, need))
+    say(f"round {name}: {spec['model']} at {spec['effort']}, "
+        + " against ".join(spec["builds"][a]["version"] for a in spec["agents"])
+        + f"; {sum(len(c[2]) for c in cells)} runs to do, cap ${cap:.2f}")
+    proxy = Proxy(st, spec, cap)
+    route = None
+    problems = []
+    with open(os.path.join(rdir, "pid"), "w") as f:
+        f.write(str(os.getpid()))
+    try:
+        cfg = lab_config(st, spec, proxy.url, os.path.join(rdir, "raw"))
+        route = runner.ProxyRoute(cfg)
+        if spec.get("smoke", True) and cells:
+            smoke(runner, model, cfg, spec, route)
+        budget = Budget(proxy, cap)
+        left = []
+
+        def cell(item):
+            cid, rep, need = item
+            held = budget.take(len(need), lambda: os.path.exists(os.path.join(rdir, "stop")))
+            if held is None:
+                left.append(item)
+                return
+            got = together(need, lambda a: run_one(runner, cfg, rdir, known[cid], a, route, problems))
+            budget.give_back(held, [(r or {}).get("usage", {}).get("usd") for r in got.values()])
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, spec["jobs"])) as pool:
+            list(pool.map(cell, cells))
+        spent = proxy.spent()
+    finally:
+        if route:
+            route.close()
+        proxy.close()
+        if problems:
+            with open(os.path.join(rdir, "problems.jsonl"), "a") as f:
+                for p in problems:
+                    f.write(json.dumps(p) + "\n")
+        try:
+            os.unlink(os.path.join(rdir, "pid"))
+        except OSError:
+            pass
+    if left:
+        why = "it was stopped" if os.path.exists(os.path.join(rdir, "stop")) else f"the cap of ${cap:.2f} is near"
+        say(f"round {name}: {sum(len(c[2]) for c in left)} runs not started because {why}; "
+            f"`bench resume {name} --cap DOLLARS` goes on")
+    say(f"round {name}: ${spent:.2f} spent in all")
+    print()
+    print(write_report(name))
+    return 0
+
+
+# Totals.
+
+def side_stats(runs):
+    good = [r for r in runs if not r["_void"]]
+    if not good:
+        return None
+    solved = sum(bool(r["resolved"]) for r in good)
+    usd = sum(r["usage"]["usd"] for r in good)
+    walls = [r["wall_secs"] for r in good]
+
+    def per_run(key):
+        return round(statistics.mean((r["usage"].get(key) or 0) for r in good))
+
+    return {"runs": len(good), "solved": solved, "usd": round(usd, 4),
+            "usd_per_solve": round(usd / solved, 4) if solved else None,
+            "usd_per_run": round(usd / len(good), 4),
+            "requests_per_run": round(statistics.mean((r["usage"].get("requests") or 0) for r in good), 1),
+            "wall_mean": round(statistics.mean(walls), 1), "wall_median": round(statistics.median(walls), 1),
+            "input_per_run": per_run("input"), "cached_per_run": per_run("cached"),
+            "output_per_run": per_run("output"), "void": len(runs) - len(good)}
+
+
+def by_challenge(runs):
+    out = {}
+    for r in runs:
+        if not r["_void"]:
+            out.setdefault(r["challenge"], []).append(r)
+    return out
+
+
+def ratio_interval(ids, ours, theirs, value, samples=2000):
+    """The ratio ours/theirs of value(runs) over all challenges, and the 5th and 95th percentile of it
+    over resamplings of the challenges: how far the ratio could move with another draw of tasks."""
+    ids = [i for i in ids if i in ours and i in theirs]
+    if not ids:
+        return None
+
+    def ratio(chosen):
+        a = value([r for i in chosen for r in ours[i]])
+        b = value([r for i in chosen for r in theirs[i]])
+        return a / b if a is not None and b else None
+
+    whole = ratio(ids)
+    rng = random.Random(1)
+    draws = sorted(x for x in (ratio([rng.choice(ids) for _ in ids]) for _ in range(samples)) if x is not None)
+    if whole is None or len(draws) < samples // 2:
+        return None
+    return [round(whole, 4), round(draws[int(0.05 * len(draws))], 4), round(draws[int(0.95 * len(draws)) - 1], 4)]
+
+
+def usd_per_solve(runs):
+    solved = sum(bool(r["resolved"]) for r in runs)
+    return sum(r["usage"]["usd"] for r in runs) / solved if solved else None
+
+
+def mean_wall(runs):
+    return statistics.mean(r["wall_secs"] for r in runs) if runs else None
+
+
+def summarize(name, sources=None):
+    """The round's totals as one dict. sources may name another round for one agent's side."""
+    spec = load_spec(name)
+    sources = {a: (sources or {}).get(a) or name for a in AGENTS}
+    sides, runs, builds = {}, {}, {}
+    for agent in AGENTS:
+        other = load_spec(sources[agent])
+        if (other["model"], other["effort"]) != (spec["model"], spec["effort"]):
+            raise BenchError(f"round {sources[agent]} is {other['model']} at {other['effort']}, not "
+                             f"{spec['model']} at {spec['effort']}")
+        runs[agent] = [r for r in load_results(sources[agent], agent) if r["challenge"] in spec["ids"]]
+        sides[agent] = side_stats(runs[agent])
+        builds[agent] = (other.get("builds") or {}).get(agent, {}).get("version")
+    out = {"name": name, "created": spec.get("created"), "model": spec["model"], "effort": spec["effort"],
+           "repeat": spec["repeat"], "challenges": len(spec["ids"]), "suite_sha": spec.get("suite_sha"),
+           "builds": builds, "sources": sources, "sides": sides, "notes": spec.get("notes", []),
+           "suites_differ": len({load_spec(s).get("suite_sha") for s in sources.values()}) > 1}
+    ours, theirs = by_challenge(runs["reagent"]), by_challenge(runs["codex"])
+    rows = []
+    for cid in spec["ids"]:
+        row = {"id": cid}
+        for agent, groups in (("reagent", ours), ("codex", theirs)):
+            g = groups.get(cid, [])
+            row[agent] = ({"runs": len(g), "solved": sum(bool(r["resolved"]) for r in g),
+                           "usd": round(statistics.mean(r["usage"]["usd"] for r in g), 4),
+                           "wall": round(statistics.mean(r["wall_secs"] for r in g), 1)} if g else None)
+        rows.append(row)
+    out["per_challenge"] = rows
+    both = [r for r in rows if r["reagent"] and r["codex"]]
+    out["compared"] = len(both)
+    out["cheaper_on"] = sum(r["reagent"]["usd"] < r["codex"]["usd"] for r in both)
+    out["faster_on"] = sum(r["reagent"]["wall"] < r["codex"]["wall"] for r in both)
+    out["cost_ratio"] = ratio_interval(spec["ids"], ours, theirs, usd_per_solve) if both else None
+    out["time_ratio"] = ratio_interval(spec["ids"], ours, theirs, mean_wall) if both else None
+    out["unsolved"] = [{"run_id": r["run_id"], "agent": r["agent"], "challenge": r["challenge"],
+                        "agent_exit": r.get("agent_exit"), "why": failure_line(r)}
+                       for agent in AGENTS for r in runs[agent] if not r["_void"] and not r["resolved"]]
+    out["void"] = [{"run_id": r["run_id"], "agent": r["agent"], "why": r["_void"]}
+                   for agent in AGENTS for r in runs[agent] if r["_void"]]
+    expected = spec["repeat"] * len(spec["ids"])
+    out["complete"] = all(sides[a] and sides[a]["runs"] >= expected for a in AGENTS)
+    return out
+
+
+def failure_line(result):
+    grade = result.get("grade") or {}
+    if not grade.get("applied", True):
+        return "its change did not apply"
+    if grade.get("timed_out"):
+        return "the hidden tests timed out"
+    lines = [l.strip() for l in (grade.get("output_tail") or "").splitlines() if l.strip()]
+    # The lines that name a failed test, as pytest, unittest, node and cargo print them.
+    named = [l for l in lines if l.startswith(("FAILED ", "FAIL: ", "not ok ", "\u2716 "))
+             or (l.startswith("test ") and l.endswith("FAILED"))]
+    return "; ".join(named[:2])[:200] if named else (lines or ["no test output"])[-1][:160]
+
+
+def percent(ratio):
+    """A ratio of ours to theirs in words: 0.9 is '10% less'."""
+    change = (ratio - 1) * 100
+    return f"{abs(change):.0f}% {'less' if change < 0 else 'more'}"
+
+
+def verdict(s):
+    ours, theirs = s["sides"]["reagent"], s["sides"]["codex"]
+    if not ours or not theirs:
+        return ["Only one side has runs; name the other with --codex-from or --reagent-from."]
+    lines = [f"re:agent solved {ours['solved']} of {ours['runs']}, Codex {theirs['solved']} of {theirs['runs']}."]
+    for key, what in (("cost_ratio", "Per solve, re:agent costs {}"),
+                      ("time_ratio", "Per run, re:agent takes {} time")):
+        if s[key]:
+            whole, low, high = s[key]
+            lines.append(f"{what.format(percent(whole))} than Codex "
+                         f"(between {percent(low)} and {percent(high)} over other draws of the challenges).")
+    behind = []
+    if ours["solved"] / ours["runs"] < theirs["solved"] / theirs["runs"]:
+        behind.append("solves fewer")
+    if s["cost_ratio"] and s["cost_ratio"][0] > 1:
+        behind.append("costs more per solve")
+    if s["time_ratio"] and s["time_ratio"][0] > 1:
+        behind.append("is slower")
+    lines.append("re:agent is behind: it " + " and ".join(behind) + "." if behind
+                 else "re:agent is level or ahead on solves, cost and time.")
+    return lines
+
+
+def report_text(s):
+    ours, theirs = s["sides"]["reagent"], s["sides"]["codex"]
+    out = [f"# Round {s['name']}", "",
+           f"`{s['model']}` at effort {s['effort']}, {s['challenges']} challenges, {s['repeat']} run{'' if s['repeat'] == 1 else 's'} of each. "
+           f"Started {s['created']}.", ""]
+    out += [f"- {line}" for line in verdict(s)]
+    for agent in AGENTS:
+        if s["sources"][agent] != s["name"]:
+            out.append(f"- {NAMES[agent]}'s runs are those of round {s['sources'][agent]}, not made beside the others.")
+    if s["suites_differ"]:
+        out.append("- The two rounds did not have the same challenge files.")
+    if not s["complete"]:
+        out.append("- The round is not complete: a side has fewer runs than challenges times repeats.")
+    out += [f"- {note}" for note in s["notes"]]
+
+    def cell(side, key, form):
+        return "-" if not side or side.get(key) is None else form.format(side[key])
+
+    out += ["", f"| | {s['builds']['reagent'] or 're:agent'} | {s['builds']['codex'] or 'Codex'} |", "|---|---|---|"]
+    out.append(f"| Solved | {cell(ours, 'solved', '{}')} of {cell(ours, 'runs', '{}')} "
+               f"| {cell(theirs, 'solved', '{}')} of {cell(theirs, 'runs', '{}')} |")
+    for label, key, form in (("Cost in all", "usd", "${:.2f}"), ("Cost per solve", "usd_per_solve", "${:.4f}"),
+                             ("Requests per run", "requests_per_run", "{}"),
+                             ("Time per run, mean", "wall_mean", "{:.0f} s"),
+                             ("Time per run, median", "wall_median", "{:.0f} s"),
+                             ("Input tokens per run", "input_per_run", "{:,}"),
+                             ("of them cached", "cached_per_run", "{:,}"),
+                             ("Output tokens per run", "output_per_run", "{:,}")):
+        out.append(f"| {label} | {cell(ours, key, form)} | {cell(theirs, key, form)} |")
+    if s["compared"]:
+        out += ["", f"re:agent is cheaper on {s['cheaper_on']} and faster on {s['faster_on']} of the "
+                    f"{s['compared']} challenges both ran."]
+    if s["unsolved"]:
+        out += ["", "## Not solved", ""]
+        out += [f"- `{u['run_id']}` (agent exit {u['agent_exit']}): {u['why']}" for u in s["unsolved"]]
+    if s["void"]:
+        out += ["", "## Not counted", ""]
+        out += [f"- `{v['run_id']}`: {v['why']}" for v in s["void"]]
+    out += ["", "## By challenge", "", "Mean of each side's runs; dearest for Codex first.", "",
+            "| Challenge | re:agent solved | cost | time | Codex solved | cost | time |", "|---|---|---|---|---|---|---|"]
+
+    def half(side):
+        return (f"{side['solved']} of {side['runs']} | ${side['usd']:.3f} | {side['wall']:.0f} s" if side
+                else "- | - | -")
+
+    for row in sorted(s["per_challenge"], key=lambda r: -((r["codex"] or r["reagent"] or {}).get("usd", 0))):
+        out.append(f"| {row['id']} | {half(row['reagent'])} | {half(row['codex'])} |")
+    return "\n".join(out) + "\n"
+
+
+def write_report(name, sources=None):
+    summary = summarize(name, sources)
+    text = report_text(summary)
+    rdir = round_dir(name)
+    write_json(os.path.join(rdir, "summary.json"), summary)
+    with open(os.path.join(rdir, "report.md"), "w", encoding="utf-8") as f:
+        f.write(text)
+    return text
+
+
+# Commands.
+
+def default_name(spec):
+    day = datetime.date.today().strftime("%Y%m%d")
+    stem = f"{day}-{spec['model']}-{spec['effort']}-" + "-".join(
+        {"reagent": spec["builds"].get("reagent", {}).get("short", ""),
+         "codex": "codex" + spec["builds"].get("codex", {}).get("version", " ").split()[-1]}[a]
+        for a in spec["agents"])
+    stem = "".join(c if c.isalnum() or c in "-." else "-" for c in stem)
+    name, n = stem, 1
+    while os.path.exists(round_dir(name)):
+        n += 1
+        name = f"{stem}-{n}"
+    return name
+
+
+def cmd_round(args):
+    import model
+
+    st = settings()
+    agents = [args.only] if args.only else list(AGENTS)
+    if args.cap <= 0:
+        raise BenchError("--cap must be more than 0")
+    builds = {}
+    if "reagent" in agents:
+        if not args.reagent:
+            raise BenchError("--reagent COMMIT is needed")
+        builds["reagent"] = reagent_build(args.reagent) or build_reagent(args.reagent, st)
+    if "codex" in agents:
+        if not args.codex:
+            raise BenchError("--codex VERSION is needed")
+        builds["codex"] = codex_build(args.codex) or fetch_codex(args.codex)
+        if not catalog_has(builds["codex"], args.model):
+            raise BenchError(f"Codex {args.codex} does not list {args.model} in {builds['codex']['catalog']}")
+    with open(os.path.join(HOME, "suite.txt")) as f:
+        suite = f.read().split()
+    ids = [i for i in args.ids.split(",") if i] if args.ids else suite
+    known = {c.id: c for c in model.challenges(HOME)}
+    missing = [i for i in ids if i not in known]
+    if missing:
+        raise BenchError("no such challenge: " + ", ".join(missing))
+    spec = {"model": args.model, "effort": args.effort, "repeat": args.repeat, "jobs": args.jobs,
+            "agents": agents, "builds": builds, "ids": ids, "whole_suite": ids == suite,
+            "suite_sha": tree_sha256(HOME, [known[i].folder for i in ids]), "lab_sha": tree_sha256(LAB),
+            "smoke": not args.no_smoke, "save_pairs": args.save_pairs, "created": now(), "notes": []}
+    spec["name"] = args.name or default_name(spec)
+    if os.path.exists(round_dir(spec["name"])):
+        raise BenchError(f"round {spec['name']} exists; `bench resume {spec['name']}` goes on with it")
+    prices = read_json(os.path.join(HOME, "prices.json"), {})
+    if args.model not in prices:
+        raise BenchError(f"prices.json has no price for {args.model}; add it (dollars per million tokens)")
+    write_json(os.path.join(round_dir(spec["name"]), "round.json"), spec)
+    return run_round(spec["name"], args.cap, args.detach)
+
+
+def cmd_resume(args):
+    spec = load_spec(args.name)
+    changed = False
+    for key in ("repeat", "jobs"):
+        if getattr(args, key) is not None and getattr(args, key) != spec[key]:
+            spec[key], changed = getattr(args, key), True
+    if changed:
+        write_json(os.path.join(round_dir(args.name), "round.json"), spec)
+    cap = args.cap
+    if cap is None:
+        raise BenchError(f"--cap DOLLARS is needed: the round's total, of which ${ledger_spent(args.name):.2f} is spent")
+    return run_round(args.name, cap, args.detach)
+
+
+def cmd_stop(args):
+    load_spec(args.name)
+    with open(os.path.join(round_dir(args.name), "stop"), "w") as f:
+        f.write(now() + "\n")
+    print(f"round {args.name}: no more runs will start; "
+          + ("those going finish" if running_pid(args.name) else "it is not going"))
+    return 0
+
+
+def cmd_status(args):
+    names = [args.name] if args.name else round_names()
+    if not names:
+        print("no rounds yet")
+    for name in names:
+        spec = load_spec(name)
+        results = load_results(name)
+        want = spec["repeat"] * len(spec["ids"])
+        parts = []
+        for agent in spec["agents"]:
+            good = [r for r in results if r["agent"] == agent and not r["_void"]]
+            parts.append(f"{spec['builds'][agent]['version']} {len(good)} of {want} runs, "
+                         f"{sum(bool(r['resolved']) for r in good)} solved")
+        pid = running_pid(name)
+        done = all(len([r for r in results if r["agent"] == a and not r["_void"]]) >= want for a in spec["agents"])
+        state = f"going (pid {pid})" if pid else "done" if done else "stopped, not complete"
+        print(f"{name}: {state}; {spec['model']} at {spec['effort']}; " + "; ".join(parts)
+              + f"; ${ledger_spent(name) or sum((r['usage'].get('usd') or 0) for r in results if not r['_void']):.2f} spent")
+        if args.name:
+            log = os.path.join(round_dir(name), "round.log")
+            if os.path.exists(log):
+                with open(log, errors="replace") as f:
+                    print("".join(f.readlines()[-8:]), end="")
+    return 0
+
+
+def cmd_report(args):
+    sources = {"codex": args.codex_from, "reagent": args.reagent_from}
+    for other in sources.values():
+        if other:
+            load_spec(other)
+    print(write_report(args.name, sources), end="")
+    return 0
+
+
+def cmd_history(args):
+    rows = []
+    for name in round_names():
+        s = read_json(os.path.join(round_dir(name), "summary.json"))
+        if not s:
+            continue
+        ours, theirs = s["sides"]["reagent"], s["sides"]["codex"]
+
+        def show(side, key, form):
+            return form.format(side[key]) if side and side.get(key) is not None else "-"
+
+        rows.append([name, (s.get("created") or "")[:10], f"{s['model']} {s['effort']}",
+                     s["builds"]["reagent"] or "-", s["builds"]["codex"] or "-",
+                     f"{show(ours, 'solved', '{}')}/{show(ours, 'runs', '{}')}",
+                     f"{show(theirs, 'solved', '{}')}/{show(theirs, 'runs', '{}')}",
+                     show(ours, "usd_per_solve", "${:.4f}"), show(theirs, "usd_per_solve", "${:.4f}"),
+                     percent(s["cost_ratio"][0]) if s.get("cost_ratio") else "-",
+                     show(ours, "wall_mean", "{:.0f}s"), show(theirs, "wall_mean", "{:.0f}s")])
+    head = ["round", "date", "model", "re:agent", "codex", "solved", "solved", "$/solve", "$/solve",
+            "re:agent costs", "time", "time"]
+    widths = [max(len(str(r[i])) for r in [head] + rows) for i in range(len(head))]
+    for row in [head] + rows:
+        print("  ".join(str(c).ljust(w) for c, w in zip(row, widths)).rstrip())
+    return 0
+
+
+def cmd_show(args):
+    import model
+    import views
+
+    load_spec(args.name)
+    result = model.find_run(round_dir(args.name), args.run_id)
+    if result is None:
+        raise BenchError(f"round {args.name} has no run {args.run_id}")
+    print(views.show(result))
+    return 0
+
+
+def cmd_diff(args):
+    import model
+    import views
+
+    load_spec(args.name)
+    runs = model.runs_of(round_dir(args.name), args.challenge)
+    ours, theirs = views.latest(runs, "reagent"), views.latest(runs, "codex")
+    if ours is None or theirs is None:
+        raise BenchError(f"round {args.name} has no run of both agents on {args.challenge}")
+    print(views.diff(ours, theirs, turns=not args.brief))
+    return 0
+
+
+def cmd_lint(args):
+    import model
+
+    found = model.challenges(HOME)
+    errors = [f"challenges/{c.category}/{c.id}: {e}" for c in found for e in model.lint_challenge(c)]
+    ids = [c.id for c in found]
+    errors += [f"challenge id {i} is used in more than one category" for i in sorted(set(ids)) if ids.count(i) > 1]
+    with open(os.path.join(HOME, "suite.txt")) as f:
+        errors += [f"suite.txt: no challenge {i}" for i in f.read().split() if i not in ids]
+    for e in errors:
+        print("lint: " + e)
+    print(f"lint: {len(errors)} problem(s)" if errors else f"lint: ok ({len(found)} challenges)")
+    return 1 if errors else 0
+
+
+def cmd_check(args):
+    import model
+    import runner
+
+    st = settings()
+    cfg = {"images": st["images"], "cpus": st["cpus"], "memory": st["memory"]}
+    known = {c.id: c for c in model.challenges(HOME)}
+    unknown = [i for i in args.ids if i not in known]
+    if unknown:
+        raise BenchError("no such challenge: " + ", ".join(unknown))
+    todo = [known[i] for i in args.ids] if args.ids else list(known.values())
+
+    def one(c):
+        try:
+            ok, line = runner.check(cfg, c)
+        except runner.LabError as exc:
+            ok, line = False, f"lab error: {exc}"
+        print(f"{'ok  ' if ok else 'FAIL'} {c.id}: {line}", flush=True)
+        return ok
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        failed = sum(not ok for ok in pool.map(one, todo))
+    print(f"check: {len(todo) - failed} of {len(todo)} ok")
+    return 1 if failed else 0
+
+
+def cmd_agents(args):
+    names = sorted(os.listdir(agents_dir())) if os.path.isdir(agents_dir()) else []
+    for name in names:
+        if name.startswith("reagent-") and not name.endswith(".json"):
+            note = read_json(os.path.join(agents_dir(), name + ".json"), {})
+            print(f"re:agent {name[8:]}  commit {note.get('commit', '?')}  built {note.get('built', '?')}")
+        elif name.startswith("codex-") and os.path.isdir(os.path.join(agents_dir(), name)):
+            models = (read_json(os.path.join(agents_dir(), name + "-models.json")) or {}).get("models") or []
+            print(f"codex {name[6:]}  models: {', '.join(m.get('slug', '?') for m in models) or 'no list'}")
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="bench", description=__doc__.split("\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("round")
+    p.add_argument("--reagent", metavar="COMMIT")
+    p.add_argument("--codex", metavar="VERSION")
+    p.add_argument("--model", required=True)
+    p.add_argument("--effort", default="medium")
+    p.add_argument("--cap", type=float, required=True, metavar="DOLLARS")
+    p.add_argument("--repeat", type=int, default=2)
+    p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--only", choices=AGENTS)
+    p.add_argument("--ids")
+    p.add_argument("--name")
+    p.add_argument("--no-smoke", action="store_true")
+    p.add_argument("--save-pairs", action="store_true")
+    p.add_argument("--detach", action="store_true")
+    p.set_defaults(func=cmd_round)
+    p = sub.add_parser("resume")
+    p.add_argument("name")
+    p.add_argument("--cap", type=float, metavar="DOLLARS")
+    p.add_argument("--repeat", type=int)
+    p.add_argument("--jobs", type=int)
+    p.add_argument("--detach", action="store_true")
+    p.set_defaults(func=cmd_resume)
+    p = sub.add_parser("stop")
+    p.add_argument("name")
+    p.set_defaults(func=cmd_stop)
+    p = sub.add_parser("status")
+    p.add_argument("name", nargs="?")
+    p.set_defaults(func=cmd_status)
+    p = sub.add_parser("report")
+    p.add_argument("name")
+    p.add_argument("--codex-from", metavar="ROUND")
+    p.add_argument("--reagent-from", metavar="ROUND")
+    p.set_defaults(func=cmd_report)
+    sub.add_parser("history").set_defaults(func=cmd_history)
+    p = sub.add_parser("show")
+    p.add_argument("name")
+    p.add_argument("run_id")
+    p.set_defaults(func=cmd_show)
+    p = sub.add_parser("diff")
+    p.add_argument("name")
+    p.add_argument("challenge")
+    p.add_argument("--brief", action="store_true", help="leave out the turn-by-turn columns")
+    p.set_defaults(func=cmd_diff)
+    sub.add_parser("lint").set_defaults(func=cmd_lint)
+    p = sub.add_parser("check")
+    p.add_argument("-j", "--jobs", type=int, default=4)
+    p.add_argument("ids", nargs="*")
+    p.set_defaults(func=cmd_check)
+    sub.add_parser("agents").set_defaults(func=cmd_agents)
+    p = sub.add_parser("build-reagent")
+    p.add_argument("commit")
+    p.set_defaults(func=lambda a: 0 if build_reagent(a.commit, settings()) else 1)
+    p = sub.add_parser("fetch-codex")
+    p.add_argument("version")
+    p.set_defaults(func=lambda a: 0 if fetch_codex(a.version) else 1)
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except BenchError as exc:
+        print(f"bench: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

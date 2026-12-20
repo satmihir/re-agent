@@ -1,0 +1,1 @@
+{"locale":"en-GB","domain":"account","fallback":"en-US","groups":{"security":{"reset":"Reset your password","changed":"Password changed on {date}."}},"entries":{"welcome":{"text":"Welcome back, {name}."}}}

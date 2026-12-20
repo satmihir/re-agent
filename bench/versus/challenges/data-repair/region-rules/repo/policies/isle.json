@@ -1,0 +1,8 @@
+{
+  "region": "Isle",
+  "service": "isle-air",
+  "notes": "Air connection; no pressurized or flammable articles.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":10000, "max_length_mm":700, "excluded_goods":["perfume","aerosols","batteries"], "blocked_prefixes":["I9"], "allowed_prefixes":[]}
+  ]
+}

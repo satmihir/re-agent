@@ -1,0 +1,1 @@
+{"locale":"en-CA","domain":"orders","fallback":"en-US","strings":{"placed":"We received order {id}.","returns":"Return by {date}."},"entries":{"boxes":{"variable":"count","plural":{"one":"{count} box ready","other":"{count} boxes ready"}}}}

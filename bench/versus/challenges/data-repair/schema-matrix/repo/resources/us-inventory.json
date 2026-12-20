@@ -1,0 +1,1 @@
+{"locale":"en-US","domain":"inventory","strings":{"available":"Available at {store}.","empty":"Out of stock."},"entries":{"quantity":{"variable":"count","plural":{"one":"{count} unit left","other":"{count} units left"}}}}

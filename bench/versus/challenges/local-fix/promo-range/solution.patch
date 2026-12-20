@@ -1,0 +1,12 @@
+diff --git a/src/promotions.js b/src/promotions.js
+--- a/src/promotions.js
++++ b/src/promotions.js
+@@ -4,7 +4,7 @@ export function isPromotionActive(promotion, at) {
+   const now = new Date(at).getTime();
+   const start = new Date(promotion.startsAt).getTime();
+   const end = new Date(promotion.endsAt).getTime();
+-  return now > start && now < end;
++  return now >= start && now < end;
+ }
+ 
+ export function promotionDiscount(subtotalCents, promotion, at) {

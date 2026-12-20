@@ -1,0 +1,111 @@
+diff --git a/dispatch/calendar.py b/dispatch/calendar.py
+index 7a1bf74..ce597c6 100644
+--- a/dispatch/calendar.py
++++ b/dispatch/calendar.py
+@@ -10,4 +10,4 @@ def is_open(windows, tenant, now):
+         return True
+     if start < end:
+         return start <= hour < end
+-    return hour >= start and hour < end
++    return hour >= start or hour < end
+diff --git a/dispatch/core.py b/dispatch/core.py
+index d86c6da..7519bcc 100644
+--- a/dispatch/core.py
++++ b/dispatch/core.py
+@@ -20,7 +20,7 @@ class Dispatch:
+ 
+     def enqueue(self, tenant, key, weight=1, priority=0, ready_at=0):
+         for job in self.jobs:
+-            if job.key == key:
++            if job.tenant == tenant and job.key == key:
+                 return job.id
+         job = Job(self.next_id, tenant, key, weight, priority, ready_at, self.next_id)
+         self.next_id += 1
+@@ -28,10 +28,11 @@ class Dispatch:
+         return job.id
+ 
+     def dispatch(self, now):
+-        ready = [j for j in self.jobs if j.status == 'pending' and j.ready_at < now
+-                 and is_open(self.windows, j.tenant, now)]
++        ready = [j for j in self.jobs if j.status == 'pending' and j.ready_at <= now
++                 and is_open(self.windows, j.tenant, now)
++                 and can_reserve(j, self.jobs, self.global_limit, self.tenant_limits)]
+         job = choose(ready, self.last_tenant)
+-        if job is None or not can_reserve(job, self.jobs, self.global_limit, self.tenant_limits):
++        if job is None:
+             return None
+         job.status = 'running'
+         self.last_tenant = job.tenant
+@@ -49,7 +50,7 @@ class Dispatch:
+ 
+     def cancel(self, job_id):
+         job = self._find(job_id)
+-        if job is None or job.status != 'pending':
++        if job is None or job.status not in ('pending', 'running'):
+             return False
+         job.status = 'cancelled'
+         return True
+@@ -59,11 +60,11 @@ class Dispatch:
+         if job is None or job.status != 'running':
+             return False
+         job.attempts += 1
+-        if job.attempts > self.max_attempts:
++        if job.attempts >= self.max_attempts:
+             job.status = 'dead'
+         else:
+             job.status = 'pending'
+-            job.ready_at = now + self.retry_base * 2 ** job.attempts
++            job.ready_at = now + self.retry_base * 2 ** (job.attempts - 1)
+         return True
+ 
+     def report(self):
+@@ -79,4 +80,5 @@ class Dispatch:
+                        data['retry_base'], data['max_attempts'])
+         instance.jobs = data['jobs']
+         instance.next_id = data['next_id']
++        instance.last_tenant = data['last_tenant']
+         return instance
+diff --git a/dispatch/limits.py b/dispatch/limits.py
+index a5851b9..bfe63e4 100644
+--- a/dispatch/limits.py
++++ b/dispatch/limits.py
+@@ -6,4 +6,4 @@ def can_reserve(job, jobs, global_limit, tenant_limits):
+     used = sum(j.weight for j in active)
+     tenant_used = sum(j.weight for j in active if j.tenant == job.tenant)
+     limit = tenant_limits.get(job.tenant, global_limit)
+-    return used + job.weight < global_limit and tenant_used + job.weight <= limit
++    return used + job.weight <= global_limit and tenant_used + job.weight <= limit
+diff --git a/dispatch/report.py b/dispatch/report.py
+index 63274bc..0e9d67e 100644
+--- a/dispatch/report.py
++++ b/dispatch/report.py
+@@ -7,6 +7,6 @@ def summarize(jobs):
+     tenants = Counter()
+     for job in jobs:
+         if job.status == 'running':
+-            tenants[job.tenant] += 1
++            tenants[job.tenant] += job.weight
+     return {'counts': {k: counts[k] for k in ('pending', 'running', 'done', 'cancelled', 'dead')},
+             'active_weight': sum(tenants.values()), 'tenant_weight': dict(tenants)}
+diff --git a/dispatch/selection.py b/dispatch/selection.py
+index 48b4944..4d783e8 100644
+--- a/dispatch/selection.py
++++ b/dispatch/selection.py
+@@ -8,5 +8,5 @@ def choose(jobs, last_tenant):
+     eligible = [j for j in jobs if j.priority == best]
+     tenants = sorted({j.tenant for j in eligible})
+     # Cycle through tenants independently of insertion order.
+-    tenant = tenants[0]
++    tenant = next((t for t in tenants if last_tenant is None or t > last_tenant), tenants[0])
+     return min((j for j in eligible if j.tenant == tenant), key=lambda j: j.sequence)
+diff --git a/dispatch/storage.py b/dispatch/storage.py
+index 4ffdc9e..76fa8ea 100644
+--- a/dispatch/storage.py
++++ b/dispatch/storage.py
+@@ -15,5 +15,5 @@ def encode(coordinator):
+ 
+ def decode(blob):
+     data = json.loads(gzip.decompress(blob))
+-    data['jobs'] = [Job(**item) for item in data['jobs'] if item['status'] != 'running']
++    data['jobs'] = [Job(**item) for item in data['jobs']]
+     return data

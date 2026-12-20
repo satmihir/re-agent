@@ -1,0 +1,8 @@
+{
+  "region": "Estuary",
+  "service": "estuary-ferry",
+  "notes": "Ferry leg excludes liquids and remote islands other than the main quay.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":12000, "max_length_mm":800, "excluded_goods":["liquids","batteries"], "blocked_prefixes":["E7"], "allowed_prefixes":["E70"]}
+  ]
+}

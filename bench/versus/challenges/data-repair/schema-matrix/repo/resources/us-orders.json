@@ -1,0 +1,1 @@
+{"locale":"en-US","domain":"orders","messages":{"cancelled":{"type":"text","template":"Order {id} was cancelled."}},"strings":{"placed":"Order {id} was placed.","literal":"Use {{code}} at checkout."},"entries":{"items":{"variable":"count","plural":{"one":"{count} item in your order","other":"{count} items in your order"}}}}

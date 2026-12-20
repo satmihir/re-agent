@@ -1,0 +1,13 @@
+{
+  "operator": "Grove",
+  "routes": [
+    {"route": "G5", "service": "G_ORCHARD", "time": "08:10", "description": "Orchard - Union Street"},
+    {"route": "G6", "service": "G_RURAL", "time": "11:10", "description": "Rural dial-a-ride connection"},
+    {"route": "G5S", "service": "G_CLASS", "time": "15:30", "description": "Union Street schools"}
+  ],
+  "services": {
+    "G_ORCHARD": {"start": "2026-08-01", "end": "2027-03-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2026-12-31": 2, "2027-01-01": 2}},
+    "G_RURAL": {"start": "2026-08-01", "end": "2027-03-31", "weekdays": [1,4], "exceptions": {"2026-12-25": 2}},
+    "G_CLASS": {"start": "2026-09-03", "end": "2026-12-17", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-27": 2}}
+  }
+}

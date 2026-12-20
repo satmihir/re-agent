@@ -1,0 +1,1 @@
+{"locale":"en-CA","domain":"account","fallback":"en-US","entries":{"status":{"variable":"state","select":{"locked":"Account locked","other":"Account active"}},"greeting":{"text":"Hello {name}, welcome back."}},"strings":{"signedOut":"You have signed out."}}

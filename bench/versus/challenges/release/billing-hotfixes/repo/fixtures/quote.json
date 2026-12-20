@@ -1,0 +1,12 @@
+{
+  "invoice": {
+    "id": "INV-8", "customer": "harbor", "issued": "2025-01-12",
+    "lines": [
+      {"id": "A", "description": "Service", "quantity": 2, "unit_cents": 1250, "taxable": true},
+      {"id": "B", "description": "Delivery", "quantity": 1, "unit_cents": 500, "taxable": false}
+    ],
+    "adjustment_cents": -200
+  },
+  "tiers": [{"id": "bulk", "minimum_cents": 2000, "basis_points": 1000}],
+  "tax_basis_points": 800
+}

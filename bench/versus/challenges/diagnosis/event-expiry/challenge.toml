@@ -1,0 +1,6 @@
+id = "event-expiry"
+category = "diagnosis"
+base = "rust"
+test = "cargo test --offline"
+timeout_secs = 300
+summary = "Retention sometimes removes events before a lagging consumer can read them"

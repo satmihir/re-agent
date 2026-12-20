@@ -1,0 +1,13 @@
+{
+  "operator": "Cedar",
+  "routes": [
+    {"route": "C2", "service": "C_TRUNK", "time": "05:55", "description": "Cedar Hill - central hospital"},
+    {"route": "C9", "service": "C_MARKET", "time": "09:45", "description": "Saturday market loop"},
+    {"route": "C2S", "service": "C_TERM", "time": "08:15", "description": "Cedar schools"}
+  ],
+  "services": {
+    "C_TRUNK": {"start": "2026-08-15", "end": "2027-05-01", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2026-12-26": 2, "2027-01-02": 1}},
+    "C_MARKET": {"start": "2026-09-01", "end": "2027-02-28", "weekdays": [5], "exceptions": {"2026-12-26": 2}},
+    "C_TERM": {"start": "2026-09-01", "end": "2027-06-20", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2027-01-01": 2}}
+  }
+}

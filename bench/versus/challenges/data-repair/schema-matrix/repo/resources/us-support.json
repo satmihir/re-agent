@@ -1,0 +1,1 @@
+{"locale":"en-US","domain":"support","entries":{"ticket":{"text":"Case {id} is open."},"wait":{"variable":"count","plural":{"one":"Wait {count} minute","other":"Wait {count} minutes"}}},"strings":{"closed":"This case is closed."}}

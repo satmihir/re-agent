@@ -1,0 +1,8 @@
+{
+  "region": "Forest",
+  "service": "forest-courier",
+  "notes": "Van delivery; long parcels cannot enter remote roads.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":22000, "max_length_mm":1100, "excluded_goods":["live-animals","explosives"], "blocked_prefixes":["F5"], "allowed_prefixes":[]}
+  ]
+}

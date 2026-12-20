@@ -1,0 +1,13 @@
+{
+  "operator": "Lake",
+  "routes": [
+    {"route": "L3", "service": "L_SHORE", "time": "06:35", "description": "South shore via the marina"},
+    {"route": "L3W", "service": "L_WEEKEND", "time": "09:15", "description": "Weekend lake circuit"},
+    {"route": "L7", "service": "L_TERM", "time": "14:50", "description": "Lakeside school route"}
+  ],
+  "services": {
+    "L_SHORE": {"start": "2026-09-01", "end": "2027-04-30", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 1, "2027-01-01": 2, "2027-02-15": 2}},
+    "L_WEEKEND": {"start": "2026-09-01", "end": "2027-04-30", "weekdays": [5,6], "exceptions": {"2026-12-25": 1}},
+    "L_TERM": {"start": "2026-09-01", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {"2026-11-26": 2}}
+  }
+}

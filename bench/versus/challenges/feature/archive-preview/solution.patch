@@ -1,0 +1,75 @@
+diff --git a/archive_tool/archive.py b/archive_tool/archive.py
+--- a/archive_tool/archive.py
++++ b/archive_tool/archive.py
+@@ -5,14 +5,15 @@ from zipfile import ZipFile, ZIP_DEFLATED
+ from .inventory import inventory
+ 
+ 
+-def create_archive(source, destination):
++def create_archive(source, destination, preview=False):
+     root = Path(source).resolve()
+     output = Path(destination).resolve()
+     if output == root or root in output.parents:
+         raise ValueError('archive destination must be outside the source directory')
+     files = inventory(root)
+-    output.parent.mkdir(parents=True, exist_ok=True)
+-    with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
+-        for item in files:
+-            archive.write(root / item['path'], item['path'])
++    if not preview:
++        output.parent.mkdir(parents=True, exist_ok=True)
++        with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
++            for item in files:
++                archive.write(root / item['path'], item['path'])
+     return {'files': files, 'total_bytes': sum(item['size'] for item in files)}
+diff --git a/archive_tool/__main__.py b/archive_tool/__main__.py
+--- a/archive_tool/__main__.py
++++ b/archive_tool/__main__.py
+@@ -9,9 +9,10 @@ def main(argv=None):
+     parser = argparse.ArgumentParser(description='Create a ZIP snapshot of a directory')
+     parser.add_argument('source')
+     parser.add_argument('destination')
++    parser.add_argument('--preview', action='store_true', help='show inventory without writing')
+     args = parser.parse_args(argv)
+     try:
+-        report = create_archive(args.source, args.destination)
++        report = create_archive(args.source, args.destination, preview=args.preview)
+     except (OSError, ValueError) as exc:
+         print(f'archive: {exc}', file=sys.stderr)
+         return 1
+diff --git a/tests/test_preview.py b/tests/test_preview.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_preview.py
+@@ -0,0 +1,31 @@
++import json
++import subprocess
++import sys
++from zipfile import ZipFile
++
++
++def invoke(*args):
++    return subprocess.run([sys.executable, '-m', 'archive_tool', *map(str, args)],
++                          capture_output=True, text=True)
++
++
++def test_preview_inventory_matches_archive_and_leaves_no_parent(tmp_path):
++    root = tmp_path / 'source'
++    (root / 'sub').mkdir(parents=True)
++    (root / '.hidden').write_bytes(b'hello')
++    (root / 'sub' / 'zero').touch()
++    (root / 'link').symlink_to(root / '.hidden')
++    out = tmp_path / 'new' / 'backup.zip'
++    preview = invoke(root, out, '--preview')
++    assert preview.returncode == 0, preview.stderr
++    assert not out.parent.exists()
++    report = json.loads(preview.stdout)
++    assert report == {'files': [{'path': '.hidden', 'size': 5}, {'path': 'sub/zero', 'size': 0}], 'total_bytes': 5}
++    actual = invoke(root, out)
++    assert actual.returncode == 0, actual.stderr
++    assert json.loads(actual.stdout) == report
++    with ZipFile(out) as archive:
++        assert archive.namelist() == ['.hidden', 'sub/zero']
++    before = out.read_bytes()
++    assert invoke(root, out, '--preview').returncode == 0
++    assert out.read_bytes() == before

@@ -1,0 +1,29 @@
+diff --git a/src/document.js b/src/document.js
+--- a/src/document.js
++++ b/src/document.js
+@@ -1,6 +1,6 @@
+ // Convert a plain UTF-8 export into block-level document objects.
+ export function parseDocument(input) {
+-  const normalized = input.replace(/\r\n/g, '\n').replace(/^[ \t\n]+|[ \t\n]+$/g, '');
++  const normalized = input.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/^[ \t\n]+|[ \t\n]+$/g, '');
+   if (!normalized) return [];
+   return normalized.split(/\n[ \t]*\n/).map(block => {
+     const heading = /^(#{1,2})[ \t]+([^\n]+)$/.exec(block);
+diff --git a/test/signature.test.js b/test/signature.test.js
+new file mode 100644
+--- /dev/null
++++ b/test/signature.test.js
+@@ -0,0 +1,13 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { parseDocument } from '../src/document.js';
++
++test('initial signature is not part of the first heading', () => {
++  assert.deepEqual(parseDocument('\uFEFF# Notes\n\nBody'), [
++    { type: 'heading', level: 1, text: 'Notes' },
++    { type: 'paragraph', text: 'Body' }
++  ]);
++  assert.deepEqual(parseDocument('# Notes\n\nA\uFEFFB')[1],
++    { type: 'paragraph', text: 'A\uFEFFB' });
++});
++

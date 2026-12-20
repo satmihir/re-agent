@@ -1,0 +1,22 @@
+{
+  "quarter": "2026-Q2",
+  "employees": [
+    {
+      "employee": "N-104", "kind": "salary", "annual": "78000.00",
+      "paid_days": 8, "period_days": 10, "benefit": "120.00",
+      "tax": {"previous": "29700.00", "cap": "30000.00", "rate": "0.08"},
+      "stipend": {"monthly": "90.00", "active_periods": 1, "month_periods": 2},
+      "order": {"requested": "200.00", "limit_rate": "0.20", "protected": "1000.00"}
+    },
+    {
+      "employee": "N-209", "kind": "hourly", "rate": "22.50", "weeks": [2610, 2280],
+      "tax": {"previous": "18000.00", "cap": "30000.00", "rate": "0.08"},
+      "travel": {"miles": "120", "rate": "0.50", "advance": "15.00"}
+    }
+  ],
+  "ledger": [
+    {"employee": "N-104", "quarter": "2026-Q2", "kind": "posting", "amount": "3000.00"},
+    {"employee": "N-104", "quarter": "2026-Q2", "kind": "reversal", "amount": "200.00"},
+    {"employee": "N-209", "quarter": "2026-Q1", "kind": "posting", "amount": "1200.00"}
+  ]
+}

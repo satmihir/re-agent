@@ -1,0 +1,295 @@
+diff --git a/src/assets.js b/src/assets.js
+index d42e1ad..8d7a114 100644
+--- a/src/assets.js
++++ b/src/assets.js
+@@ -1,5 +1,9 @@
+-// Asset names are relative to the application's fixed asset directory.
++import { encodeSegment } from './codec.js';
++
++// Assets are logical relative names, not pre-encoded request paths.
+ export function assetLink(mount, path) {
+   if (typeof path !== 'string' || !path) throw new Error('asset path required');
+-  return mount.prefix + '/assets/' + path;
++  const segments = path.split('/');
++  if (segments.some(segment => !segment || segment === '.' || segment === '..')) throw new Error('invalid asset path');
++  return mount.join('/assets/' + segments.map(encodeSegment).join('/'));
+ }
+diff --git a/src/breadcrumbs.js b/src/breadcrumbs.js
+index b5dd22f..d6852d2 100644
+--- a/src/breadcrumbs.js
++++ b/src/breadcrumbs.js
+@@ -1,9 +1,6 @@
+-import { fillSegments } from './parameters.js';
++import { reverse } from './reverse.js';
+ 
+ // Labels are plain text, not HTML; rendering layers decide how to escape them.
+ export function breadcrumbs(registry, mount, items) {
+-  return items.map(item => ({
+-    label: item.label,
+-    href: mount.prefix + '/' + fillSegments(registry.get(item.name).segments, item.params).join('/')
+-  }));
++  return items.map(item => ({ label: item.label, href: reverse(registry, mount, item.name, item.params) }));
+ }
+diff --git a/src/codec.js b/src/codec.js
+index d5884b8..ca93af5 100644
+--- a/src/codec.js
++++ b/src/codec.js
+@@ -1,3 +1,3 @@
+-// Template parameters were originally limited to simple alphanumeric identifiers.
+-export function encodeSegment(value) { return String(value); }
+-export function decodeSegment(value) { return value; }
++// Encode only an individual path segment. Do not use query encoding here.
++export function encodeSegment(value) { return encodeURIComponent(value); }
++export function decodeSegment(value) { return decodeURIComponent(value); }
+diff --git a/src/config.js b/src/config.js
+index 3f8ec57..25bb1a4 100644
+--- a/src/config.js
++++ b/src/config.js
+@@ -1,9 +1,9 @@
+ import { readFileSync } from 'node:fs';
+ 
+ export function validateConfig(config) {
+-  if (!config || typeof config !== 'object' || !Array.isArray(config.routes)) throw new Error('routes required');
++  if (!config || typeof config !== 'object' || Array.isArray(config) || !Array.isArray(config.routes)) throw new Error('routes required');
+   for (const route of config.routes) {
+-    if (!route || typeof route.name !== 'string' || !route.name || typeof route.path !== 'string') throw new Error('invalid route');
++    if (!route || typeof route !== 'object' || typeof route.name !== 'string' || !route.name || typeof route.path !== 'string') throw new Error('invalid route');
+   }
+   return config;
+ }
+diff --git a/src/manifest.js b/src/manifest.js
+index 78b7d21..48ee332 100644
+--- a/src/manifest.js
++++ b/src/manifest.js
+@@ -2,6 +2,6 @@
+ export function manifest(registry, mount) {
+   return {
+     prefix: mount.prefix,
+-    routes: registry.routes.map(route => ({ name: route.name, path: mount.prefix + route.template }))
++    routes: registry.routes.map(route => ({ name: route.name, path: mount.join(route.template) }))
+   };
+ }
+diff --git a/src/matcher.js b/src/matcher.js
+index 86b0af4..d0d8d92 100644
+--- a/src/matcher.js
++++ b/src/matcher.js
+@@ -1,14 +1,16 @@
+ import { decodeSegment } from './codec.js';
+ 
+-// Match one application-relative path against a compiled route.
++// Split before decoding, so an encoded slash remains inside one parameter.
+ export function matchTemplate(route, path) {
+   const parts = path === '/' ? [] : path.slice(1).split('/');
+   if (parts.length !== route.segments.length) return null;
+   const params = {};
+-  for (let i = 0; i < parts.length; i++) {
+-    const segment = route.segments[i];
+-    if (segment.startsWith(':')) params[segment.slice(1)] = decodeSegment(parts[i]);
+-    else if (segment !== parts[i]) return null;
+-  }
++  try {
++    for (let i = 0; i < parts.length; i++) {
++      const segment = route.segments[i], value = decodeSegment(parts[i]);
++      if (segment.startsWith(':')) Object.defineProperty(params, segment.slice(1), { value, enumerable: true, writable: true, configurable: true });
++      else if (segment !== value) return null;
++    }
++  } catch { return null; }
+   return params;
+ }
+diff --git a/src/mount.js b/src/mount.js
+index ccff71a..e285b88 100644
+--- a/src/mount.js
++++ b/src/mount.js
+@@ -1,10 +1,21 @@
+-import { normalizePath } from './normalize.js';
++import { normalizePath, validLiteral } from './normalize.js';
++import { decodeSegment } from './codec.js';
+ 
+-export function createMount(prefix = '') {
+-  if (prefix) normalizePath(prefix);
++export function createMount(prefix = '/') {
++  prefix = normalizePath(prefix);
++  const parts = prefix === '/' ? [] : prefix.slice(1).split('/');
++  if (parts.some(segment => !validLiteral(segment))) throw new Error('invalid mount');
+   return {
+     prefix,
+-    join(path) { return prefix + path; },
+-    strip(path) { return path.startsWith(prefix) ? path.slice(prefix.length) || '/' : null; }
++    join(path) { return prefix === '/' ? path : prefix + path; },
++    strip(path) {
++      const actual = path === '/' ? [] : path.slice(1).split('/');
++      if (actual.length < parts.length) return null;
++      try {
++        if (parts.some((segment, i) => decodeSegment(actual[i]) !== segment)) return null;
++      } catch { return null; }
++      const rest = actual.slice(parts.length);
++      return rest.length ? '/' + rest.join('/') : '/';
++    }
+   };
+ }
+diff --git a/src/normalize.js b/src/normalize.js
+index b5abe9c..2493af4 100644
+--- a/src/normalize.js
++++ b/src/normalize.js
+@@ -1,5 +1,10 @@
+-// Legacy configuration is already expected to have leading slashes.
+ export function normalizePath(path) {
+   if (typeof path !== 'string' || !path.startsWith('/')) throw new Error('expected absolute path');
+-  return path;
++  const segments = path.split('/').filter(Boolean);
++  return segments.length ? '/' + segments.join('/') : '/';
++}
++
++// Configured literal segments cannot smuggle separators or dot navigation.
++export function validLiteral(segment) {
++  return /^[A-Za-z0-9._~-]+$/.test(segment) && segment !== '.' && segment !== '..';
+ }
+diff --git a/src/pagination.js b/src/pagination.js
+index a2ba47d..9292495 100644
+--- a/src/pagination.js
++++ b/src/pagination.js
+@@ -1,10 +1,12 @@
+-import { fillSegments } from './parameters.js';
++import { reverse } from './reverse.js';
+ import { queryString } from './query.js';
+ 
+ // Page numbers are one-based; links beyond the first/last page are absent.
+ export function pagination(registry, mount, name, params, page, total, query = {}) {
+   if (!Number.isInteger(page) || !Number.isInteger(total) || page < 1 || total < 1 || page > total) throw new Error('invalid pagination');
+-  const path = mount.prefix + '/' + fillSegments(registry.get(name).segments, params).join('/');
+-  const link = n => path + queryString({ ...query, page: String(n) });
++  // Validate even when there are no adjacent pages.
++  queryString(query);
++  reverse(registry, mount, name, params);
++  const link = n => reverse(registry, mount, name, params, { ...query, page: String(n) });
+   return { previous: page > 1 ? link(page - 1) : null, next: page < total ? link(page + 1) : null };
+ }
+diff --git a/src/parameters.js b/src/parameters.js
+index ccba871..962c2fa 100644
+--- a/src/parameters.js
++++ b/src/parameters.js
+@@ -1,11 +1,14 @@
+ import { encodeSegment } from './codec.js';
+ 
+-// Convert a template to a path using the supplied identifier values.
++// Require the exact parameter set; encoding happens before joining segments.
+ export function fillSegments(segments, params = {}) {
++  if (!params || typeof params !== 'object' || Array.isArray(params)) throw new Error('invalid parameters');
++  const expected = segments.filter(segment => segment.startsWith(':')).map(segment => segment.slice(1));
++  if (Object.keys(params).some(key => !expected.includes(key))) throw new Error('unexpected parameter');
+   return segments.map(segment => {
+     if (!segment.startsWith(':')) return segment;
+     const name = segment.slice(1);
+-    if (!(name in params)) throw new Error(`missing parameter ${name}`);
++    if (!Object.hasOwn(params, name) || typeof params[name] !== 'string' || !params[name]) throw new Error(`invalid parameter ${name}`);
+     return encodeSegment(params[name]);
+   });
+ }
+diff --git a/src/path.js b/src/path.js
+index f58f35b..99c5229 100644
+--- a/src/path.js
++++ b/src/path.js
+@@ -1,5 +1,7 @@
+-// Split the request target into the path and the original query text.
++import { normalizePath } from './normalize.js';
++
++// A request target may include a query or fragment; neither is part of a route.
+ export function requestPath(target) {
+   if (typeof target !== 'string' || !target.startsWith('/')) return null;
+-  return target.split('?')[0];
++  return normalizePath(target.split(/[?#]/, 1)[0]);
+ }
+diff --git a/src/query.js b/src/query.js
+index 057ff65..196efdb 100644
+--- a/src/query.js
++++ b/src/query.js
+@@ -1,5 +1,11 @@
+-// Query options are appended to links for the report screens.
++// URLSearchParams supplies application/x-www-form-urlencoded query encoding.
+ export function queryString(query = {}) {
+-  const entries = Object.entries(query);
+-  return entries.length ? '?' + entries.map(([key, value]) => `${key}=${value}`).join('&') : '';
++  if (!query || typeof query !== 'object' || Array.isArray(query) || ![Object.prototype, null].includes(Object.getPrototypeOf(query))) throw new Error('invalid query');
++  const result = new URLSearchParams();
++  for (const key of Object.keys(query).sort()) {
++    if (typeof query[key] !== 'string') throw new Error('invalid query value');
++    result.append(key, query[key]);
++  }
++  const encoded = result.toString();
++  return encoded ? '?' + encoded : '';
+ }
+diff --git a/src/redirect.js b/src/redirect.js
+index fa35868..301c08e 100644
+--- a/src/redirect.js
++++ b/src/redirect.js
+@@ -1,9 +1,6 @@
+-import { fillSegments } from './parameters.js';
+-import { queryString } from './query.js';
++import { reverse } from './reverse.js';
+ 
+ // HTTP adapters use this serializable response description.
+ export function redirect(registry, mount, name, params = {}, query = {}) {
+-  const route = registry.get(name);
+-  const path = '/' + fillSegments(route.segments, params).join('/');
+-  return { status: 302, location: mount.prefix + path + queryString(query) };
++  return { status: 302, location: reverse(registry, mount, name, params, query) };
+ }
+diff --git a/src/registry.js b/src/registry.js
+index ebde822..c40b4a9 100644
+--- a/src/registry.js
++++ b/src/registry.js
+@@ -1,9 +1,20 @@
+ import { compileTemplate } from './template.js';
+ import { matchTemplate } from './matcher.js';
+ 
++// Overlap means a request could match both routes at every position.
++function overlaps(a, b) {
++  return a.length === b.length && a.every((part, i) => part.startsWith(':') || b[i].startsWith(':') || part === b[i]);
++}
+ export function createRegistry(routes) {
+-  const compiled = routes.map(route => ({ name: route.name, ...compileTemplate(route.path) }));
+-  const names = new Map(compiled.map(route => [route.name, route]));
++  const compiled = [];
++  const names = new Map();
++  for (const route of routes) {
++    if (names.has(route.name)) throw new Error('duplicate route name');
++    const entry = { name: route.name, ...compileTemplate(route.path) };
++    if (compiled.some(existing => overlaps(existing.segments, entry.segments))) throw new Error('ambiguous route');
++    compiled.push(entry);
++    names.set(entry.name, entry);
++  }
+   return {
+     routes: compiled,
+     get(name) {
+diff --git a/src/reverse.js b/src/reverse.js
+index dcc11bb..79bf7ac 100644
+--- a/src/reverse.js
++++ b/src/reverse.js
+@@ -4,5 +4,5 @@ import { queryString } from './query.js';
+ export function reverse(registry, mount, name, params = {}, query = {}) {
+   const route = registry.get(name);
+   const path = '/' + fillSegments(route.segments, params).join('/');
+-  return mount.prefix + path + queryString(query);
++  return mount.join(path) + queryString(query);
+ }
+diff --git a/src/template.js b/src/template.js
+index 6c7e483..8a59f7f 100644
+--- a/src/template.js
++++ b/src/template.js
+@@ -1,7 +1,15 @@
+-import { normalizePath } from './normalize.js';
++import { normalizePath, validLiteral } from './normalize.js';
+ 
+ export function compileTemplate(path) {
+   const template = normalizePath(path);
+   const segments = template === '/' ? [] : template.slice(1).split('/');
++  const names = new Set();
++  for (const segment of segments) {
++    if (segment.startsWith(':')) {
++      const name = segment.slice(1);
++      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.has(name)) throw new Error('invalid parameter');
++      names.add(name);
++    } else if (!validLiteral(segment)) throw new Error('invalid route literal');
++  }
+   return { template, segments };
+ }

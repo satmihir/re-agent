@@ -1,0 +1,1 @@
+{"locale":"en-AU","domain":"account","fallback":"en-US","groups":{"profile":{"title":"Your profile","edit":"Edit {name}'s profile"}},"entries":{"sessions":{"variable":"count","plural":{"one":"{count} device connected","other":"{count} devices connected"}}}}

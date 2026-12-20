@@ -1,0 +1,13 @@
+{
+  "operator": "Isle",
+  "routes": [
+    {"route": "I9", "service": "I_LINK", "time": "08:25", "description": "Island bridge to university"},
+    {"route": "I2", "service": "I_PEAK", "time": "07:35", "description": "Bridge peak relief"},
+    {"route": "I4", "service": "I_SAT", "time": "10:50", "description": "Saturday island shops"}
+  ],
+  "services": {
+    "I_LINK": {"start": "2026-09-01", "end": "2027-05-31", "weekdays": [0,1,2,3,4], "exceptions": {"2026-12-25": 2, "2026-12-31": 2, "2027-01-01": 2}},
+    "I_PEAK": {"start": "2026-09-01", "end": "2026-12-18", "weekdays": [0,1,2,3,4], "exceptions": {}},
+    "I_SAT": {"start": "2026-09-01", "end": "2027-05-31", "weekdays": [5], "exceptions": {"2026-12-26": 2}}
+  }
+}

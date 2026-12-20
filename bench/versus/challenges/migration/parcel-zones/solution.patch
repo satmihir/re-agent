@@ -1,0 +1,110 @@
+diff --git a/parcel/ingest.py b/parcel/ingest.py
+index ef76bd2..884d7d1 100644
+--- a/parcel/ingest.py
++++ b/parcel/ingest.py
+@@ -5,8 +5,9 @@ from .model import Shipment
+ 
+ 
+ def from_dict(row):
+-    return Shipment(reference=row['reference'], zone=row['zone'],
+-                    weight_kg=row['weight_kg'], express=row.get('express', False))
++    return Shipment(reference=row['reference'], zone=row.get('zone'),
++                    weight_kg=row['weight_kg'], express=row.get('express', False),
++                    origin_zone=row.get('origin_zone'), destination_zone=row.get('destination_zone'))
+ 
+ 
+ def load_json(path):
+diff --git a/parcel/manifest.py b/parcel/manifest.py
+index 093ced7..595e399 100644
+--- a/parcel/manifest.py
++++ b/parcel/manifest.py
+@@ -6,6 +6,9 @@ def manifest(shipments):
+     records = []
+     for shipment in shipments:
+         price = quote(shipment)
+-        records.append({'reference': shipment.reference, 'zone': shipment.zone,
+-                        'weight_kg': shipment.weight_kg, 'total_cents': price['total_cents']})
++        record = {'reference': shipment.reference, 'zone': shipment.zone,
++                  'weight_kg': shipment.weight_kg, 'total_cents': price['total_cents']}
++        if shipment.explicit_route:
++            record.update(origin_zone=shipment.origin_zone, destination_zone=shipment.destination_zone)
++        records.append(record)
+     return records
+diff --git a/parcel/model.py b/parcel/model.py
+index 8869baa..2d731f9 100644
+--- a/parcel/model.py
++++ b/parcel/model.py
+@@ -1,5 +1,5 @@
+ """Shipment input model."""
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from .zones import normalize
+ 
+ 
+@@ -9,11 +9,29 @@ class Shipment:
+     zone: str
+     weight_kg: int
+     express: bool = False
++    origin_zone: str = None
++    destination_zone: str = None
++    explicit_route: bool = field(init=False, default=False)
+ 
+     def __post_init__(self):
+         if not isinstance(self.reference, str) or not self.reference.strip():
+             raise ValueError('reference required')
+-        self.zone = normalize(self.zone)
++        def present(value):
++            return value is not None and (not isinstance(value, str) or bool(value.strip()))
++
++        origin = present(self.origin_zone)
++        destination = present(self.destination_zone)
++        if origin != destination:
++            raise ValueError('both route zones are required')
++        self.explicit_route = origin
++        if origin:
++            self.origin_zone = normalize(self.origin_zone)
++            self.destination_zone = normalize(self.destination_zone)
++            self.zone = self.destination_zone
++        else:
++            self.origin_zone = 'domestic'
++            self.destination_zone = normalize(self.zone)
++            self.zone = self.destination_zone
+         if isinstance(self.weight_kg, bool) or not isinstance(self.weight_kg, int) or self.weight_kg < 1:
+             raise ValueError('weight_kg must be a positive integer')
+         if not isinstance(self.express, bool):
+diff --git a/parcel/quote.py b/parcel/quote.py
+index d5af2b7..981730c 100644
+--- a/parcel/quote.py
++++ b/parcel/quote.py
+@@ -6,6 +6,9 @@ from .surcharge import surcharge_cents
+ def quote(shipment):
+     base = base_cents(shipment)
+     surcharge = surcharge_cents(shipment)
+-    return {'reference': shipment.reference, 'zone': shipment.zone,
+-            'base_cents': base, 'surcharge_cents': surcharge,
+-            'total_cents': base + surcharge}
++    result = {'reference': shipment.reference, 'zone': shipment.zone,
++              'base_cents': base, 'surcharge_cents': surcharge,
++              'total_cents': base + surcharge}
++    if shipment.explicit_route:
++        result.update(origin_zone=shipment.origin_zone, destination_zone=shipment.destination_zone)
++    return result
+diff --git a/parcel/surcharge.py b/parcel/surcharge.py
+index 1dfc098..a127b78 100644
+--- a/parcel/surcharge.py
++++ b/parcel/surcharge.py
+@@ -1,3 +1,3 @@
+ """Service and inter-zone handling charges."""
+ def surcharge_cents(shipment):
+-    return (200 if shipment.express else 0) + (150 if shipment.zone != 'domestic' else 0)
++    return (200 if shipment.express else 0) + (150 if shipment.origin_zone != shipment.destination_zone else 0)
+diff --git a/parcel/tariffs.py b/parcel/tariffs.py
+index 7434a95..9027008 100644
+--- a/parcel/tariffs.py
++++ b/parcel/tariffs.py
+@@ -1,4 +1,4 @@
+ """Prices in integer cents, per booking plus per whole kilogram."""
+ def base_cents(shipment):
+-    booking = 400 if shipment.zone == 'domestic' else 700
++    booking = 400 if shipment.origin_zone == shipment.destination_zone else 700
+     return booking + 100 * shipment.weight_kg

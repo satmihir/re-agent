@@ -1,0 +1,6 @@
+id = "table-export"
+category = "feature"
+base = "node"
+test = "node --test"
+timeout_secs = 900
+summary = "Add CSV export to a shipment manifest CLI and library"

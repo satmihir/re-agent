@@ -1,0 +1,8 @@
+{
+  "region": "Alder",
+  "service": "alder-parcel",
+  "notes": "Domestic road service; lithium batteries require a specialist carrier.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":20000, "max_length_mm":1200, "excluded_goods":["batteries","aerosols"], "blocked_prefixes":["A9"], "allowed_prefixes":[]}
+  ]
+}

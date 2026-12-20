@@ -1,0 +1,8 @@
+{
+  "region": "Harbor",
+  "service": "harbor-local",
+  "notes": "Waterfront delivery; hazardous materials are not accepted.",
+  "versions": [
+    {"from":"2024-01-01", "max_weight_g":16000, "max_length_mm":1000, "excluded_goods":["batteries","explosives","aerosols"], "blocked_prefixes":["H2","H8"], "allowed_prefixes":["H20"]}
+  ]
+}

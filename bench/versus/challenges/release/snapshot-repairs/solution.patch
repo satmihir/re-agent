@@ -1,0 +1,203 @@
+diff --git a/archivekit/models.py b/archivekit/models.py
+--- a/archivekit/models.py
++++ b/archivekit/models.py
+@@ -29,8 +29,6 @@ def json_object(value, field):
+ 
+ def record(value):
+     """Check a revision envelope without changing its values."""
+-    if value is None:
+-        return None
+     if not isinstance(value, dict) or set(value) != {'id', 'revision', 'time', 'data', 'metadata'}:
+         raise ValueError('invalid record')
+     name(value['id'])
+diff --git a/archivekit/archive.py b/archivekit/archive.py
+--- a/archivekit/archive.py
++++ b/archivekit/archive.py
+@@ -12,9 +12,6 @@ class Archive:
+ 
+     def append(self, entry):
+         item = models.record(entry)
+-        if item is None:
+-            self._records.append(item)
+-            return True
+         for existing in self._records:
+             if existing['id'] == item['id'] and existing['revision'] == item['revision']:
+                 if existing == item:
+@@ -27,9 +24,12 @@ class Archive:
+     def merge(self, entries):
+         if not isinstance(entries, list):
+             raise ValueError('expected list of records')
++        candidate = Archive()
++        candidate._records = deepcopy(self._records)
+         added = 0
+         for item in entries:
+-            added += self.append(item)
++            added += candidate.append(item)
++        self._records = candidate._records
+         return added
+ 
+     def records(self):
+diff --git a/archivekit/views.py b/archivekit/views.py
+--- a/archivekit/views.py
++++ b/archivekit/views.py
+@@ -1,4 +1,5 @@
+ """Derive the most recent revision of each document."""
++from copy import deepcopy
+ 
+ 
+ def snapshot(records):
+@@ -8,7 +9,7 @@ def snapshot(records):
+         previous = current.get(key)
+         if previous is None or entry['revision'] > previous['revision']:
+             current[key] = entry
+-    return [dict(current[key]) for key in sorted(current)]
++    return [deepcopy(current[key]) for key in sorted(current)]
+ 
+ 
+ def by_id(records, key):
+diff --git a/archivekit/digest.py b/archivekit/digest.py
+--- a/archivekit/digest.py
++++ b/archivekit/digest.py
+@@ -6,5 +6,5 @@ import json
+ def digest(value):
+     """SHA256 over compact UTF-8 JSON."""
+     encoded = json.dumps(value, ensure_ascii=False, separators=(',', ':'),
+-                         allow_nan=False).encode('utf-8')
++                         allow_nan=False, sort_keys=True).encode('utf-8')
+     return hashlib.sha256(encoded).hexdigest()
+diff --git a/archivekit/versions.py b/archivekit/versions.py
+--- a/archivekit/versions.py
++++ b/archivekit/versions.py
+@@ -19,7 +19,7 @@ def filename(number):
+ 
+ 
+ def list_versions(names):
+-    pairs = [(str(sequence(n)), n) for n in names if sequence(n) is not None]
++    pairs = [(sequence(n), n) for n in names if sequence(n) is not None]
+     return [int(number) for number, _ in sorted(pairs)]
+ 
+ 
+diff --git a/archivekit/retention.py b/archivekit/retention.py
+--- a/archivekit/retention.py
++++ b/archivekit/retention.py
+@@ -13,6 +13,6 @@ def compact(records, keep):
+         groups[item['id']].append((index, item))
+     selected = set()
+     for group in groups.values():
+-        newest = sorted(group, key=lambda pair: pair[1]['time'], reverse=True)
++        newest = sorted(group, key=lambda pair: (pair[1]['time'], pair[1]['revision']), reverse=True)
+         selected.update(index for index, _ in newest[:keep])
+     return deepcopy([item for index, item in enumerate(records) if index in selected])
+diff --git a/archivekit/events.py b/archivekit/events.py
+--- a/archivekit/events.py
++++ b/archivekit/events.py
+@@ -11,6 +11,6 @@ def query(records, start, end, document=None):
+     if document is not None:
+         name(document)
+     selected = [item for item in records
+-                if start <= item['time'] <= end
++                if start <= item['time'] < end
+                 and (document is None or item['id'] == document)]
+     return deepcopy(sorted(selected, key=lambda item: (item['time'], item['id'], item['revision'])))
+diff --git a/archivekit/bundle.py b/archivekit/bundle.py
+--- a/archivekit/bundle.py
++++ b/archivekit/bundle.py
+@@ -14,9 +14,22 @@ def export_bundle(path, values):
+         archive.writestr('records.jsonl', body.encode('utf-8'))
+ 
+ 
++def _safe_member(member):
++    path = member.filename
++    if member.is_dir() and path.endswith('/'):
++        path = path[:-1]
++    parts = path.split('/')
++    if (not path or path.startswith('/') or '\\' in path or
++            (len(path) >= 2 and path[1] == ':') or
++            any(part in ('', '.', '..') for part in parts)):
++        raise ValueError('unsafe bundle member')
++
++
+ def import_bundle(path):
+     values = []
+     with ZipFile(path) as archive:
++        for member in archive.infolist():
++            _safe_member(member)
+         for member in archive.infolist():
+             if member.is_dir():
+                 continue
+diff --git a/tests/test_backports.py b/tests/test_backports.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_backports.py
+@@ -0,0 +1,57 @@
++import tempfile
++from pathlib import Path
++import unittest
++from zipfile import ZipFile
++from archivekit import Archive, FileStore, digest, import_bundle
++
++
++def row(rev=1, time=1, value=0):
++    return {'id': 'x', 'revision': rev, 'time': time,
++            'data': {'items': [value]}, 'metadata': {'tags': ['old']}}
++
++
++class Backports(unittest.TestCase):
++    def test_views(self):
++        a = Archive([row()])
++        a.snapshot()[0]['data']['items'].append(1)
++        self.assertEqual(a.get('x')['data']['items'], [0])
++
++    def test_sequence(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            store = FileStore(tmp)
++            for _ in range(11):
++                store.save(Archive())
++            self.assertEqual(store.versions(), list(range(1, 12)))
++            self.assertEqual(store.save(Archive()), 12)
++
++    def test_digest(self):
++        self.assertEqual(digest({'nested': {'b': 1, 'a': 2}}),
++                         digest({'nested': {'a': 2, 'b': 1}}))
++
++    def test_null(self):
++        with self.assertRaises(ValueError):
++            Archive([None])
++
++    def test_merge(self):
++        a = Archive([row()])
++        with self.assertRaises(ValueError):
++            a.merge([row(2), row(value=3)])
++        self.assertEqual(a.records(), [row()])
++
++    def test_compaction(self):
++        a = Archive([row(1, 3), row(2, 3)])
++        self.assertEqual(a.compact(1), 1)
++        self.assertEqual(a.get('x')['revision'], 2)
++
++    def test_query(self):
++        a = Archive([row(1, 3), row(2, 4)])
++        self.assertEqual(a.query(3, 4), [row(1, 3)])
++        self.assertEqual(a.query(4, 4), [])
++
++    def test_zip(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            path = Path(tmp) / 'bad.zip'
++            with ZipFile(path, 'w') as z:
++                z.writestr('../ignored', '')
++            with self.assertRaises(ValueError):
++                import_bundle(path)
+diff --git a/RELEASE-NOTES.md b/RELEASE-NOTES.md
+new file mode 100644
+--- /dev/null
++++ b/RELEASE-NOTES.md
+@@ -0,0 +1,9 @@
++# Maintenance compatibility notes
++
++The archive retains version-1 checkpoints and existing JSONL and ZIP formats.
++Views are isolated, sequences are numeric, hashes canonical, null revisions
++rejected, and merges atomic. Retention resolves timestamp ties by revision;
++queries exclude the end, and unsafe ZIP names are rejected before reading.
++During author preflight an eight-case reproduction failed on the starter;
++`lab check snapshot-repairs` passed with this patch and its regression tests.
++The preflight reproduction was separate from the delivered starter suite.

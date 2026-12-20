@@ -1,0 +1,1 @@
+{"locale":"en-GB","domain":"inventory","fallback":"en-US","strings":{"available":"In stock at {store}.","empty":"Currently unavailable."},"entries":{"quantity":{"variable":"count","plural":{"one":"{count} item remaining","other":"{count} items remaining"}}}}

@@ -1,0 +1,3 @@
+Our catalog preview service sometimes shows the wrong product. For example, a merchant has distinct SKUs `Tea-XL` and `tea-xl`; after previewing the first, previewing the second can show the first one's name and price. Each preview is correct when requested alone, and disabling the preview cache also makes the problem go away. This started showing up with imports from a supplier that treats SKU capitalization as significant.
+
+Please investigate and fix the preview behavior. The cache is useful for our repeated preview traffic, so we still need it. Existing product lookup semantics should remain intact.

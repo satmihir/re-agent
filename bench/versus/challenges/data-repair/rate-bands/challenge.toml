@@ -1,0 +1,6 @@
+id = "rate-bands"
+category = "data-repair"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 120
+summary = "Update a regional fee schedule without changing historical quotes"

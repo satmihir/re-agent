@@ -1,0 +1,6 @@
+id = "region-rules"
+category = "data-repair"
+base = "python"
+test = "python -m pytest -q"
+timeout_secs = 120
+summary = "Apply regional carrier agreement amendments while preserving historical routing"

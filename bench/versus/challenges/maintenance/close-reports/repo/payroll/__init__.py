@@ -1,0 +1,1 @@
+"""Northstar payroll close calculator."""

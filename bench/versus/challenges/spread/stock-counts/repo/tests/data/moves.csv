@@ -1,0 +1,4 @@
+action,warehouse,sku,quantity,destination
+receive,north,flour,5,
+transfer,north,flour,2,south
+adjust,south,flour,-1,
