@@ -93,6 +93,51 @@ mod tests {
     }
 
     #[test]
+    fn selectable_assets_and_variant_specs_match_their_raw_bytes() {
+        let selector = crate::tools::workspace_selector();
+        for (name, raw) in RAW_SCHEMAS {
+            let schema: Value = serde_json::from_str(raw).unwrap();
+            if let Some(workspace) = schema["properties"].get("workspace") {
+                assert_eq!(workspace, &selector, "{name}");
+                assert_eq!(raw_schema(name, &schema).as_deref(), Some(*raw));
+            }
+        }
+        for config in [
+            json!({}),
+            json!({"background_exec": true, "git_do": "recipe"}),
+            json!({"git_do": "jev", "report_friction": true}),
+            json!({"read_only": true, "agents": true}),
+        ] {
+            for spec in crate::tools::specs(&config).as_array().unwrap() {
+                let name = spec["name"].as_str().unwrap();
+                if spec["input_schema"]["properties"]
+                    .get("workspace")
+                    .is_some()
+                {
+                    let schema = &spec["input_schema"];
+                    assert_eq!(schema["properties"]["workspace"], selector, "{name}");
+                    let raw = raw_schema(name, schema).expect(name);
+                    assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), *schema);
+                }
+            }
+        }
+        let specs = crate::tools::specs(&json!({}));
+        for name in ["edit_file", "write_file"] {
+            let spec = specs
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == name)
+                .unwrap();
+            let check = &spec["input_schema"]["properties"]["check"];
+            assert_eq!(check["required"], json!(["argv", "cwd"]));
+            assert_eq!(check["additionalProperties"], false);
+            assert_eq!(check["properties"]["then"]["maxItems"], 7);
+            assert!(spec["description"].as_str().unwrap().contains("check"));
+        }
+    }
+
+    #[test]
     fn existing_specs_have_matching_original_schemas() {
         let specs = crate::tools::specs(&json!({"agents": true, "report_friction": true}));
         for spec in specs.as_array().unwrap() {

@@ -195,6 +195,8 @@ fn list_files(ws: &Workspace, args: &Value) -> Result<Value, Value> {
 
 struct Scan {
     matches: Vec<Value>,
+    evidence: Vec<Option<(PathBuf, String)>>,
+    preview_start: Option<usize>,
     files: usize,
     bytes: usize,
     skipped: usize,
@@ -230,15 +232,34 @@ impl Scan {
     ) {
         self.files += 1;
         self.bytes += snap.content.len();
-        for (i, line) in snap.lines.into_iter().enumerate() {
+        for (i, line) in snap.lines.iter().enumerate() {
             if self.full() {
                 self.stop("max_results");
                 return;
             }
-            if re.map_or_else(|| line.contains(query), |r| r.is_match(&line)) {
-                self.matches.push(
-                    json!({"path":ws.relative(p),"line":i+1,"text":line,"preview_truncated":false}),
-                );
+            let found = re.map_or_else(
+                || line.find(query).map(|start| (start, start + query.len())),
+                |r| r.find(line).map(|m| (m.start(), m.end())),
+            );
+            if let Some((match_start, match_end)) = found {
+                let (start, end) = preview_bounds(line, match_start, match_end, self.preview_start);
+                let edit_ready = line.len() > SEARCH_PREVIEW_BYTES
+                    && match_start >= start
+                    && match_end <= end
+                    && match_start < match_end;
+                let mut result = json!({"path":ws.relative(p),"line":i+1,
+                    "text":&line[start..end],"preview_truncated":start > 0 || end < line.len()});
+                if line.len() > SEARCH_PREVIEW_BYTES || self.preview_start.is_some() {
+                    result["preview_start_byte"] = json!(start);
+                    result["preview_end_byte"] = json!(end);
+                    result["line_bytes"] = json!(line.len());
+                    result["match_start_byte"] = json!(match_start);
+                    result["match_end_byte"] = json!(match_end);
+                    result["edit_ready"] = json!(edit_ready);
+                }
+                self.matches.push(result);
+                self.evidence
+                    .push(edit_ready.then(|| (p.to_path_buf(), snap.sha256.clone())));
             }
         }
         if self.full() {
@@ -306,8 +327,40 @@ impl Scan {
     }
 }
 
-fn search_text(ws: &Workspace, args: &Value) -> Result<Value, Value> {
+const SEARCH_PREVIEW_BYTES: usize = 1024;
+
+fn preview_bounds(
+    line: &str,
+    start: usize,
+    end: usize,
+    requested: Option<usize>,
+) -> (usize, usize) {
+    let mut from = requested
+        .unwrap_or_else(|| {
+            if line.len() <= SEARCH_PREVIEW_BYTES {
+                0
+            } else {
+                start.saturating_sub(SEARCH_PREVIEW_BYTES.saturating_sub(end - start) / 2)
+            }
+        })
+        .min(line.len());
+    while !line.is_char_boundary(from) {
+        from -= 1;
+    }
+    let mut to = (from + SEARCH_PREVIEW_BYTES).min(line.len());
+    while !line.is_char_boundary(to) {
+        to -= 1;
+    }
+    (from, to)
+}
+
+fn search_text(ws: &mut Workspace, args: &Value) -> Result<Value, Value> {
     let limit = optional_int(args, "max_results", usize::MAX, 1)?;
+    let preview_start = if args.get("preview_start_byte").is_some() {
+        Some(optional_int(args, "preview_start_byte", 0, 0)?)
+    } else {
+        None
+    };
     let regex = optional_bool(args, "regex")?;
     let query = args["query"].as_str().unwrap_or("");
     if query.is_empty() {
@@ -367,6 +420,8 @@ fn search_text(ws: &Workspace, args: &Value) -> Result<Value, Value> {
     }
     let mut scan = Scan {
         matches: vec![],
+        evidence: vec![],
+        preview_start,
         files: 0,
         bytes: 0,
         skipped: 0,
@@ -394,28 +449,9 @@ fn search_text(ws: &Workspace, args: &Value) -> Result<Value, Value> {
         scan.stop("result_bytes");
         shown = fit_elements(ws, scan.matches.len(), |n| scan.data(n));
     }
-    let mut data = scan.data(shown);
-    if shown == 0 && !scan.matches.is_empty() {
-        let mut first = scan.matches[0].clone();
-        loop {
-            data = scan.data(0);
-            data["matches"] = json!([first.clone()]);
-            if fits(ws, &data) {
-                shown = 1;
-                break;
-            }
-            let text = first["text"].as_str().unwrap();
-            if text.is_empty() {
-                data = scan.data(0);
-                break;
-            }
-            let mut end = text.len() / 2;
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            first["text"] = json!(&text[..end]);
-            first["preview_truncated"] = json!(true);
-        }
+    let data = scan.data(shown);
+    for (path, digest) in scan.evidence.iter().take(shown).flatten() {
+        ws.remember(path, digest);
     }
     let mut out = workspace_outcome(ws, data, "none");
     out["truncated"] = json!(shown < scan.matches.len());
