@@ -480,22 +480,17 @@ fn window_clips_the_final_wait_and_exhausts_once_with_unreported_attempts() {
 }
 
 #[test]
-fn transient_stream_error_is_retried_only_inside_a_window() {
+fn transient_stream_error_is_retried_once_by_default_and_until_a_window_closes() {
     let overload = reply(
         200,
-        "data: {\"type\":\"error\",\"error\":{\"code\":\"rate_limit_error\",\"message\":\"slow down\"}}\n\n",
+        "data: {\"type\":\"error\",\"error\":{\"code\":\"server_is_overloaded\",\"message\":\"busy\"}}\n\n",
     );
     let completed = reply(
         200,
         "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n",
     );
     for window in [0u64, 2_000_000_000] {
-        let responses = if window == 0 {
-            vec![overload.clone()]
-        } else {
-            vec![overload.clone(), completed.clone()]
-        };
-        let (endpoint, server) = serve(responses);
+        let (endpoint, server) = serve(vec![overload.clone(), completed.clone()]);
         let mut transport = Transport::new(
             &json!({"provider":"openai","proxied":true,"model_retry_window":window}),
         );
@@ -503,28 +498,31 @@ fn transient_stream_error_is_retried_only_inside_a_window() {
             .call_endpoint(&json!({}), &json!({"model":"m"}), &endpoint)
             .unwrap();
         assert_eq!(status, 200);
-        if window == 0 {
-            assert_eq!(server.join().unwrap(), 1);
-            assert_eq!(count(&transport, "api.attempt.started"), 1);
-            let error = crate::openai::assemble(&raw).unwrap_err();
-            assert_eq!(error.status, "provider_error");
-            assert_eq!(
-                error.message,
-                "provider reported a stream error (rate_limit_error): slow down"
-            );
-            continue;
-        }
         assert_eq!(server.join().unwrap(), 2);
         assert_eq!(count(&transport, "api.attempt.started"), 2);
-        let scheduled = transport
-            .events
-            .iter()
-            .find(|event| event["event"] == "api.retry.scheduled")
-            .unwrap();
-        assert_eq!(scheduled["data"]["reason"], "provider stream overload");
         assert!(crate::openai::assemble(&raw).is_ok());
-        assert_eq!(transport.retry_usage["unreported_attempts"], 1);
+        if window > 0 {
+            let scheduled = transport
+                .events
+                .iter()
+                .find(|event| event["event"] == "api.retry.scheduled")
+                .unwrap();
+            assert_eq!(scheduled["data"]["reason"], "provider stream overload");
+            assert_eq!(transport.retry_usage["unreported_attempts"], 1);
+        }
     }
+    // Without a window the second overload is the answer: two attempts, as for HTTP 5xx.
+    let (endpoint, server) = serve(vec![overload.clone(), overload.clone()]);
+    let mut transport = Transport::new(&json!({"provider":"openai","proxied":true}));
+    let (_, raw) = transport
+        .call_endpoint(&json!({}), &json!({"model":"m"}), &endpoint)
+        .unwrap();
+    assert_eq!(server.join().unwrap(), 2);
+    let error = crate::openai::assemble(&raw).unwrap_err();
+    assert_eq!(
+        error.message,
+        "provider reported a stream error (server_is_overloaded): busy"
+    );
 }
 
 #[test]
@@ -595,24 +593,25 @@ fn anthropic_prefix(final_usage: bool) -> String {
 }
 
 #[test]
-fn anthropic_overload_and_clean_eof_retry_only_with_a_window_and_keep_attempt_usage() {
+fn anthropic_overload_retries_by_default_and_clean_eof_only_with_a_window_keeping_attempt_usage() {
     let completed = anthropic_prefix(true) + "data: {\"type\":\"message_stop\"}\n\n";
     for final_usage in [false, true] {
         for ending in ["", "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"busy\"}}\n\n"] {
             for window in [0u64, 3_000_000_000] {
                 let first = anthropic_prefix(final_usage) + ending;
+                let retried = window > 0 || !ending.is_empty();
                 let mut responses = vec![reply(200, &first)];
-                if window > 0 {
+                if retried {
                     responses.push(reply(200, &completed));
                 }
                 let (endpoint, server) = serve(responses);
                 let mut transport = Transport::new(&json!({"provider":"anthropic","model_retry_window":window}));
                 let (status, raw) = transport.call_endpoint(&json!({}), &json!({"stream":true}), &endpoint).unwrap();
                 assert_eq!(status, 200);
-                assert_eq!(server.join().unwrap(), if window > 0 {2} else {1});
+                assert_eq!(server.join().unwrap(), if retried {2} else {1});
                 let finished = transport.events.iter().find(|event| event["event"] == "api.attempt.finished").unwrap();
                 assert_eq!(finished["data"]["response_body"], first);
-                if window == 0 {
+                if !retried {
                     assert_eq!(raw, first.as_bytes());
                     assert_eq!(transport.retry_usage, usage_zero(true));
                     assert_eq!(count(&transport, "api.retry.scheduled"), 0);
@@ -630,7 +629,7 @@ fn anthropic_overload_and_clean_eof_retry_only_with_a_window_and_keep_attempt_us
                 if !final_usage {
                     assert_eq!(transport.retry_usage["unreported_attempts"], 1);
                 }
-                assert_eq!(count(&transport, "api.retry.scheduled"), 1);
+                assert_eq!(count(&transport, "api.retry.scheduled"), usize::from(window > 0));
                 assert_eq!(count(&transport, "api.retry.exhausted"), 0);
             }
         }

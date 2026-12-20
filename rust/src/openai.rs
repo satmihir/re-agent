@@ -568,7 +568,8 @@ pub fn assemble(raw: &[u8]) -> Result<Value, ModelError> {
     Ok(body)
 }
 
-pub fn transient(raw: &[u8], chatgpt_only: bool) -> (String, Value) {
+/// Transient names a retryable OpenAI stream failure: an overload always, an early end only inside a retry window.
+pub fn transient(raw: &[u8], window: bool) -> (String, Value) {
     let mut early = stream_shaped(raw);
     for data in stream_data(raw) {
         let Ok(e) = crate::provider::decode_json(&data) else {
@@ -590,15 +591,15 @@ pub fn transient(raw: &[u8], chatgpt_only: bool) -> (String, Value) {
                 let temporary = code == "subscription_sharing_usage_unavailable"
                     || code == "subscription_sharing_user_unavailable";
                 if temporary
-                    || (!chatgpt_only
-                        && (matches!(
-                            code,
-                            "server_is_overloaded"
-                                | "rate_limit_exceeded"
-                                | "rate_limit_error"
-                                | "service_unavailable_error"
-                                | "service_unavailable"
-                        ) || s(detail, "type") == "service_unavailable_error"))
+                    || matches!(
+                        code,
+                        "server_is_overloaded"
+                            | "rate_limit_exceeded"
+                            | "rate_limit_error"
+                            | "service_unavailable_error"
+                            | "service_unavailable"
+                    )
+                    || s(detail, "type") == "service_unavailable_error"
                 {
                     return ("provider stream overload".into(), usage(b));
                 }
@@ -618,7 +619,7 @@ pub fn transient(raw: &[u8], chatgpt_only: bool) -> (String, Value) {
         }
     }
     (
-        if early && !chatgpt_only {
+        if early && window {
             "stream ended early".into()
         } else {
             String::new()
