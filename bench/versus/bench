@@ -46,6 +46,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 HOME = os.path.dirname(os.path.abspath(__file__))
@@ -281,17 +282,34 @@ def void_reason(result):
     return None
 
 
+def unreached_runs(name):
+    """Run ids with a request the proxy could not get to the model at all: the machine's network was
+    down. An answer with an error status is not this; that is the provider, and the agent's to handle."""
+    lost = set()
+    try:
+        with open(os.path.join(round_dir(name), "ledger", "ledger.jsonl"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"upstream_error"' in line:
+                    try:
+                        lost.add(json.loads(line).get("run"))
+                    except ValueError:
+                        pass
+    except OSError:
+        pass
+    return lost
+
+
 def load_results(name, agent=None):
     """The results of a round, oldest first, without their turns; each has _void (a reason or None)."""
     import model
 
-    out = []
+    out, lost = [], unreached_runs(name)
     for path in model.result_files(round_dir(name)):
         result = read_json(path)
         if not isinstance(result, dict) or (agent and result.get("agent") != agent):
             continue
         result.pop("turns", None)
-        result["_void"] = void_reason(result)
+        result["_void"] = "the model could not be reached" if result.get("run_id") in lost else void_reason(result)
         out.append(result)
     return sorted(out, key=lambda r: (r.get("started", ""), r.get("run_id", "")))
 
@@ -437,6 +455,30 @@ def run_one(runner, cfg, root, challenge, agent, route, problems):
     return None
 
 
+def network_up(st):
+    """Whether the model's host takes a connection (the stand-in's, if machine.toml names one)."""
+    hosts = [("api.openai.com", 443), ("chatgpt.com", 443)]
+    if st.get("base_url"):
+        parts = urllib.parse.urlsplit(st["base_url"])
+        hosts = [(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))]
+    for host in hosts:
+        try:
+            socket.create_connection(host, timeout=5).close()
+            return True
+        except OSError:
+            pass
+    return False
+
+
+def wait_for_network(st, stopped, minutes=30):
+    deadline = time.time() + 60 * minutes
+    while time.time() < deadline and not stopped():
+        if network_up(st):
+            return True
+        time.sleep(15)
+    return False
+
+
 def together(agents, one):
     """Runs one(agent) for each agent at the same time; {agent: result}."""
     out = {}
@@ -475,6 +517,8 @@ def smoke(runner, model, cfg, spec, route):
         if result is None:
             raise BenchError(f"smoke: {agent} did not run: {problems[-1]['error'] if problems else 'see the log'}")
         why = void_reason(result) or (None if result["usage"].get("requests") else "it made no request")
+        if result["run_id"] in unreached_runs(spec["name"]):
+            why = "the model could not be reached; is the machine's network up?"
         if why is None and not result["resolved"]:
             why = f"it did not solve {SMOKE} (agent exit {result.get('agent_exit')}); see {result.get('raw')}"
         if why:
@@ -539,14 +583,30 @@ def run_round(name, cap, detach=False):
         budget = Budget(proxy, cap)
         left = []
 
+        def stopped():
+            return os.path.exists(os.path.join(rdir, "stop"))
+
         def cell(item):
             cid, rep, need = item
-            held = budget.take(len(need), lambda: os.path.exists(os.path.join(rdir, "stop")))
+            held = budget.take(len(need), stopped)
             if held is None:
                 left.append(item)
                 return
-            got = together(need, lambda a: run_one(runner, cfg, rdir, known[cid], a, route, problems))
-            budget.give_back(held, [(r or {}).get("usage", {}).get("usd") for r in got.values()])
+            costs = []
+            for attempt in (1, 2, 3):
+                got = together(need, lambda a: run_one(runner, cfg, rdir, known[cid], a, route, problems))
+                costs += [(r or {}).get("usage", {}).get("usd") for r in got.values()]
+                lost = unreached_runs(name)
+                need = [a for a in need if got.get(a) and got[a]["run_id"] in lost]
+                if not need:
+                    break
+                say(f"{cid}: the model could not be reached for {', '.join(need)}; waiting for the network")
+                if attempt == 3 or not wait_for_network(st, stopped):
+                    left.append((cid, rep, need))
+                    with open(os.path.join(rdir, "stop"), "w") as f:
+                        f.write(now() + " the network was lost\n")
+                    break
+            budget.give_back(held, costs)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, spec["jobs"])) as pool:
             list(pool.map(cell, cells))
@@ -564,7 +624,10 @@ def run_round(name, cap, detach=False):
         except OSError:
             pass
     if left:
-        why = "it was stopped" if os.path.exists(os.path.join(rdir, "stop")) else f"the cap of ${cap:.2f} is near"
+        why = f"the cap of ${cap:.2f} is near"
+        if os.path.exists(os.path.join(rdir, "stop")):
+            with open(os.path.join(rdir, "stop")) as f:
+                why = "the network was lost" if "network" in f.read() else "it was stopped"
         say(f"round {name}: {sum(len(c[2]) for c in left)} runs not started because {why}; "
             f"`bench resume {name} --cap DOLLARS` goes on")
     say(f"round {name}: ${spent:.2f} spent in all")
@@ -671,6 +734,8 @@ def summarize(name, sources=None):
                        for agent in AGENTS for r in runs[agent] if not r["_void"] and not r["resolved"]]
     out["void"] = [{"run_id": r["run_id"], "agent": r["agent"], "why": r["_void"]}
                    for agent in AGENTS for r in runs[agent] if r["_void"]]
+    times = sorted(r["started"] for agent in AGENTS for r in runs[agent] if not r["_void"] and r.get("started"))
+    out["runs_from"], out["runs_to"] = (times[0], times[-1]) if times else (None, None)
     expected = spec["repeat"] * len(spec["ids"])
     out["complete"] = all(sides[a] and sides[a]["runs"] >= expected for a in AGENTS)
     return out
@@ -722,7 +787,7 @@ def report_text(s):
     ours, theirs = s["sides"]["reagent"], s["sides"]["codex"]
     out = [f"# Round {s['name']}", "",
            f"`{s['model']}` at effort {s['effort']}, {s['challenges']} challenges, {s['repeat']} run{'' if s['repeat'] == 1 else 's'} of each. "
-           f"Started {s['created']}.", ""]
+           + (f"Runs started from {s['runs_from']} to {s['runs_to']}." if s.get("runs_from") else "No runs yet."), ""]
     out += [f"- {line}" for line in verdict(s)]
     for agent in AGENTS:
         if s["sources"][agent] != s["name"]:
@@ -754,8 +819,12 @@ def report_text(s):
         out += ["", "## Not solved", ""]
         out += [f"- `{u['run_id']}` (agent exit {u['agent_exit']}): {u['why']}" for u in s["unsolved"]]
     if s["void"]:
-        out += ["", "## Not counted", ""]
-        out += [f"- `{v['run_id']}`: {v['why']}" for v in s["void"]]
+        out += ["", "## Not counted", "", "These runs failed for a reason that is not the agent's, and were made again."
+                if s["complete"] else "These runs failed for a reason that is not the agent's.", ""]
+        for why in sorted({v["why"] for v in s["void"]}):
+            ids = [v["run_id"] for v in s["void"] if v["why"] == why]
+            out.append(f"- {len(ids)} run{'' if len(ids) == 1 else 's'}: {why}"
+                       + (": " + ", ".join(f"`{i}`" for i in ids) if len(ids) <= 6 else ""))
     out += ["", "## By challenge", "", "Mean of each side's runs; dearest for Codex first.", "",
             "| Challenge | re:agent solved | cost | time | Codex solved | cost | time |", "|---|---|---|---|---|---|---|"]
 

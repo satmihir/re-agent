@@ -187,6 +187,20 @@ class Rounds(unittest.TestCase):
         self.assertFalse(s["complete"])
         self.assertEqual(s["void"][0]["why"], "the proxy refused 3 request(s)")
 
+    def test_a_run_that_could_not_reach_the_model_is_not_counted(self):
+        lost = result("reagent", "b", 2, 0.0, 1, resolved=False)
+        self.round("r4", [result("reagent", "a", 1, 0.10, 50), lost,
+                          result("codex", "a", 3, 0.20, 100), result("codex", "b", 4, 0.20, 100)])
+        ledger = os.path.join(bench.round_dir("r4"), "ledger", "ledger.jsonl")
+        os.makedirs(os.path.dirname(ledger))
+        with open(ledger, "w") as f:
+            f.write(json.dumps({"run": lost["run_id"], "outcome": "upstream_error", "usd": 0}) + "\n")
+            f.write(json.dumps({"run": "lab-a-codex-00000003", "outcome": "upstream_status", "usd": 0.2}) + "\n")
+        s = bench.summarize("r4")
+        self.assertEqual((s["sides"]["reagent"]["runs"], s["sides"]["codex"]["runs"]), (1, 2))
+        self.assertEqual(s["unsolved"], [])
+        self.assertIn("- 1 run: the model could not be reached: `lab-b-reagent-00000002`", bench.report_text(s))
+
     def test_one_side_can_come_from_another_round_of_the_same_model(self):
         self.round("both", [result("reagent", "a", 1, 0.3, 50), result("codex", "a", 2, 0.2, 100)], ids=("a",))
         self.round("ours", [result("reagent", "a", 3, 0.1, 40)], agents=("reagent",), ids=("a",))

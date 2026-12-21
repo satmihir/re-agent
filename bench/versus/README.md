@@ -34,6 +34,11 @@ A round that stopped (the cap, `benchctl stop NAME`, a reboot) goes on with
 `benchctl resume NAME --cap DOLLARS`, where the cap is the round's new total; runs already made are
 kept. A run the proxy refused for the cap is not counted and is made again.
 
+If the machine loses its network, requests cannot reach the model at all. Such a run is not counted
+either: the round waits up to 30 minutes for the network, makes the run again, and stops if the
+network stays away. An error the provider answers with is different; that one is the agent's to
+handle, and the run counts.
+
 ## Reading the report
 
 - **Cost per solve** is all the side spent over the runs it solved, at the prices in `prices.json`.
@@ -46,7 +51,8 @@ kept. A run the proxy refused for the cap is not counted and is made again.
 - `benchctl report NAME --codex-from OTHER` sets a round's re:agent against the Codex runs of another
   round of the same model and effort. That halves the cost of trying a change to re:agent
   (`round --only reagent`), and the report says the two sides were not measured together.
-- `benchctl pull NAME` copies the report and totals into `rounds/NAME/` here.
+- `benchctl pull NAME` copies the report and totals into `rounds/NAME/` here and lists the round in
+  `rounds/README.md`, the dated record of every comparison.
 
 ## Another model
 
