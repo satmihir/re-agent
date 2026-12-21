@@ -458,7 +458,6 @@ fn checkpoint(api: &SessionApi) -> PathBuf {
 fn serialized_prefix(request: &Value, history_items: usize) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "model":request["model"],
-        "instructions":request["instructions"],
         "tools":request["tools"],
         "input":&request["input"].as_array().unwrap()[..history_items],
     }))
@@ -626,10 +625,11 @@ fn empty_source_questions_preserve_the_serialized_instruction_and_tool_prefix() 
     );
     let side = request(&root, 0);
     let normal = request(&root, 1);
-    assert_eq!(serialized_prefix(&side, 0), serialized_prefix(&normal, 0));
+    assert_eq!(serialized_prefix(&side, 1), serialized_prefix(&normal, 1));
+    assert_eq!(side["input"][0]["role"], "developer");
     assert!(!side["tools"].as_array().unwrap().is_empty());
-    assert_eq!(side["input"].as_array().unwrap().len(), 2);
-    assert!(side["input"][0]
+    assert_eq!(side["input"].as_array().unwrap().len(), 3);
+    assert!(side["input"][1]
         .to_string()
         .contains("Isolated BTW question"));
     api.close().unwrap();

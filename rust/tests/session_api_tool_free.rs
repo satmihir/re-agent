@@ -151,7 +151,10 @@ fn reply(api: &SessionApi, id: &str, text: &str) -> RunResult {
 
 /// The request a tool-free chat sends: the host's prompt alone, no tools, and a date, not workspace state.
 fn assert_chat_request(request: &Value) {
-    assert_eq!(request["instructions"], PROMPT, "{request}");
+    assert_eq!(
+        request["input"][0]["content"][0]["text"], PROMPT,
+        "{request}"
+    );
     assert!(
         request["tools"]
             .as_array()

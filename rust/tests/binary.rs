@@ -110,7 +110,7 @@ fn read_only_preview_still_collects_a_full_workspace_snapshot() {
         String::from_utf8_lossy(&output.stderr)
     );
     let request: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let snapshot_text = request["input"][0]["content"][1]["text"].as_str().unwrap();
+    let snapshot_text = request["input"][1]["content"][1]["text"].as_str().unwrap();
     let (_, snapshot) = snapshot_text.split_once('\n').unwrap();
     let snapshot: Value = serde_json::from_str(snapshot).unwrap();
     assert!(snapshot.get("counts").is_none());

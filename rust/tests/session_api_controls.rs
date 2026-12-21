@@ -813,7 +813,8 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
     let second = run(&api, "continue with provider default");
     let next = request(&root, 2);
     assert!(next.get("reasoning").is_none());
-    assert_eq!(next["instructions"], first["instructions"]);
+    assert_eq!(next["input"][0], first["input"][0]);
+    assert_eq!(first["input"][0]["role"], "developer");
     assert!(next["input"]
         .to_string()
         .contains("plan mode ended before this message"));
