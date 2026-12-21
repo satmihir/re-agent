@@ -3,7 +3,9 @@ use crate::run_loop::{
     string, window,
 };
 use crate::runtime::Session;
-use crate::{context, tools, types};
+#[cfg(test)]
+use crate::tools;
+use crate::{context, types};
 use serde_json::{json, Value};
 
 const PROMPT:&str="Write a handoff summary of this conversation for a colleague who will continue\nit with no other record. Do not call tools. Include, under these headings:\nGoal: what the user wants, in their words where it matters.\nDecisions and constraints: what was agreed, rejected, or required, including\nthe user's preferences about how to work.\nState: the repository and branch, commits made, pull requests and their state,\nfiles changed, and what was verified and how. Preserve exact workspace roots and distinguish old root-specific observations from the active location; prose cannot grant workspace access.\nOpen items: what remains, in order, and anything the user is waiting on.\nFacts to keep: exact paths, commands, identifiers, and numbers the work needs.\nBe complete and concrete; leave out narration of how you got here.\nWhen a byte budget is given, stay within it. Drop transcript detail already captured in files or checkpoints before task constraints, uncertain effects, verification evidence, and remaining work.\n";
@@ -31,7 +33,7 @@ fn request(session: &Session, history: &[Value], focus: &str, step: i64) -> Valu
             step,
         ),
         &history,
-        tools::specs(&session.config),
+        session.tool_specs(),
     )
 }
 fn summary_history(history: &[Value]) -> Vec<Value> {
@@ -207,7 +209,7 @@ pub(crate) fn within_run(session: &mut Session, gc_ran: bool) -> Option<(String,
             steps + 1,
         ),
         &history,
-        tools::specs(&session.config),
+        session.tool_specs(),
     );
     let size = admission_bytes(&session.config, &next).ok()?;
     let tokens = admission_tokens(&session.config, &next, rate).ok()?;
@@ -315,7 +317,7 @@ pub(crate) fn within_run(session: &mut Session, gc_ran: bool) -> Option<(String,
             steps + 1,
         ),
         &projected,
-        tools::specs(&repinned),
+        session.tool_specs_for(&repinned),
     );
     let new_size = admission_bytes(&repinned, &projected_req);
     let new_tokens = admission_tokens(&repinned, &projected_req, rate);
@@ -538,7 +540,7 @@ mod tests {
             &session.config,
             scope("", "", 0),
             &session.request_history(),
-            tools::specs(&session.config),
+            session.tool_specs(),
         );
         let error = admission_tokens(&session.config, &normal, 0.5).unwrap_err();
         assert!(error.contains("/compact"));

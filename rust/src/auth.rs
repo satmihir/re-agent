@@ -74,8 +74,8 @@ fn stable(error: std::io::Error) -> String {
     crate::errors::stable_io(&error).into()
 }
 
-/// Returns the private ChatGPT credential file location.
-pub fn credential_path() -> Result<PathBuf, String> {
+/// Returns the per-user re:agent configuration directory.
+pub(crate) fn user_config_dir() -> Result<PathBuf, String> {
     let root = if cfg!(target_os = "macos") {
         std::env::var_os("HOME")
             .filter(|s| !s.is_empty())
@@ -90,8 +90,13 @@ pub fn credential_path() -> Result<PathBuf, String> {
                     .map(|h| PathBuf::from(h).join(".config"))
             })
     };
-    root.map(|p| p.join("reagent/chatgpt.json"))
+    root.map(|p| p.join("reagent"))
         .ok_or_else(|| "user configuration directory is unavailable".into())
+}
+
+/// Returns the private ChatGPT credential file location.
+pub fn credential_path() -> Result<PathBuf, String> {
+    Ok(user_config_dir()?.join("chatgpt.json"))
 }
 
 fn private_directory(path: &Path, create: bool) -> Result<(), String> {

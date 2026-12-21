@@ -576,7 +576,7 @@ pub(crate) fn collect(session: &mut Session) -> bool {
         &session.config,
         scope("", "", 0),
         &session.request_history(),
-        tools::specs(&session.config),
+        session.tool_specs(),
     );
     let Ok(old_bytes) = admission_bytes(&session.config, &before) else {
         return false;
@@ -597,7 +597,7 @@ pub(crate) fn collect(session: &mut Session) -> bool {
         &session.config,
         scope("", "", 0),
         &view,
-        tools::specs(&session.config),
+        session.tool_specs(),
     );
     let Ok(new_bytes) = admission_bytes(&session.config, &after) else {
         return false;
@@ -800,7 +800,7 @@ mod tests {
                 &session.config,
                 scope("", "", 0),
                 &session.request_history(),
-                tools::specs(&session.config),
+                session.tool_specs(),
             );
             assert!(crate::provider::encode_request(&session.config, &request)
                 .unwrap_err()
@@ -837,7 +837,7 @@ mod tests {
                 &session.config,
                 scope("", "", 0),
                 &view,
-                tools::specs(&session.config),
+                session.tool_specs(),
             );
             crate::provider::encode_request(&session.config, &next).unwrap();
             assert!(!collect(&mut session));
@@ -913,7 +913,7 @@ mod tests {
                 &session.config,
                 scope("", "", 0),
                 &session.request_history(),
-                tools::specs(&session.config),
+                session.tool_specs(),
             );
             let wire = admission_bytes(&session.config, &request).unwrap();
             assert!(admission_tokens(&session.config, &request, 0.5).unwrap() < wire / 4);
@@ -1138,7 +1138,7 @@ mod tests {
                             &session.config,
                             scope("", "", 0),
                             &session.request_history(),
-                            tools::specs(&session.config),
+                            session.tool_specs(),
                         ),
                     )
                     .unwrap()

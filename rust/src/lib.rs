@@ -27,6 +27,7 @@ pub(crate) mod images;
 pub mod jev;
 /// Session-owned background executions and their bounded observations.
 pub(crate) mod jobs;
+mod mcp;
 pub mod openai;
 mod outcome_view;
 pub(crate) mod process;

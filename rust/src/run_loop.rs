@@ -179,12 +179,7 @@ impl Session {
         crate::agents::begin_file_changes(self);
         self.open_trace(&run_id);
         self.state["agent_cost_start"] = crate::agents::snapshot(self).1["total_cost"].clone();
-        let prefix = context::build_context(
-            &self.config,
-            scope("", "", 0),
-            &[],
-            tools::specs(&self.config),
-        );
+        let prefix = context::build_context(&self.config, scope("", "", 0), &[], self.tool_specs());
         let gc = &self.state["gc_state"];
         let mut inherited: Vec<String> = gc["inherited"]
             .as_object()
@@ -221,7 +216,7 @@ impl Session {
             header["agent_kind"] = json!(string(&self.config["agent_kind"]));
         }
         if self.config["agent_prefix"].is_object() {
-            header["dispatch_tools"] = tools::specs(&self.config);
+            header["dispatch_tools"] = self.tool_specs();
             header["dispatch_mode"] = json!(if flag(&self.config["read_only"]) {
                 "read only"
             } else {
@@ -330,7 +325,7 @@ impl Session {
                 &self.config,
                 scope(string(&self.state["session_id"]), &run_id, step),
                 &history,
-                tools::specs(&self.config),
+                self.tool_specs(),
             );
             if suggest_reply {
                 req[crate::suggest_reply::NAME] = json!(offer_suggestion);
@@ -574,6 +569,13 @@ impl Session {
             }
             self.state["tool_calls"] =
                 json!(number(&self.state["tool_calls"]) + calls.len() as i64);
+            if calls.len() > 1 && calls.iter().any(|c| c["name"] == "mcp_call") {
+                self.not_executed(
+                    &calls,
+                    "mcp_call must be the only tool call in its response",
+                );
+                continue;
+            }
             if calls.len() > 1
                 && calls.iter().any(|c| {
                     matches!(
@@ -614,7 +616,7 @@ impl Session {
                 }
                 let mut execution_config = self.config.clone();
                 execution_config["plan"] = self.state["plan"].clone();
-                let specs = tools::specs(&execution_config);
+                let specs = self.tool_specs_for(&execution_config);
                 let spec = specs
                     .as_array()
                     .and_then(|s| s.iter().find(|s| string(&s["name"]) == name));
@@ -634,6 +636,16 @@ impl Session {
                         (
                             "permission_denied",
                             "This Session cannot run commands".to_owned(),
+                        )
+                    } else if name == "mcp_call" {
+                        (
+                            "permission_denied",
+                            "MCP invocation is not available in this Run".into(),
+                        )
+                    } else if tools::mcp_discovery(name) {
+                        (
+                            "permission_denied",
+                            "MCP discovery is not available in this Run".into(),
                         )
                     } else if known {
                         (
@@ -661,7 +673,12 @@ impl Session {
                 if let Err(error) = self.save_run("tool", string(&call["call_id"])) {
                     return self.finish("persistence_error", &error, "");
                 }
-                self.trace.write("tool.started",step as usize,json!({"call_id":call["call_id"],"name":name,"arguments":call["arguments"],"workspace":self.config["workspace"]}));
+                let trace_arguments = if name == "mcp_call" {
+                    Value::Null
+                } else {
+                    call["arguments"].clone()
+                };
+                self.trace.write("tool.started",step as usize,json!({"call_id":call["call_id"],"name":name,"arguments":trace_arguments,"workspace":self.config["workspace"]}));
                 if flag(&self.config["_display"]) {
                     crate::render::tool_started(self.region.as_ref(), call);
                 }
@@ -685,7 +702,16 @@ impl Session {
                 if let Some(preview) = &preview {
                     preview.generate(true);
                 }
-                let outcome = if name == "recall" {
+                let outcome = if name == "mcp_call" {
+                    Ok(tools::invoke_mcp(
+                        &mut self.tools,
+                        &execution_config,
+                        self.api.as_ref(),
+                        string(&call["call_id"]),
+                        string(&call["arguments"]),
+                        |data| self.trace.write("mcp.call.finished", step as usize, data),
+                    ))
+                } else if name == "recall" {
                     Ok(crate::context_gc::recall(self, string(&call["arguments"])))
                 } else if let Some(result) =
                     crate::agents::execute(self, name, string(&call["arguments"]))
@@ -797,7 +823,7 @@ impl Session {
                 step,
             ),
             &self.request_history(),
-            tools::specs(&self.config),
+            self.tool_specs(),
         );
         let fields = std::mem::take(request.as_object_mut().unwrap());
         let mut ordered = serde_json::Map::new();
@@ -1002,6 +1028,13 @@ impl Session {
                         effect[key] = data[key].clone();
                     }
                 }
+            }
+            if call["name"] == "mcp_call" {
+                effect["summary"] = json!(if outcome["effect"] == "unknown" {
+                    "MCP invocation may have changed external state"
+                } else {
+                    "MCP invocation returned a result"
+                });
             }
             if string(&call["name"]) == "generate_image" {
                 if flag(&data["artifact_published"]) {

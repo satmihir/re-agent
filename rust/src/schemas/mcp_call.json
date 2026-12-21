@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"properties":{"server":{"type":"string"},"tool":{"type":"string"},"revision":{"type":"string"},"arguments_json":{"type":"string"}},"required":["server","tool","revision","arguments_json"]}

@@ -963,7 +963,7 @@ pub(super) fn prepare_current(session: &Session, shared: &Shared) -> Prepared {
             &session.config,
             serde_json::json!({"session_id":session.config["session_id"],"run_id":session.state["run_id"],"step":session.state["steps"]}),
             &session.request_history(),
-            crate::tools::specs(&session.config),
+            session.tool_specs(),
         );
         measure(session, &mut prepared.context, &request);
     }

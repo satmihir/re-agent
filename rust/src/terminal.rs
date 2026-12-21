@@ -16,7 +16,10 @@ mod history;
 mod panic_tests;
 mod readiness;
 mod region;
-use crate::session_api::{SessionApi, WorkspaceConsentApi, WorkspaceDecision};
+use crate::session_api::{
+    McpAuthMode, McpCallReview, McpConsentApi, McpDecision, SessionApi, WorkspaceConsentApi,
+    WorkspaceDecision,
+};
 use editor::{Decoder, Editor as IdleEditor, Key, TurnInput};
 pub(crate) use readiness::poll_read;
 pub(crate) use region::{output, SEARCHING};
@@ -98,6 +101,7 @@ pub struct Input {
     decoder: Decoder,
     next: TurnInput,
     consent: Option<(WorkspaceConsentApi, bool)>,
+    mcp_consent: Option<McpConsentApi>,
     /// consent_capacity_exhausted suppresses misleading continuation hints after an unrecordable human answer.
     pub(crate) consent_capacity_exhausted: bool,
 }
@@ -112,10 +116,11 @@ pub enum Submission {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PickerMode {
+enum PickerMode<'a> {
     Menu,
     Plan,
     Consent,
+    McpConsent(&'a [String]),
 }
 
 impl Input {
@@ -148,6 +153,7 @@ impl Input {
             decoder: Decoder::default(),
             next: TurnInput::default(),
             consent: None,
+            mcp_consent: None,
             consent_capacity_exhausted: false,
         }
     }
@@ -271,12 +277,91 @@ impl Input {
         }
         Ok(true)
     }
+    /// Registers the picker as the MCP consent owner for this opening, if selected.
+    pub(crate) fn bind_mcp_consent(
+        &mut self,
+        api: &SessionApi,
+        selected: bool,
+    ) -> Result<(), crate::session_api::ApiError> {
+        self.mcp_consent = None;
+        if selected && self.region.is_some() {
+            self.mcp_consent = Some(api.register_mcp_consent()?);
+        }
+        Ok(())
+    }
+
+    fn service_mcp_consent(
+        &mut self,
+        next: &mut TurnInput,
+        cancelled: &AtomicBool,
+    ) -> io::Result<bool> {
+        let Some(guard) = self.mcp_consent.clone() else {
+            return Ok(false);
+        };
+        let Some(request) = guard.get_pending_mcp_call().ok().flatten() else {
+            return Ok(false);
+        };
+        let withdrawn = || {
+            cancelled.load(Ordering::Acquire)
+                || guard
+                    .get_pending_mcp_call()
+                    .ok()
+                    .flatten()
+                    .is_none_or(|pending| pending.approval != request.approval)
+        };
+        next.discard_typeahead();
+        self.discard_input()?;
+        let disclosure = mcp_disclosure(&request.call);
+        let options = ["Allow once", "Deny"].map(|label| Choice {
+            label: label.into(),
+            detail: String::new(),
+            note: String::new(),
+            disabled: false,
+        });
+        let selection = self.choose_region(
+            "MCP consent",
+            &options,
+            1,
+            PickerMode::McpConsent(&disclosure),
+            "deny",
+            Some(&withdrawn),
+        )?;
+        if !withdrawn() {
+            match selection {
+                Selection::NotInteractive => {
+                    output(self.region.as_ref(), 2, "MCP approval could not be displayed in full; enlarge the terminal and try again. No decision was recorded; cancelling this Run.\n");
+                    cancelled.store(true, Ordering::Release);
+                }
+                _ => {
+                    let decision = if matches!(selection, Selection::Chosen(0)) {
+                        McpDecision::AllowOnce
+                    } else {
+                        McpDecision::Deny
+                    };
+                    if let Err(error) =
+                        guard.resolve_mcp_call(&crate::types::new_id(), &request.approval, decision)
+                    {
+                        if !withdrawn() {
+                            output(
+                                self.region.as_ref(),
+                                2,
+                                &format!("MCP consent not applied: {error}; cancelling this Run\n"),
+                            );
+                            cancelled.store(true, Ordering::Release);
+                        }
+                    }
+                }
+            }
+        }
+        self.redraw(&next.editor, &next.prefix)?;
+        Ok(true)
+    }
     fn choose_region(
         &mut self,
         title: &str,
         options: &[Choice],
         current: usize,
-        mode: PickerMode,
+        mode: PickerMode<'_>,
         cancel_label: &str,
         cancelled: Option<&dyn Fn() -> bool>,
     ) -> io::Result<Selection> {
@@ -310,20 +395,54 @@ impl Input {
                 format!("esc {}  {}", sanitize(cancel_label), sanitize(title))
             };
         }
+        let disclosure = if let PickerMode::McpConsent(lines) = mode {
+            // Leave room for the header, choices, frame, status, and a progress row.
+            if width < 24 || crate::render::width(&header) >= width {
+                return Ok(Selection::NotInteractive);
+            }
+            let mut rows = Vec::new();
+            for line in lines {
+                // Disclosure is ASCII. Continuation markers keep quoted data visually
+                // distinct from choices even if it contains something that looks like one.
+                for (index, chunk) in line.as_bytes().chunks(width - 5).enumerate() {
+                    if rows.len() + options.len() + 6 >= height {
+                        return Ok(Selection::NotInteractive);
+                    }
+                    let prefix = if index == 0 { "  " } else { "  | " };
+                    rows.push(format!("{prefix}{}", std::str::from_utf8(chunk).unwrap()));
+                }
+            }
+            rows
+        } else {
+            Vec::new()
+        };
+        let strict = matches!(mode, PickerMode::McpConsent(_));
         let header = truncate(&header, width - 1);
         let region = self.region.as_ref().unwrap().clone();
         let draw = |selected| {
-            let rows: Vec<String> = options
-                .iter()
-                .enumerate()
-                .map(|(index, option)| choice_row(option, index, selected, width, styled(2)))
-                .collect();
+            let mut rows = disclosure.clone();
+            rows.extend(
+                options
+                    .iter()
+                    .enumerate()
+                    .map(|(index, option)| choice_row(option, index, selected, width, styled(2))),
+            );
             region.lock().unwrap().picker(&header, rows, width, height)
         };
+        if strict {
+            if cancelled.is_some_and(|withdrawn| withdrawn()) {
+                return Ok(Selection::Cancelled);
+            }
+            // Flush anything typed during disclosure preparation before painting it.
+            self.discard_input()?;
+        }
         draw(selected)?;
         let result = (|| loop {
             if cancelled.is_some_and(|withdrawn| withdrawn()) {
                 return Ok(Selection::Cancelled);
+            }
+            if strict && self.size()? != (width, height) {
+                return Ok(Selection::NotInteractive);
             }
             let key = if let Some(key) = self.decoder.next() {
                 Some(key)
@@ -349,6 +468,12 @@ impl Input {
             let Some(key) = key else {
                 continue;
             };
+            if strict && self.decoder.in_paste() {
+                continue;
+            }
+            if strict && self.size()? != (width, height) {
+                return Ok(Selection::NotInteractive);
+            }
             match key {
                 Key::Name("up") | Key::Text('k')
                     if mode == PickerMode::Menu || key == Key::Name("up") =>
@@ -382,7 +507,11 @@ impl Input {
                 _ => {}
             }
         })();
-        self.decoder = Decoder::default();
+        if strict {
+            self.discard_input()?;
+        } else {
+            self.decoder = Decoder::default();
+        }
         if cancel_label == "keep planning" {
             region.lock().unwrap().collapse()?;
         } else {
@@ -549,7 +678,7 @@ impl Input {
         title: &str,
         options: &[Choice],
         current: usize,
-        mode: PickerMode,
+        mode: PickerMode<'_>,
         cancel_label: &str,
         cancelled: Option<&dyn Fn() -> bool>,
     ) -> io::Result<Selection> {
@@ -888,6 +1017,7 @@ impl Input {
         };
         if result.is_err() || next.exit {
             self.consent = None;
+            self.mcp_consent = None;
         }
         if result.is_err() {
             cancelled.store(true, Ordering::Release);
@@ -910,7 +1040,9 @@ impl Input {
     ) -> io::Result<()> {
         self.redraw(&next.editor, &next.prefix)?;
         while !stop.load(Ordering::Acquire) && !cancelled.load(Ordering::Acquire) {
-            if self.service_consent(next, cancelled)? {
+            if self.service_mcp_consent(next, cancelled)?
+                || self.service_consent(next, cancelled)?
+            {
                 continue;
             }
             let key = if let Some(key) = self.decoder.next() {
@@ -1575,6 +1707,40 @@ mod reader_failure_tests {
             original.c_lflag & (libc::ICANON | libc::ECHO)
         );
     }
+}
+
+fn mcp_disclosure(call: &McpCallReview) -> [String; 6] {
+    use std::fmt::Write as _;
+    let escaped_json = |value: &serde_json::Value| {
+        let json = value.to_string();
+        let mut escaped = String::new();
+        for ch in json.chars() {
+            if (' '..='~').contains(&ch) {
+                escaped.push(ch);
+            } else {
+                // Use JSON escapes for all non-ASCII, including bidi and zero-width characters.
+                for part in ch.encode_utf16(&mut [0; 2]) {
+                    write!(escaped, "\\u{part:04x}").unwrap();
+                }
+            }
+        }
+        escaped
+    };
+    let auth = match call.auth_mode {
+        McpAuthMode::Anonymous => "anonymous",
+        McpAuthMode::Bearer => "bearer",
+    };
+    [
+        format!(
+            "Server alias: {}",
+            escaped_json(&call.server.as_str().into())
+        ),
+        format!("Endpoint: {}", escaped_json(&call.endpoint.as_str().into())),
+        format!("Tool: {}", escaped_json(&call.tool.as_str().into())),
+        format!("Authentication: {auth}"),
+        format!("Arguments: {}", escaped_json(&call.arguments)),
+        "Warning: this tool may write to an external system.".into(),
+    ]
 }
 
 fn choice_row(

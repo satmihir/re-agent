@@ -22,6 +22,11 @@ impl Decoder {
         self.pending.extend(bytes);
     }
 
+    /// In paste distinguishes bracketed paste from fresh picker keystrokes.
+    pub(super) fn in_paste(&self) -> bool {
+        self.paste
+    }
+
     /// Escape resolves only a lone ESC after the caller's idle timeout.
     pub(super) fn escape(&mut self) -> Option<Key> {
         if self.pending.len() == 1 && self.pending.front() == Some(&27) {
