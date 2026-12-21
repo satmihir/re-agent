@@ -1,6 +1,7 @@
 use crate::session_api::{
-    ApiError, EntryCursor, EventCursor, MessageOptions, PreviewCursor, RunRef, SessionApi,
-    WorkspaceApprovalRef, WorkspaceConsentApi, WorkspaceDecision,
+    ApiError, EntryCursor, EventCursor, McpConsentApi, McpConsentReceipt, MessageOptions,
+    PreviewCursor, RunRef, SessionApi, WorkspaceApprovalRef, WorkspaceConsentApi,
+    WorkspaceDecision,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -86,7 +87,18 @@ pub enum Request {
         approval: WorkspaceApprovalRef,
         decision: WorkspaceDecision,
     },
+    /// Registers the connection as the opening's MCP consent owner.
+    RegisterMcpConsent(McpConsentParams),
+    /// Reads the pending request only on its owning connection.
+    GetPendingMcpCall(McpConsentParams),
+    /// Answers one exact pending request without accepting replacement call data.
+    ResolveMcpCall(McpConsentReceipt),
 }
+
+/// Empty parameters for MCP consent registration and pending-call lookup.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpConsentParams {}
 
 /// Socket_path is where a served Session listens: `socket` in its private folder.
 pub fn socket_path(session_id: &str) -> Result<PathBuf, ApiError> {
@@ -231,9 +243,15 @@ pub fn serve(api: SessionApi, idle: Duration) -> Result<(), String> {
 /// Answer serves one connection, a request and its result per line, until the client leaves.
 /// A consent owner registered on the connection is dropped with it, which withdraws its
 /// pending request.
-fn answer(stream: UnixStream, api: &SessionApi, busy: &AtomicUsize, last: &Mutex<Instant>) {
+pub(crate) fn answer(
+    stream: UnixStream,
+    api: &SessionApi,
+    busy: &AtomicUsize,
+    last: &Mutex<Instant>,
+) {
     let _ = stream.set_nonblocking(false);
     let mut owner = None;
+    let mut mcp_owner = None;
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -246,7 +264,7 @@ fn answer(stream: UnixStream, api: &SessionApi, busy: &AtomicUsize, last: &Mutex
         }
         busy.fetch_add(1, Ordering::AcqRel);
         let reply = match serde_json::from_str::<Request>(&line) {
-            Ok(request) => match dispatch(api, &mut owner, request) {
+            Ok(request) => match dispatch(api, &mut owner, &mut mcp_owner, request) {
                 Ok(value) => json!({"ok": value}),
                 Err(e) => json!({"error": {"code": e.code, "message": e.message}}),
             },
@@ -271,6 +289,7 @@ fn value<T: Serialize>(result: Result<T, ApiError>) -> Result<Value, ApiError> {
 fn dispatch(
     api: &SessionApi,
     owner: &mut Option<WorkspaceConsentApi>,
+    mcp_owner: &mut Option<McpConsentApi>,
     request: Request,
 ) -> Result<Value, ApiError> {
     let owned = |owner: &Option<WorkspaceConsentApi>| {
@@ -280,6 +299,9 @@ fn dispatch(
                 "only the connection that registered as workspace consent owner reads or answers workspace requests",
             )
         })
+    };
+    let mcp_denied = || {
+        api_error("permission_denied", "only the connection that registered as MCP consent owner reads or answers MCP requests")
     };
     match request {
         Request::GetSnapshot => value(api.get_snapshot()),
@@ -342,6 +364,25 @@ fn dispatch(
             approval,
             decision,
         } => value(owned(owner)?.resolve_workspace_access(&request_id, &approval, decision)),
+        Request::RegisterMcpConsent(_) => {
+            *mcp_owner = Some(api.register_mcp_consent()?);
+            Ok(json!({}))
+        }
+        Request::GetPendingMcpCall(_) => value(
+            mcp_owner
+                .as_ref()
+                .ok_or_else(mcp_denied)?
+                .get_pending_mcp_call(),
+        ),
+        Request::ResolveMcpCall(McpConsentReceipt {
+            request_id,
+            approval,
+            decision,
+        }) => value(mcp_owner.as_ref().ok_or_else(mcp_denied)?.resolve_mcp_call(
+            &request_id,
+            &approval,
+            decision,
+        )),
     }
 }
 

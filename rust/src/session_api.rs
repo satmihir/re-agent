@@ -6,6 +6,8 @@ mod consent;
 mod consent_types;
 mod controls;
 mod host_tools;
+mod mcp_consent;
+pub use mcp_consent::McpConsentApi;
 /// Trusted user guidance applied by the conversation owner at settled boundaries.
 pub(crate) mod steering;
 /// Live trusted-local human workspace-consent ownership.
@@ -94,6 +96,9 @@ impl Drop for Owner {
     fn drop(&mut self) {
         crate::agents::stop(&self.session, true);
         crate::agents::retire(&self.session);
+        if let Some(mcp) = &mut self.session.tools.mcp {
+            mcp.clear();
+        }
     }
 }
 
@@ -166,6 +171,7 @@ struct State {
     host_tools: Option<Arc<HostToolHandler>>,
     suggest_reply_host_tool: bool,
     workspace_approval: Option<consent::Pending>,
+    mcp_consent: mcp_consent::Consent,
     replacement: Option<Replacement>,
     commands: Vec<Command>,
     pending: VecDeque<usize>,
@@ -202,6 +208,7 @@ impl Drop for Client {
         let mut state = self.shared.state.lock().unwrap();
         state.closing = true;
         consent::invalidate(&mut state, WorkspaceConsentState::Unavailable);
+        mcp_consent::retire(&mut state);
         for command in &mut state.commands {
             if let Some(message) = command.work.message() {
                 if message.run.state != RunState::Terminal {
@@ -284,6 +291,16 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
         }
     }
     host_tools::check(&options.host_tools, options.tool_free)?;
+    if !options.mcp_servers.is_empty()
+        && (scripted.is_some() || options.read_only || options.tool_free)
+    {
+        return Err(error(
+            "invalid_argument",
+            "MCP discovery needs a live, writable Session with tools",
+        ));
+    }
+    let mcp = crate::mcp::Discovery::open(&options.mcp_servers)
+        .map_err(|e| error("invalid_argument", e))?;
     if options.tool_free && !options.allow_workspaces.is_empty() {
         return Err(error(
             "invalid_argument",
@@ -351,15 +368,37 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
         config["host_tools"] = json!(options.host_tools);
     }
     crate::provider::configure(&mut config).map_err(|e| error("unavailable", e))?;
-    open_resolved(config, None)
+    if mcp.is_some() {
+        config["_mcp_consent"] = json!(true);
+    }
+    open_resolved(config, None, mcp)
 }
 
-/// Resume_session opens saved context under a new instance without restarting pending work.
+/// Resume_session opens saved context under a new instance without restarting work or selecting MCP servers.
 pub fn resume_session(session_id: &str) -> Result<SessionApi, ApiError> {
+    resume_session_with_mcp(session_id, &[])
+}
+
+/// Resume_session_with_mcp explicitly selects named servers for the new opening.
+pub fn resume_session_with_mcp(
+    session_id: &str,
+    mcp_servers: &[String],
+) -> Result<SessionApi, ApiError> {
     crate::checkpoint::directory(session_id).map_err(|e| error("invalid_argument", e))?;
     let lease = Lease::claim(session_id)?;
     let saved = crate::checkpoint::load_api(session_id).map_err(|e| error("unavailable", e))?;
     let mut config = saved["config"].clone();
+    if !mcp_servers.is_empty()
+        && (config["read_only"] == true
+            || config["tool_free"] == true
+            || config["provider"] == "scripted")
+    {
+        return Err(error(
+            "invalid_argument",
+            "MCP discovery needs a live, writable Session with tools",
+        ));
+    }
+    let mcp = crate::mcp::Discovery::open(mcp_servers).map_err(|e| error("invalid_argument", e))?;
     // git_do's mode is not saved; a Session without commands keeps it off.
     if config["no_exec"] != true {
         config["git_do"] = json!("recipe");
@@ -370,6 +409,8 @@ pub fn resume_session(session_id: &str) -> Result<SessionApi, ApiError> {
         session: Session::new(config).map_err(|e| error("unavailable", e))?,
         lease,
     };
+    owner.session.tools.mcp_invocation = mcp.is_some();
+    owner.session.tools.mcp = mcp;
     owner.session.history = saved["history"].as_array().cloned().unwrap_or_default();
     owner.session.state = saved["state"].clone();
     let notice = crate::checkpoint::recover(&mut owner.session)
@@ -382,8 +423,14 @@ pub fn resume_session(session_id: &str) -> Result<SessionApi, ApiError> {
 pub(crate) fn open_resolved(
     mut config: Value,
     region: Option<crate::terminal::RegionHandle>,
+    mcp: Option<crate::mcp::Discovery>,
 ) -> Result<SessionApi, ApiError> {
     let saved = config.as_object_mut().and_then(|c| c.remove("restore"));
+    let consent_capable = config
+        .as_object_mut()
+        .and_then(|c| c.remove("_mcp_consent"))
+        == Some(json!(true));
+    let mcp_invocation = consent_capable && mcp.is_some();
     if config["session_id"].as_str().unwrap_or("").is_empty() {
         config["session_id"] = json!(crate::types::new_id());
     }
@@ -399,6 +446,8 @@ pub(crate) fn open_resolved(
         lease,
     };
     owner.session.region = region;
+    owner.session.tools.mcp_invocation = mcp_invocation;
+    owner.session.tools.mcp = mcp;
     let notice = if let Some(saved) = saved {
         let active = saved["state"]["active"].as_str().unwrap_or("");
         let launch = saved["state"]["launch"].as_str().unwrap_or("");
@@ -453,6 +502,12 @@ fn new_shared(session: &Session, notice: Option<String>) -> Arc<Shared> {
         live_runs: Vec::new(),
         pending_request_ids: Vec::new(),
         pending_workspace_approval: None,
+        mcp_consent_pending: false,
+        mcp_notice: session
+            .tools
+            .mcp
+            .as_ref()
+            .map(crate::mcp::Discovery::notice),
         model: String::new(),
         provider: String::new(),
         reasoning_effort: String::new(),
@@ -493,6 +548,7 @@ fn new_shared(session: &Session, notice: Option<String>) -> Arc<Shared> {
             host_tools: None,
             suggest_reply_host_tool: crate::suggest_reply::host_tool_declared(&session.config),
             workspace_approval: None,
+            mcp_consent: Default::default(),
             replacement: None,
             commands: Vec::new(),
             pending: VecDeque::new(),
@@ -591,6 +647,7 @@ impl State {
             .map(|m| m.run.clone())
             .collect();
         snapshot.pending_workspace_approval = consent::pending_ref(self);
+        snapshot.mcp_consent_pending = mcp_consent::pending(self);
         snapshot.active_control_request_id = self
             .control
             .map(|i| self.commands[i].info.request_id.clone());
@@ -1181,6 +1238,7 @@ impl SessionApi {
         let queued = message.run.state == RunState::Queued;
         state.commands[index].info.cancel_requested = true;
         consent::invalidate_run(&mut state, run);
+        mcp_consent::invalidate_run(&mut state, run);
         if state.snapshot.active_conversation_run.as_ref() == Some(run) {
             state.accepting_steers = false;
         }
@@ -1225,6 +1283,7 @@ impl SessionApi {
         if !state.closing {
             state.closing = true;
             consent::invalidate(&mut state, WorkspaceConsentState::Unavailable);
+            mcp_consent::retire(&mut state);
             state.changed(EventKind::Closing);
             shared.changed.notify_all();
         }
@@ -1753,6 +1812,9 @@ fn replace_owner(
     std::mem::swap(&mut session.state, &mut previous_state);
     std::mem::swap(&mut session.history, &mut previous_history);
     drop(previous_jobs);
+    if let Some(mcp) = &mut session.tools.mcp {
+        mcp.clear();
+    }
     session.tools.forget_seen();
     session.tools.state = json!({});
     session.trace = crate::trace::Trace::disabled();
@@ -1781,6 +1843,7 @@ fn replace_owner(
     state.control = None;
     state.closing = true;
     state.closed = true;
+    mcp_consent::retire(&mut state);
     state.changed(EventKind::ReplacementPublished { session: identity });
     shared.changed.notify_all();
     Some(replacement)
@@ -1954,6 +2017,7 @@ fn own(mut owner: Owner, mut shared: Arc<Shared>) {
         message.wire_result = Some(result.clone());
         message.display = session.state["_display"].clone();
         consent::invalidate_run(&mut state, &run);
+        mcp_consent::invalidate_run(&mut state, &run);
         state.snapshot.active_conversation_run = None;
         state.run_changed(index);
         if result["status"] != "completed" && result["status"] != "refused" {
@@ -1989,6 +2053,7 @@ mod tests {
         std::fs::write(&script, responses.to_string()).unwrap();
         let api = open_resolved(
             json!({"workspace":root.path(),"provider":"scripted","scripted":script,"background_exec":true}),
+            None,
             None,
         )
         .unwrap();
@@ -2043,6 +2108,7 @@ mod tests {
         let api = open_resolved(
             json!({"workspace":root.path(),"provider":"scripted","scripted":script,
                 "_display":true,"checkpoint_enabled":false,"agents":false}),
+            None,
             None,
         )
         .unwrap();
@@ -2404,7 +2470,7 @@ mod tests {
             done
         ]);
         std::fs::write(&script, responses.to_string()).unwrap();
-        let api = open_resolved(json!({"workspace":roots[0].path(),"allow_workspaces":[roots[1].path()],"provider":"scripted","model":"scripted","scripted":script,"no_project_instructions":true,"read_only":false}), None).unwrap();
+        let api = open_resolved(json!({"workspace":roots[0].path(),"allow_workspaces":[roots[1].path()],"provider":"scripted","model":"scripted","scripted":script,"no_project_instructions":true,"read_only":false}), None, None).unwrap();
         let first = api
             .send_message("before", b"before", PlanMode::Keep)
             .unwrap()

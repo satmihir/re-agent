@@ -45,6 +45,46 @@ Context GC is **on by default** for new run/chat sessions. Use
 `--context-gc=false` to disable it. Resume preserves the saved setting, including
 off in older sessions. GC's age/consolidation experiments remain off by default.
 
+## External MCP configuration
+
+`reagent mcp list` validates and lists named servers from `reagent/mcp.json`
+under the user configuration directory: `~/Library/Application Support` on
+macOS, or `$XDG_CONFIG_HOME` (default `~/.config`) on Linux. For example:
+
+```json
+{"servers":{"notes":{"url":"http://localhost:7331/mcp"},"issues":{"url":"https://issues.example.com/mcp","bearer_env":"ISSUES_MCP_TOKEN"}}}
+```
+
+HTTP is allowed only for `localhost`, canonical `127.0.0.0/8` addresses, or
+`[::1]`. LAN and internet servers require HTTPS. An HTTPS entry can include an
+absolute `ca_file` path or a `bearer_env` variable name (not a token value).
+`list` shows each server's endpoint, TLS mode, and auth mode, in alias order.
+A missing file yields an empty list. Listing never connects or loads tokens or
+CA files.
+
+`reagent mcp inspect notes` connects only to the named endpoint over MCP
+2025-11-25 Streamable HTTP and lists its tools. It never invokes them. HTTPS
+verifies the server's certificate name and uses system trust unless a `ca_file`
+is set, in which case only that file's certificates are trusted. Set any
+configured bearer variable before inspecting. Inspection does not follow
+redirects or use proxy settings.
+
+Select servers with repeatable `--mcp NAME` on `chat`, `run`, or `serve`, for
+example `reagent chat --mcp notes --mcp issues`. Interactive chat shows the exact
+endpoint, tool, and arguments before each invocation. The default is **Deny**;
+**Allow once** permits just that call. A served Session needs a registered human
+connection to approve calls. `run` and noninteractive chat only list and
+describe tools. MCP tools are unavailable in plan mode, child agents, and BTW
+questions. `--mcp` cannot be combined with read-only, scripted, or preview
+execution. Repeat the selection when resuming; settings and credentials are
+loaded anew rather than restored from history.
+
+An MCP call can send conversation or workspace data and change external state.
+Review the full arguments before approving. Server results are untrusted and may
+be sent to the model provider or retained in history and traces. If the Run
+reports unknown effects, check the external system before trying again;
+re:agent does not retry or replay the call.
+
 ## In chat
 
 | | |

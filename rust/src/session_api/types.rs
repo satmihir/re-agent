@@ -10,6 +10,8 @@ pub struct SessionOptions {
     pub workspace: PathBuf,
     /// allow_workspaces preapproves other exact roots, existing or prospective, for this opening only.
     pub allow_workspaces: Vec<PathBuf>,
+    /// mcp_servers selects named MCP endpoints for discovery in this opening only.
+    pub mcp_servers: Vec<String>,
     /// model overrides the provider's default model when present.
     pub model: Option<String>,
     /// reasoning_effort overrides the catalog default when present.
@@ -52,6 +54,7 @@ impl Default for SessionOptions {
         Self {
             workspace: PathBuf::from("."),
             allow_workspaces: Vec::new(),
+            mcp_servers: Vec::new(),
             model: None,
             reasoning_effort: None,
             scripted: None,
@@ -643,6 +646,12 @@ pub struct SessionSnapshot {
     pub pending_request_ids: Vec<String>,
     /// pending_workspace_approval exposes one exact request reference without its sensitive path.
     pub pending_workspace_approval: Option<WorkspaceApprovalRef>,
+    /// Whether the MCP human owner has an unanswered request; never includes its payload.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp_consent_pending: bool,
+    /// mcp_notice discloses selected destinations and data sharing before inference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_notice: Option<String>,
     /// model is the last published effective model label.
     pub model: String,
     /// provider is the last published provider label.

@@ -4,12 +4,15 @@ use std::io::{self, Read, Write};
 
 mod startup;
 
-const TOP: &str = "re:agent: a small, readable agent harness\n\nusage:\n  reagent [chat flags]             start chat on a terminal\n  reagent --continue               resume this workspace's latest session\n  reagent --resume [ID]            choose a saved session, or resume by ID\n  reagent run  [flags] \"prompt\"    one task, then exit\n  reagent chat [flags]             a conversation, one turn per line\n  reagent serve [flags]            serve a Session's API on a Unix socket\n  reagent help [run|chat|serve|friction-export]  this text, or a command's flags\n  reagent friction-export [flags] export local friction reports to S3\n  reagent version                  the build's version\n  reagent login                    sign in with ChatGPT\n  reagent logout                   disconnect ChatGPT\n  reagent auth status              account, plan usage, expiry and models\n\nexamples:\n  reagent chat --workspace ./repo\n  reagent run --workspace ./repo \"Set the default timeout to 30s.\"\n  reagent run --workspace . --show-context \"Where is the budget?\" | jq .\n\nenvironment:\n  OPENAI_API_KEY, ANTHROPIC_API_KEY   credentials, read only for a live run\n  ANTHROPIC_AUTH_TOKEN                Anthropic credential sent as a bearer token,\n                                      for gateways; set it or ANTHROPIC_API_KEY, not both\n  GEMINI_API_KEY                     Gemini Interactions API credential\n  REAGENT_<VARIABLE>_COMMAND          shell command printing that credential instead, for\n                                      short-lived tokens; rerun once after a 401 (for example\n                                      REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND); not with the variable\n  REAGENT_KEY_COMMAND_TIMEOUT         credential command timeout in whole seconds, 1–3600 (default 30)\n  API_PROXY_URL, API_PROXY_PROVIDER   send that provider's requests to this full URL\n                                      instead, with no key; openai or anthropic\n  TYPESAFE_API_KEY                    router key for --auto or --git-do jev\n  REAGENT_MODEL                       default model\n  REAGENT_OPENAI_AUTH                 auto, key or chatgpt (--openai-auth overrides)\n  REAGENT_OPENAI_BASE_URL             inference API base URL (default https://api.openai.com/v1)\n  REAGENT_OPENAI_AUTH_ISSUER          OAuth issuer (default https://auth.openai.com)\n  REAGENT_ANTHROPIC_BASE_URL          Messages API base URL (default https://api.anthropic.com/v1)\n  REAGENT_OPENAI_MODEL_PREFIX,        put before catalog model ids sent to that base URL,\n  REAGENT_ANTHROPIC_MODEL_PREFIX      for gateways that rename models (e.g. openai/)\n  REAGENT_GEMINI_BASE_URL            Interactions API base URL (default https://generativelanguage.googleapis.com/v1beta)\n  REAGENT_JEV_BASE_URL                Jev API base URL (default https://api.typesafe.ai/v1)\n  REAGENT_RESPONSE_HEADER_TIMEOUT     header timeout in whole seconds, 1–3600 (default 600)\n  REAGENT_RESPONSE_IDLE_TIMEOUT       body-idle timeout in whole seconds, 1–3600 (default 300)\n  REAGENT_WORKSPACE_GIT_TIMEOUT       workspace-snapshot Git probe timeout in whole seconds, 1–3600 (default 2)\n  REAGENT_CONTEXT_WINDOW_TOKENS       positive testing window cap; saved across resume\n  REAGENT_CONTEXT_GC_AGE_STEPS        GC experiment: 0 disables, integer > 3 enables\n  REAGENT_CONTEXT_GC_CONSOLIDATE      GC experiment: true, false, 1 or 0; default false\n                                      experiments are exclusive and require --context-gc\n                                      empty is unset; validated on resume, saved settings win\n  NO_COLOR                            turn off styling\n";
+const TOP: &str = "re:agent: a small, readable agent harness\n\nusage:\n  reagent [chat flags]             start chat on a terminal\n  reagent --continue               resume this workspace's latest session\n  reagent --resume [ID]            choose a saved session, or resume by ID\n  reagent run  [flags] \"prompt\"    one task, then exit\n  reagent chat [flags]             a conversation, one turn per line\n  reagent serve [flags]            serve a Session's API on a Unix socket\n  reagent help [run|chat|serve|mcp|friction-export]  this text, or a command's flags\n  reagent mcp list                list locally configured MCP servers (no connection)\n  reagent mcp inspect NAME        connect and list a server's tools without invoking them\n  reagent friction-export [flags] export local friction reports to S3\n  reagent version                  the build's version\n  reagent login                    sign in with ChatGPT\n  reagent logout                   disconnect ChatGPT\n  reagent auth status              account, plan usage, expiry and models\n\nexamples:\n  reagent chat --workspace ./repo\n  reagent run --workspace ./repo \"Set the default timeout to 30s.\"\n  reagent run --workspace . --show-context \"Where is the budget?\" | jq .\n\nenvironment:\n  OPENAI_API_KEY, ANTHROPIC_API_KEY   credentials, read only for a live run\n  ANTHROPIC_AUTH_TOKEN                Anthropic credential sent as a bearer token,\n                                      for gateways; set it or ANTHROPIC_API_KEY, not both\n  GEMINI_API_KEY                     Gemini Interactions API credential\n  REAGENT_<VARIABLE>_COMMAND          shell command printing that credential instead, for\n                                      short-lived tokens; rerun once after a 401 (for example\n                                      REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND); not with the variable\n  REAGENT_KEY_COMMAND_TIMEOUT         credential command timeout in whole seconds, 1–3600 (default 30)\n  API_PROXY_URL, API_PROXY_PROVIDER   send that provider's requests to this full URL\n                                      instead, with no key; openai or anthropic\n  TYPESAFE_API_KEY                    router key for --auto or --git-do jev\n  REAGENT_MODEL                       default model\n  REAGENT_OPENAI_AUTH                 auto, key or chatgpt (--openai-auth overrides)\n  REAGENT_OPENAI_BASE_URL             inference API base URL (default https://api.openai.com/v1)\n  REAGENT_OPENAI_AUTH_ISSUER          OAuth issuer (default https://auth.openai.com)\n  REAGENT_ANTHROPIC_BASE_URL          Messages API base URL (default https://api.anthropic.com/v1)\n  REAGENT_OPENAI_MODEL_PREFIX,        put before catalog model ids sent to that base URL,\n  REAGENT_ANTHROPIC_MODEL_PREFIX      for gateways that rename models (e.g. openai/)\n  REAGENT_GEMINI_BASE_URL            Interactions API base URL (default https://generativelanguage.googleapis.com/v1beta)\n  REAGENT_JEV_BASE_URL                Jev API base URL (default https://api.typesafe.ai/v1)\n  REAGENT_RESPONSE_HEADER_TIMEOUT     header timeout in whole seconds, 1–3600 (default 600)\n  REAGENT_RESPONSE_IDLE_TIMEOUT       body-idle timeout in whole seconds, 1–3600 (default 300)\n  REAGENT_WORKSPACE_GIT_TIMEOUT       workspace-snapshot Git probe timeout in whole seconds, 1–3600 (default 2)\n  REAGENT_CONTEXT_WINDOW_TOKENS       positive testing window cap; saved across resume\n  REAGENT_CONTEXT_GC_AGE_STEPS        GC experiment: 0 disables, integer > 3 enables\n  REAGENT_CONTEXT_GC_CONSOLIDATE      GC experiment: true, false, 1 or 0; default false\n                                      experiments are exclusive and require --context-gc\n                                      empty is unset; validated on resume, saved settings win\n  NO_COLOR                            turn off styling\n";
+
+const MCP_HELP: &str = "usage:\n  reagent mcp list           list local configuration without connecting\n  reagent mcp inspect NAME   connect and list tools without invoking them\n";
 
 fn flags() -> Vec<(&'static str, &'static str, &'static str, Value)> {
     vec![
         ("workspace", "DIR", "initial directory the tools may see", json!(".")),
         ("allow-workspace", "PATH", "preapprove an exact absolute workspace or prospective destination; repeatable", json!("")),
+        ("mcp", "NAME", "enable discovery on a configured MCP server; repeatable", json!([])),
         ("provider", "NAME", "openai, anthropic or gemini; inferred from the model name when omitted", json!("")),
         ("openai-auth", "MODE", "auto, key or chatgpt; defaults to REAGENT_OPENAI_AUTH, then auto", json!("")),
         ("model", "NAME", "model to request; defaults to REAGENT_MODEL, then the provider's default", json!("")),
@@ -101,7 +104,7 @@ fn help(command: &str) -> String {
                 "report-friction",
             ],
         ),
-        ("Tools", vec!["git-do"]),
+        ("Tools", vec!["git-do", "mcp"]),
     ];
     if command == "chat" {
         groups.push(("Resume", vec!["continue", "resume"]));
@@ -278,7 +281,11 @@ fn parse(args: &[String]) -> Result<(Value, BTreeSet<String>, Vec<String>, bool)
                 .unwrap()
                 .push(value.clone());
         }
-        cfg[name.replace('-', "_")] = value;
+        if name == "mcp" {
+            cfg["mcp"].as_array_mut().unwrap().push(value);
+        } else {
+            cfg[name.replace('-', "_")] = value;
+        }
         used.insert(name.into());
         i += 1;
     }
@@ -352,6 +359,10 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
                 print!("{TOP}");
                 return 0;
             }
+            if args.len() == 2 && args[1] == "mcp" {
+                print!("{MCP_HELP}");
+                return 0;
+            }
             if args.len() == 2 && args[1] == "friction-export" {
                 print!("{}", crate::friction_export::HELP);
                 return 0;
@@ -362,7 +373,7 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
             }
             return usage(
                 "help",
-                "help takes an optional command: run, chat, serve or friction-export",
+                "help takes an optional command: run, chat, serve, mcp or friction-export",
             );
         }
         "version" | "--version" => {
@@ -372,6 +383,29 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
                 std::env::consts::ARCH
             );
             return 0;
+        }
+        "mcp" => {
+            let result = match &args[1..] {
+                [arg] if matches!(arg.as_str(), "--help" | "-h") => {
+                    print!("{MCP_HELP}");
+                    return 0;
+                }
+                [arg] if arg == "list" => crate::mcp::list(),
+                [arg, alias] if arg == "inspect" => crate::mcp::inspect(alias),
+                _ => {
+                    return usage(
+                        "mcp",
+                        "expected reagent mcp list or reagent mcp inspect NAME",
+                    )
+                }
+            };
+            return match result {
+                Ok(output) => {
+                    print!("{output}");
+                    0
+                }
+                Err(e) => startup(&e),
+            };
         }
         "friction-export" => return crate::friction_export::command(&args[1..]),
         "run" | "chat" | "serve" => {}
@@ -476,6 +510,7 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
                         | "openai-auth"
                         | "idle-exit"
                         | "allow-workspace"
+                        | "mcp"
                 ) && !(continuing && name.as_str() == "workspace")
             })
             .last()
@@ -492,6 +527,11 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
                 Err(error) => return startup(&error),
             }
         }
+    }
+    let mcp_servers: Vec<String> =
+        serde_json::from_value(cfg.as_object_mut().unwrap().remove("mcp").unwrap()).unwrap();
+    if !mcp_servers.is_empty() && (scripted || preview || yes(&cfg, "read_only")) {
+        return usage(command, "--mcp needs a live, writable Session; it cannot be used with --scripted, --show-context, or --read-only");
     }
     if let Err(e) = crate::provider::validate_environment() {
         return startup(&e);
@@ -593,6 +633,15 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
             cfg["reasoning_effort"] = json!("medium")
         }
     }
+    if !mcp_servers.is_empty()
+        && (cfg["read_only"] == true || cfg["tool_free"] == true || cfg["provider"] == "scripted")
+    {
+        return usage(command, "--mcp needs a live, writable Session with tools");
+    }
+    let mcp = match crate::mcp::Discovery::open(&mcp_servers) {
+        Ok(mcp) => mcp,
+        Err(e) => return startup(&e),
+    };
     if let Err(e) = crate::provider::configure(&mut cfg) {
         if e.starts_with("unknown provider")
             || e.starts_with("unknown model")
@@ -644,11 +693,17 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
     cfg["_display"] = json!(command != "serve");
     if command == "serve" {
         cfg["checkpoint_enabled"] = json!(true);
+        if mcp.is_some() {
+            cfg["_mcp_consent"] = json!(true);
+        }
     }
     if command == "chat" {
-        return crate::chat::run(cfg);
+        return crate::chat::run_with_mcp(cfg, mcp);
     }
-    let api = match crate::session_api::open_resolved(cfg.clone(), None) {
+    if let Some(mcp) = &mcp {
+        eprintln!("{}", mcp.notice());
+    }
+    let api = match crate::session_api::open_resolved(cfg.clone(), None, mcp) {
         Ok(api) => api,
         Err(error) => return startup(&error.to_string()),
     };

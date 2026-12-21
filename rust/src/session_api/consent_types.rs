@@ -58,3 +58,76 @@ pub enum WorkspaceConsentState {
     /// Unavailable means its human owner or opening became unavailable.
     Unavailable,
 }
+
+/// Identifies one MCP approval in an exact Run and opening.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpApprovalRef {
+    /// Opaque one-use approval identifier.
+    pub approval_id: String,
+    /// Run and opening that own this request.
+    pub run: RunRef,
+    /// Display deadline in Unix milliseconds; enforcement uses a monotonic clock.
+    pub deadline_at_ms: u64,
+}
+
+/// Describes authentication without including credentials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpAuthMode {
+    /// No credential is sent.
+    Anonymous,
+    /// A configured bearer credential is used.
+    Bearer,
+}
+
+/// Contains the exact ToolCall and destination shown only to the human owner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct McpConsentRequest {
+    /// Identifies the pending approval.
+    pub approval: McpApprovalRef,
+    /// The exact call the human is being asked to approve.
+    #[serde(flatten)]
+    pub call: McpCallReview,
+}
+
+/// The reviewable portion of a validated ToolCall, without transport credentials.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct McpCallReview {
+    /// Binds approval to the actual ToolCall in the Run.
+    pub call_id: String,
+    /// Configured server alias.
+    pub server: String,
+    /// Validated endpoint for this opening.
+    pub endpoint: String,
+    /// Credential mode, never the credential itself.
+    pub auth_mode: McpAuthMode,
+    /// Exact remote tool name.
+    pub tool: String,
+    /// Catalog revision that supplied the tool.
+    pub revision: String,
+    /// The complete validated arguments object.
+    pub arguments: serde_json::Value,
+}
+
+/// Records a human answer, not proof of remote execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpDecision {
+    /// Permit one claim after revalidation.
+    AllowOnce,
+    /// Refuse this request.
+    Deny,
+}
+
+/// A bounded, idempotent receipt for a decision from one human owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpConsentReceipt {
+    /// Caller-chosen identifier for retrying the same resolution.
+    pub request_id: String,
+    /// Exact approval reference answered by the owner.
+    pub approval: McpApprovalRef,
+    /// Answer recorded by the opening.
+    pub decision: McpDecision,
+}

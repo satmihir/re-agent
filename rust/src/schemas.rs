@@ -22,6 +22,9 @@ const RAW_SCHEMAS: &[(&str, &str)] = &[
     ("git_inspect", include_str!("schemas/git_inspect.json")),
     ("git_do", include_str!("schemas/git_do_recipe.json")),
     ("git_do", include_str!("schemas/git_do_jev.json")),
+    ("mcp_list", include_str!("schemas/mcp_list.json")),
+    ("mcp_describe", include_str!("schemas/mcp_describe.json")),
+    ("mcp_call", include_str!("schemas/mcp_call.json")),
     ("recall", include_str!("schemas/recall.json")),
     (
         "report_friction",
