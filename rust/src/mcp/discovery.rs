@@ -4,6 +4,7 @@ use crate::tools::{fail, outcome};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::{poll_fn, Future};
@@ -20,6 +21,8 @@ const PREVIEW_FIELD_BYTES: usize = 256;
 const PAGE_SIZE: usize = 25;
 const SUMMARY_BYTES: usize = 512;
 const CATALOG_TTL: Duration = Duration::from_secs(5 * 60);
+// Longer than the two-minute consent wait: a catalog admitted before review is current at the claim.
+const REVIEW_MARGIN: Duration = Duration::from_secs(150);
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 
 /// The opening's selected endpoints, with private and nonserializable live state.
@@ -34,13 +37,14 @@ struct Selected {
     connection: protocol::Connection,
     catalog: Option<Catalog>,
     read_only_tools: Vec<String>,
+    /// Binds revisions to this opening; absent until a tool is described.
+    revision_key: Option<Uuid>,
 }
 
 struct Catalog {
     tools: protocol::Tools,
     expires: Instant,
     cursors: BTreeMap<usize, Uuid>,
-    revisions: BTreeMap<String, Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +142,7 @@ impl Discovery {
                     connection: protocol::Connection::default(),
                     catalog: None,
                     read_only_tools: server.read_only_tools,
+                    revision_key: None,
                 },
             );
         }
@@ -172,6 +177,7 @@ impl Discovery {
             .values_mut()
             .filter_map(|server| {
                 server.catalog = None;
+                server.revision_key = None;
                 server
                     .connection
                     .retire()
@@ -263,7 +269,7 @@ impl Discovery {
                 "select this MCP server at Session open to use its tools",
             );
         };
-        if let Err(error) = server.check_revision(&args.tool, &args.revision) {
+        if let Err(error) = server.admit(&args.server, &args.tool, &args.revision, cancelled) {
             return fail(error.code, &error.message);
         }
         let review = McpCallReview {
@@ -283,8 +289,9 @@ impl Discovery {
         // Only the operator's exact registration can waive review, never server annotations.
         let registered = server.read_only_tools.contains(&review.tool);
         let approved = observer.request_mcp_consent(review, registered, |candidate| {
+            let call = &candidate.call;
             revision_error = server
-                .check_revision(&candidate.call.tool, &candidate.call.revision)
+                .check_revision(&call.server, &call.tool, &call.revision)
                 .err();
             revision_error.is_none()
         });
@@ -307,7 +314,7 @@ impl Discovery {
                 )
             }
         };
-        if let Err(error) = server.check_revision(&call.tool, &call.revision) {
+        if let Err(error) = server.check_revision(&call.server, &call.tool, &call.revision) {
             return fail(error.code, &error.message);
         }
         server.invoke(
@@ -338,32 +345,17 @@ impl Selected {
             return Err(cancelled_error());
         }
         if self.catalog.is_none() && cursor.is_none() {
-            let tools = super::with_runtime(|runtime| {
-                runtime.block_on(cancellable(
-                    protocol::discover(&self.http, &mut self.connection),
-                    cancelled,
-                    "MCP discovery was cancelled",
-                ))
-            })??;
-            if cancelled.load(Ordering::Relaxed) {
-                return Err(cancelled_error());
-            }
-            self.catalog = Some(Catalog {
-                tools,
-                expires: Instant::now() + CATALOG_TTL,
-                cursors: BTreeMap::new(),
-                revisions: BTreeMap::new(),
-            });
+            self.refresh(cancelled)?;
+        }
+        if let Some(tool) = tool {
+            let key = *self.revision_key.get_or_insert_with(Uuid::new_v4);
+            return self.describe(alias, tool, key);
         }
         let secrets = Secrets {
             token: self.http.token(),
             session_id: self.connection.session_id(),
         };
         let catalog = self.catalog.as_mut().ok_or_else(stale_cursor)?;
-        if let Some(tool) = tool {
-            let registered = self.read_only_tools.iter().any(|name| name == tool);
-            return catalog.describe(alias, tool, secrets, registered);
-        }
         let offset = match cursor {
             Some(cursor) => {
                 let id = Uuid::parse_str(cursor).map_err(|_| stale_cursor())?;
@@ -381,34 +373,67 @@ impl Selected {
         Ok(catalog.list(alias, offset, secrets))
     }
 
-    fn check_revision(&self, tool: &str, revision: &str) -> Result<(), Error> {
-        let stale = || {
-            Error::new(
-                "mcp_stale",
-                "MCP tool revision is stale; describe the tool again",
-            )
-        };
-        let catalog = self
-            .catalog
-            .as_ref()
-            .filter(|c| Instant::now() < c.expires)
-            .ok_or_else(stale)?;
+    /// Fetches a complete catalog, replacing the previous generation only on success.
+    fn refresh(&mut self, cancelled: &AtomicBool) -> Result<(), Error> {
+        let tools = super::with_runtime(|runtime| {
+            runtime.block_on(cancellable(
+                protocol::discover(&self.http, &mut self.connection),
+                cancelled,
+                "MCP discovery was cancelled",
+            ))
+        })??;
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(cancelled_error());
+        }
+        self.catalog = Some(Catalog {
+            tools,
+            expires: Instant::now() + CATALOG_TTL,
+            cursors: BTreeMap::new(),
+        });
+        Ok(())
+    }
+
+    fn describe(&self, alias: &str, tool: &str, key: Uuid) -> Result<(Value, bool), Error> {
         let secrets = Secrets {
             token: self.http.token(),
             session_id: self.connection.session_id(),
         };
-        if !catalog.tools.contains_key(tool) || secrets.matches(tool) {
-            return Err(Error::new(
-                "mcp_tool_not_found",
-                "tool is not available in this MCP catalog; list the server's tools",
-            ));
+        let registered = self.read_only_tools.iter().any(|name| name == tool);
+        self.catalog
+            .as_ref()
+            .filter(|c| Instant::now() < c.expires)
+            .ok_or_else(stale_revision)?
+            .describe(alias, tool, secrets, registered, key)
+    }
+
+    /// Checks a revision against a catalog that stays current through review.
+    fn admit(
+        &mut self,
+        alias: &str,
+        tool: &str,
+        revision: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<(), Error> {
+        // Without a description in this opening there is no revision to honor, so do not connect.
+        if self.revision_key.is_none() {
+            return Err(stale_revision());
         }
-        if !catalog
-            .revisions
-            .get(tool)
-            .is_some_and(|id| id.to_string() == revision)
+        if self
+            .catalog
+            .as_ref()
+            .is_none_or(|c| Instant::now() + REVIEW_MARGIN >= c.expires)
         {
-            return Err(stale());
+            self.refresh(cancelled)?;
+        }
+        self.check_revision(alias, tool, revision)
+    }
+
+    /// A revision holds while the tool the model was shown is unchanged in the current catalog.
+    fn check_revision(&self, alias: &str, tool: &str, revision: &str) -> Result<(), Error> {
+        let key = self.revision_key.ok_or_else(stale_revision)?;
+        let (current, _) = self.describe(alias, tool, key)?;
+        if current["revision"] != revision {
+            return Err(stale_revision());
         }
         Ok(())
     }
@@ -532,11 +557,12 @@ impl Catalog {
     }
 
     fn describe(
-        &mut self,
+        &self,
         alias: &str,
         name: &str,
         secrets: Secrets<'_>,
         registered: bool,
+        key: Uuid,
     ) -> Result<(Value, bool), Error> {
         let tool = self
             .tools
@@ -548,11 +574,6 @@ impl Catalog {
                     "tool is not available in this MCP catalog; list the server's tools",
                 )
             })?;
-        let revision = self
-            .revisions
-            .get(name)
-            .copied()
-            .unwrap_or_else(Uuid::new_v4);
         let description = secrets.redact(&tool.description);
         let mut truncated = description != tool.description;
         let mut schema = tool.schema.clone();
@@ -562,7 +583,13 @@ impl Catalog {
             );
         }
         let mut data = json!({"server": alias, "tool": name, "description": description,
-            "input_schema": schema, "revision": revision.to_string()});
+            "input_schema": schema});
+        // Hash exactly what the model is shown, so a refreshed but unchanged tool keeps its revision.
+        let digest = Sha256::new()
+            .chain_update(key.as_bytes())
+            .chain_update(serde_json::to_vec(&data).expect("JSON values are serializable"))
+            .finalize();
+        data["revision"] = json!(format!("{digest:x}")[..32]);
         if registered {
             data["preapproved_read_only"] = json!(true);
         }
@@ -572,9 +599,15 @@ impl Catalog {
                 "MCP tool description and input schema exceed 32 KiB",
             ));
         }
-        self.revisions.insert(name.to_owned(), revision);
         Ok((data, truncated))
     }
+}
+
+fn stale_revision() -> Error {
+    Error::new(
+        "mcp_stale",
+        "MCP tool revision is stale; describe the tool again",
+    )
 }
 
 fn stale_cursor() -> Error {
@@ -873,6 +906,7 @@ mod tests {
                         connection: protocol::Connection::default(),
                         catalog: None,
                         read_only_tools: Vec::new(),
+                        revision_key: None,
                     },
                 )]),
             },
@@ -1122,7 +1156,6 @@ mod tests {
                 tools,
                 expires: Instant::now() + CATALOG_TTL,
                 cursors: BTreeMap::new(),
-                revisions: BTreeMap::new(),
             });
         }
         let first = list(&mut a);
@@ -1147,12 +1180,7 @@ mod tests {
             json!({"server":"local","tool":"tool_00"}),
         );
         assert_eq!(desc["code"], "mcp_limit");
-        assert!(a.servers["local"]
-            .catalog
-            .as_ref()
-            .unwrap()
-            .revisions
-            .is_empty());
+        assert!(desc["data"].is_null());
         for listener in [listener, other_listener] {
             assert_eq!(
                 listener.accept().unwrap_err().kind(),
@@ -1285,7 +1313,8 @@ mod tests {
                 json!({"server":"local", "tool":"lookup"}),
             );
             let revision = desc["data"]["revision"].as_str().unwrap().to_owned();
-            assert_ne!(last_revision, revision);
+            // The unchanged tool keeps its revision in the next catalog generation.
+            assert!(attempt == 0 || last_revision == revision);
             last_revision = revision.clone();
             let server = discovery.servers.get_mut("local").unwrap();
             let result = server.invoke(
@@ -1319,11 +1348,73 @@ mod tests {
                 assert!(server.connection.session_id().is_none());
             }
             assert_eq!(
-                server.check_revision("lookup", &revision).unwrap_err().code,
+                server
+                    .check_revision("local", "lookup", &revision)
+                    .unwrap_err()
+                    .code,
                 "mcp_stale"
             );
         }
         let listener = worker.join().unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn a_call_refreshes_an_aging_catalog_and_only_unchanged_tools_keep_their_revision() {
+        let (mut discovery, listener) = fixture();
+        let cancelled = AtomicBool::new(false);
+        let server = discovery.servers.get_mut("local").unwrap();
+        let undescribed = server.admit("local", "kept", "guess", &cancelled);
+        assert_eq!(undescribed.unwrap_err().code, "mcp_stale");
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        let worker = thread::spawn(move || {
+            negotiate(&listener, "session");
+            for schema in [json!({}), json!({"type":"object"})] {
+                let (socket, _, page) = request(&listener);
+                assert_eq!(page["method"], "tools/list");
+                rpc(
+                    socket,
+                    &page,
+                    "",
+                    json!({"tools":[{"name":"kept","inputSchema":{}},
+                        {"name":"changed","inputSchema":schema}]}),
+                );
+            }
+            let (socket, headers, _) = request(&listener);
+            assert!(headers.starts_with("DELETE /mcp HTTP/1.1\r\n"));
+            reply(socket, "405 Method Not Allowed", "", "");
+            listener
+        });
+        let revision = |discovery: &mut Discovery, tool: &str| {
+            let described = call(
+                discovery,
+                "mcp_describe",
+                json!({"server":"local","tool":tool}),
+            );
+            described["data"]["revision"].as_str().unwrap().to_owned()
+        };
+        let kept = revision(&mut discovery, "kept");
+        let changed = revision(&mut discovery, "changed");
+        assert_ne!(kept, changed);
+        let server = discovery.servers.get_mut("local").unwrap();
+        server.admit("local", "kept", &kept, &cancelled).unwrap();
+        server.catalog.as_mut().unwrap().expires = Instant::now() + REVIEW_MARGIN;
+        server.admit("local", "kept", &kept, &cancelled).unwrap();
+        let stale = server.admit("local", "changed", &changed, &cancelled);
+        assert_eq!(stale.unwrap_err().code, "mcp_stale");
+        assert_eq!(revision(&mut discovery, "kept"), kept);
+        assert_ne!(revision(&mut discovery, "changed"), changed);
+        discovery.clear();
+        let listener = worker.join().unwrap();
+        let server = discovery.servers.get_mut("local").unwrap();
+        let retired = server.admit("local", "kept", &kept, &cancelled);
+        assert_eq!(retired.unwrap_err().code, "mcp_stale");
         assert_eq!(
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
@@ -1459,13 +1550,14 @@ mod tests {
             )]),
             expires: Instant::now() + CATALOG_TTL,
             cursors: BTreeMap::new(),
-            revisions: BTreeMap::new(),
         };
         let secrets = Secrets {
             token: Some("redacted"),
             session_id: Some("private-id"),
         };
-        let (data, truncated) = catalog.describe("local", "lookup", secrets, false).unwrap();
+        let (data, truncated) = catalog
+            .describe("local", "lookup", secrets, false, Uuid::nil())
+            .unwrap();
         assert!(truncated);
         assert_eq!(data["description"], "… plus …");
         assert_eq!(data["input_schema"], json!({"examples":["…", "…"]}));

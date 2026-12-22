@@ -74,7 +74,9 @@ example `reagent chat --mcp notes --mcp issues`. Interactive chat shows the exac
 endpoint, tool, and arguments before each invocation that needs review. The default is **Deny**;
 **Allow once** permits just that call. A served Session needs a registered human
 connection to approve calls. `run` and noninteractive chat only list and
-describe tools. MCP tools are unavailable in plan mode, child agents, and BTW
+describe tools. A described tool can be called again later in the same Session
+without describing it again, unless the server has changed its description or
+input schema. MCP tools are unavailable in plan mode, child agents, and BTW
 questions. `--mcp` cannot be combined with read-only, scripted, or preview
 execution. Repeat the selection when resuming; settings and credentials are
 loaded anew rather than restored from history.

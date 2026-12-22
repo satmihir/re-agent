@@ -1074,6 +1074,74 @@ fn registered_reads_repeat_without_review_only_on_the_selected_server() {
 }
 
 #[test]
+fn a_revision_survives_a_catalog_change_only_while_its_tool_is_unchanged() {
+    const TEST: &str = "a_revision_survives_a_catalog_change_only_while_its_tool_is_unchanged";
+    if let Some(home) = env::var_os(CHILD_HOME).map(PathBuf::from) {
+        let path = config(&home);
+        let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        doc["servers"]["alpha"]["read_only_tools"] = json!(["lookup"]);
+        fs::write(path, doc.to_string()).unwrap();
+        let api = open(&home, OPENAI, &["alpha"]);
+        let _owner = api.register_mcp_consent().unwrap();
+        run(&api, "reads", PlanMode::Keep);
+        api.close().unwrap();
+        return;
+    }
+    let mut wire = Wire::start(TEST);
+    let (stream, _) = wire.post("/v1/responses");
+    let target = json!({"server":"alpha","tool":"lookup"});
+    let catalog = |schema: &Value| json!({"tools":[{"name":"lookup","inputSchema":schema}]});
+    let original = json!({"type":"object"});
+    openai(
+        stream,
+        json!([call("describe", "mcp_describe", target.clone())]),
+    );
+    wire.catalog("alpha", &[catalog(&original)]);
+    let (mut stream, described) = wire.post("/v1/responses");
+    let mut args = target.clone();
+    args["revision"] = result(&described, "describe", "ok")["data"]["revision"].clone();
+    args["arguments_json"] = json!("{}");
+    let changed = json!({"type":"object","required":["key"]});
+    for (id, schema, code) in [
+        ("unchanged", &original, "ok"),
+        ("changed", &changed, "mcp_stale"),
+    ] {
+        let announcing = format!("{id}-announces");
+        openai(stream, json!([call(&announcing, "mcp_call", args.clone())]));
+        let (remote, request) = wire.post("/mcp-alpha");
+        assert_eq!(request["method"], "tools/call");
+        let answer = rpc_body(&request, json!({"content":[]}));
+        http(remote, "200 OK", "text/event-stream", &format!(
+            "data: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}}\n\ndata: {answer}\n\n"
+        ));
+        let (next, response) = wire.post("/v1/responses");
+        assert_eq!(call_outcome(&response, &announcing)["code"], "ok");
+        // The next call checks the same revision against a new catalog, with no description between.
+        openai(next, json!([call(id, "mcp_call", args.clone())]));
+        let (list, request) = wire.post("/mcp-alpha");
+        assert_eq!(request["method"], "tools/list");
+        rpc(list, &request, catalog(schema));
+        if code == "ok" {
+            let (remote, request) = wire.post("/mcp-alpha");
+            assert_eq!(request["method"], "tools/call");
+            rpc(remote, &request, json!({"content":[]}));
+        }
+        let (next, response) = wire.post("/v1/responses");
+        assert_eq!(call_outcome(&response, id)["code"], code);
+        stream = next;
+    }
+    openai(
+        stream,
+        json!([call("describe-again", "mcp_describe", target)]),
+    );
+    let (stream, described) = wire.post("/v1/responses");
+    let fresh = result(&described, "describe-again", "ok")["data"]["revision"].clone();
+    assert_ne!(fresh, args["revision"]);
+    done(stream);
+    wire.finish();
+}
+
+#[test]
 fn approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in() {
     const TEST: &str = "approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in";
     if let Some(home) = env::var_os(CHILD_HOME).map(PathBuf::from) {
