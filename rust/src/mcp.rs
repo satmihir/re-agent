@@ -85,6 +85,8 @@ struct Server {
     bearer_env: Option<String>,
     #[serde(default)]
     read_only_tools: Vec<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    description: Option<String>,
 }
 
 fn present_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -215,6 +217,11 @@ impl Server {
                 return Err("read_only_tools requires unique, exact MCP tool names");
             }
         }
+        if self.description.as_ref().is_some_and(|text| {
+            text.trim().is_empty() || text.len() > 200 || text.chars().any(char::is_control)
+        }) {
+            return Err("description must be one nonblank line of at most 200 bytes");
+        }
         let https = url.scheme() == "https";
         let tls = match &self.ca_file {
             Some(_) if !https => return Err("ca_file requires HTTPS"),
@@ -278,7 +285,7 @@ fn servers() -> Result<BTreeMap<String, Server>, String> {
     };
     // Serde's messages can contain raw field names and values from malformed files.
     let Object(config): Object<Config> = serde_json::from_slice(&bytes).map_err(|e| {
-        format!("invalid mcp.json at line {}, column {}; expected a servers object with unique aliases and only url, ca_file, bearer_env, and read_only_tools fields", e.line(), e.column())
+        format!("invalid mcp.json at line {}, column {}; expected a servers object with unique aliases and only url, ca_file, bearer_env, read_only_tools, and description fields", e.line(), e.column())
     })?;
     Ok(config.servers)
 }

@@ -62,6 +62,12 @@ absolute `ca_file` path or a `bearer_env` variable name (not a token value).
 A missing file yields an empty list. Listing never connects or loads tokens or
 CA files.
 
+Add `"description": "Meeting notes, read and append"` to a server's object to
+tell the model in your own words what the server is for. It is one line of at
+most 200 bytes, shown next to the alias in the `mcp_list` declaration of every
+Session that selects the server. Unlike anything the server sends, it is
+trusted as your instruction, so do not paste server-supplied text into it.
+
 `reagent mcp inspect notes` connects only to the named endpoint over MCP
 2025-11-25 Streamable HTTP and lists its tools. It never invokes them. HTTPS
 verifies the server's certificate name and uses system trust unless a `ca_file`

@@ -37,6 +37,8 @@ struct Selected {
     connection: protocol::Connection,
     catalog: Option<Catalog>,
     read_only_tools: Vec<String>,
+    /// The operator's own words about this server, trusted unlike anything the server sends.
+    description: Option<String>,
     /// Binds revisions to this opening; absent until a tool is described.
     revision_key: Option<Uuid>,
 }
@@ -142,6 +144,7 @@ impl Discovery {
                     connection: protocol::Connection::default(),
                     catalog: None,
                     read_only_tools: server.read_only_tools,
+                    description: server.description,
                     revision_key: None,
                 },
             );
@@ -152,9 +155,15 @@ impl Discovery {
         }))
     }
 
-    /// Returns sorted enabled aliases without consulting the live catalogs.
-    pub(crate) fn aliases(&self) -> Vec<String> {
-        self.servers.keys().cloned().collect()
+    /// Names each enabled server for the model, in alias order, with the operator's description.
+    pub(crate) fn labels(&self) -> Vec<String> {
+        self.servers
+            .iter()
+            .map(|(alias, server)| match &server.description {
+                Some(note) => format!("{alias} (operator's note: {note})"),
+                None => alias.clone(),
+            })
+            .collect()
     }
 
     /// Discloses configured destinations and what discovery shares before inference.
@@ -906,6 +915,7 @@ mod tests {
                         connection: protocol::Connection::default(),
                         catalog: None,
                         read_only_tools: Vec::new(),
+                        description: None,
                         revision_key: None,
                     },
                 )]),
@@ -1530,7 +1540,7 @@ mod tests {
         let notice = discovery.notice();
         discovery.clear();
         assert_eq!(discovery.notice(), notice);
-        assert_eq!(discovery.aliases(), ["local"]);
+        assert_eq!(discovery.labels(), ["local"]);
         assert_eq!(
             call(&mut discovery, "mcp_list", cursor)["code"],
             "mcp_stale"

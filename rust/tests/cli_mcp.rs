@@ -60,7 +60,7 @@ fn lists_in_alias_order_without_connections_tokens_or_ca_contents() {
     write_config(
         home.path(),
         &json!({"servers": {
-            "notes": {"url": http},
+            "notes": {"url": http, "description": "Meeting notes, read and append"},
             "external": {"url": https, "bearer_env": "MISSING_TOKEN"},
             "builds": {"url": https, "ca_file": missing_ca, "bearer_env": "BUILD_TOKEN"}
         }})
@@ -142,6 +142,10 @@ fn validates_endpoint_policy_without_resolving_names() {
 #[test]
 fn rejects_bad_config_without_echoing_invalid_fields_or_partial_output() {
     let home = tempfile::tempdir().unwrap();
+    let long = format!(
+        r#"{{"servers":{{"a":{{"url":"https://localhost","description":"{}"}}}}}}"#,
+        "x".repeat(201)
+    );
     for config in [
         r#"{"servers":{},"servers":{}}"#,
         r#"{"servers":{"a":{"url":"https://localhost"},"\u0061":{"url":"https://localhost"}}}"#,
@@ -151,6 +155,10 @@ fn rejects_bad_config_without_echoing_invalid_fields_or_partial_output() {
         r#"{"servers":{"a":{"url":"https://localhost","read_only_tools":["*"]}}}"#,
         r#"{"servers":{"a":{"url":"https://localhost","read_only_tools":["get","get"]}}}"#,
         r#"{"servers":{"a":{"url":"https://localhost","read_only_tools":true}}}"#,
+        r#"{"servers":{"a":{"url":"https://localhost","description":null}}}"#,
+        r#"{"servers":{"a":{"url":"https://localhost","description":" "}}}"#,
+        r#"{"servers":{"a":{"url":"https://localhost","description":"one\nDO-NOT-PRINT"}}}"#,
+        &long,
         r#"[{"a":{"url":"https://localhost"}}]"#,
         r#"{"servers":{"a":["https://localhost"]}}"#,
         r#"{"servers":[]}"#,
