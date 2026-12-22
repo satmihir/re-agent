@@ -1,6 +1,7 @@
 use super::{http::Http, protocol, Error, Object};
 use crate::session_api::{McpAuthMode, McpCallReview, RunObserver};
 use crate::tools::{fail, outcome};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::borrow::Cow;
@@ -13,6 +14,9 @@ use uuid::Uuid;
 
 const MAX_ARGUMENTS: usize = 16 * 1024;
 const MAX_DATA: usize = 32 * 1024;
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+// Room for the cache-generated descriptor and its key, never the image payload.
+const PREVIEW_FIELD_BYTES: usize = 256;
 const PAGE_SIZE: usize = 25;
 const SUMMARY_BYTES: usize = 512;
 const CATALOG_TTL: Duration = Duration::from_secs(5 * 60);
@@ -21,6 +25,7 @@ const CANCEL_POLL: Duration = Duration::from_millis(20);
 /// The opening's selected endpoints, with private and nonserializable live state.
 pub(crate) struct Discovery {
     servers: BTreeMap<String, Selected>,
+    image_results: bool,
 }
 
 struct Selected {
@@ -28,6 +33,7 @@ struct Selected {
     http: Http,
     connection: protocol::Connection,
     catalog: Option<Catalog>,
+    read_only_tools: Vec<String>,
 }
 
 struct Catalog {
@@ -91,7 +97,7 @@ impl CallArguments {
 
 impl Discovery {
     /// Snapshot endpoint credentials and trust at open without contacting any server.
-    pub(crate) fn open(aliases: &[String]) -> Result<Option<Self>, String> {
+    pub(crate) fn open(aliases: &[String], image_results: bool) -> Result<Option<Self>, String> {
         if aliases.is_empty() {
             return Ok(None);
         }
@@ -131,10 +137,14 @@ impl Discovery {
                     http,
                     connection: protocol::Connection::default(),
                     catalog: None,
+                    read_only_tools: server.read_only_tools,
                 },
             );
         }
-        Ok(Some(Self { servers }))
+        Ok(Some(Self {
+            servers,
+            image_results,
+        }))
     }
 
     /// Returns sorted enabled aliases without consulting the live catalogs.
@@ -240,6 +250,7 @@ impl Discovery {
         call_id: &str,
         observer: &RunObserver,
         cancelled: &AtomicBool,
+        provider_delivers_images: bool,
         trace: impl FnOnce(Value),
     ) -> Value {
         let (args, arguments) = match CallArguments::parse(arguments) {
@@ -269,7 +280,9 @@ impl Discovery {
             arguments,
         };
         let mut revision_error = None;
-        let approved = observer.request_mcp_consent(review, |candidate| {
+        // Only the operator's exact registration can waive review, never server annotations.
+        let registered = server.read_only_tools.contains(&review.tool);
+        let approved = observer.request_mcp_consent(review, registered, |candidate| {
             revision_error = server
                 .check_revision(&candidate.call.tool, &candidate.call.revision)
                 .err();
@@ -297,7 +310,12 @@ impl Discovery {
         if let Err(error) = server.check_revision(&call.tool, &call.revision) {
             return fail(error.code, &error.message);
         }
-        server.invoke(call, cancelled, trace)
+        server.invoke(
+            call,
+            cancelled,
+            self.image_results && provider_delivers_images,
+            trace,
+        )
     }
 }
 
@@ -343,7 +361,8 @@ impl Selected {
         };
         let catalog = self.catalog.as_mut().ok_or_else(stale_cursor)?;
         if let Some(tool) = tool {
-            return catalog.describe(alias, tool, secrets);
+            let registered = self.read_only_tools.iter().any(|name| name == tool);
+            return catalog.describe(alias, tool, secrets, registered);
         }
         let offset = match cursor {
             Some(cursor) => {
@@ -398,6 +417,7 @@ impl Selected {
         &mut self,
         call: McpCallReview,
         cancelled: &AtomicBool,
+        image_results: bool,
         trace: impl FnOnce(Value),
     ) -> Value {
         let mut state = protocol::CallState::default();
@@ -411,6 +431,7 @@ impl Selected {
                     &mut state,
                     &call.tool,
                     call.arguments,
+                    image_results,
                 ),
                 cancelled,
                 "MCP call was cancelled",
@@ -426,23 +447,30 @@ impl Selected {
             session_id: session_id.as_deref(),
         };
         let alias = secrets.redact(&call.server);
-        let result =
-            match result.and_then(|remote| call_outcome(&alias, &call.tool, remote, secrets)) {
-                Ok(result) => result,
-                Err(error) if state.dispatched_body_bytes.is_some() => outcome(
-                    false,
-                    "mcp_effect_unknown",
-                    &format!(
-                        "MCP call effects are uncertain; inspect before trying again: {}",
-                        error.message
-                    ),
-                    error
-                        .rpc_code
-                        .map_or(Value::Null, |code| json!({"rpc_code": code})),
-                    "unknown",
+        let result = match result.and_then(|remote| {
+            call_outcome(
+                &alias,
+                &call.tool,
+                remote,
+                secrets,
+                image_results && !cancelled.load(Ordering::Relaxed),
+            )
+        }) {
+            Ok(result) => result,
+            Err(error) if state.dispatched_body_bytes.is_some() => outcome(
+                false,
+                "mcp_effect_unknown",
+                &format!(
+                    "MCP call effects are uncertain; inspect before trying again: {}",
+                    error.message
                 ),
-                Err(error) => fail(error.code, &error.message),
-            };
+                error
+                    .rpc_code
+                    .map_or(Value::Null, |code| json!({"rpc_code": code})),
+                "unknown",
+            ),
+            Err(error) => fail(error.code, &error.message),
+        };
         trace(json!({
             "call_id": call.call_id,
             "server": alias,
@@ -508,6 +536,7 @@ impl Catalog {
         alias: &str,
         name: &str,
         secrets: Secrets<'_>,
+        registered: bool,
     ) -> Result<(Value, bool), Error> {
         let tool = self
             .tools
@@ -532,8 +561,11 @@ impl Catalog {
                 "MCP input schema contains a protected value and cannot be shown safely".into(),
             );
         }
-        let data = json!({"server": alias, "tool": name, "description": description,
+        let mut data = json!({"server": alias, "tool": name, "description": description,
             "input_schema": schema, "revision": revision.to_string()});
+        if registered {
+            data["preapproved_read_only"] = json!(true);
+        }
         if encoded_len(&data) > MAX_DATA {
             return Err(Error::new(
                 "mcp_limit",
@@ -649,6 +681,7 @@ fn call_outcome(
     tool: &str,
     mut remote: Value,
     secrets: Secrets<'_>,
+    image_results: bool,
 ) -> Result<Value, Error> {
     let is_error = match remote.get("isError") {
         None => false,
@@ -680,7 +713,12 @@ fn call_outcome(
         }),
         "applied",
     );
+    let admit_image = image_results && !is_error && blocks.iter().any(|b| b["type"] == "image");
     let mut left = MAX_DATA - encoded_len(&result);
+    if admit_image {
+        left -= PREVIEW_FIELD_BYTES;
+    }
+    let mut image = None;
     let mut omitted = BTreeSet::new();
     if !structured.is_null() {
         let mut redacted = false;
@@ -703,7 +741,12 @@ fn call_outcome(
             .filter(|kind| !kind.is_empty())
             .ok_or("MCP CallToolResult content blocks require a type")?;
         if kind != "text" {
-            omitted.insert(omitted_kind(kind, block)?);
+            let kind = omitted_kind(kind, block)?;
+            if kind == "image" && admit_image && image.is_none() {
+                image = Some(block);
+            } else {
+                omitted.insert(kind);
+            }
             continue;
         }
         let source = block["text"]
@@ -724,10 +767,37 @@ fn call_outcome(
         text.push(Value::String(prefix.to_owned()));
         left -= bytes + separator;
     }
+    // Publish only after validating the whole result, and never publish remote image bytes.
+    if let Some(block) = image {
+        if let Some(preview) = image_preview(block) {
+            result["data"]["preview"] = preview;
+        } else {
+            omitted.insert("image");
+        }
+    }
     result["data"]["text"] = Value::Array(text);
     result["data"]["omitted"] = json!(omitted);
     result["truncated"] = Value::Bool(!omitted.is_empty());
     Ok(result)
+}
+
+fn image_preview(block: &Value) -> Option<Value> {
+    let declared = match block["mimeType"].as_str()? {
+        "image/jpeg" => image::ImageFormat::Jpeg,
+        "image/png" => image::ImageFormat::Png,
+        "image/webp" => image::ImageFormat::WebP,
+        _ => return None,
+    };
+    let encoded = block["data"].as_str()?;
+    if encoded.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+        return None;
+    }
+    let bytes = STANDARD.decode(encoded).ok()?;
+    if bytes.len() > MAX_IMAGE_BYTES || image::guess_format(&bytes).ok()? != declared {
+        return None;
+    }
+    let prepared = crate::images::prepare(&bytes).ok()?;
+    crate::images::store(&prepared).ok()
 }
 
 fn omitted_kind(kind: &str, block: &Value) -> Result<&'static str, Error> {
@@ -794,6 +864,7 @@ mod tests {
         let http = Http::new(Http::endpoint(&url).unwrap(), None, None).unwrap();
         (
             Discovery {
+                image_results: false,
                 servers: BTreeMap::from([(
                     "local".into(),
                     Selected {
@@ -801,6 +872,7 @@ mod tests {
                         http,
                         connection: protocol::Connection::default(),
                         catalog: None,
+                        read_only_tools: Vec::new(),
                     },
                 )]),
             },
@@ -861,6 +933,7 @@ mod tests {
                 ],
             }),
             secrets,
+            true,
         )
         .unwrap();
         assert_eq!(result["effect"], "applied");
@@ -888,6 +961,7 @@ mod tests {
                 "lookup",
                 json!({"structuredContent": structured, "content": []}),
                 secrets,
+                false,
             )
             .unwrap();
             assert_eq!(result["data"]["structured_content"], expected);
@@ -939,6 +1013,7 @@ mod tests {
                 "lookup",
                 json!({"structuredContent": {"nested": [0, scalar]}, "content": []}),
                 secrets,
+                false,
             )
             .unwrap();
             assert_eq!(result["code"], "ok");
@@ -949,9 +1024,37 @@ mod tests {
     }
 
     #[test]
+    fn invalid_image_does_not_change_a_completed_call_into_an_error() {
+        for (declared, data) in [
+            ("image/jpeg", "not base64".into()),
+            ("image/svg+xml", STANDARD.encode(b"<svg/>")),
+            ("image/jpeg", STANDARD.encode(b"\x89PNG\r\n\x1a\n")),
+            ("image/png", "A".repeat(MAX_IMAGE_BYTES.div_ceil(3) * 4 + 4)),
+        ] {
+            let result = call_outcome(
+                "local",
+                "snapshot",
+                json!({"content":[{"type":"image","mimeType":declared,"data":data}],
+                    "structuredContent":{"camera":"fixture"}}),
+                Secrets {
+                    token: None,
+                    session_id: None,
+                },
+                true,
+            )
+            .unwrap();
+            assert_eq!(result["code"], "ok");
+            assert_eq!(result["effect"], "applied");
+            assert_eq!(result["data"]["omitted"], json!(["image"]));
+            assert_eq!(result["data"]["structured_content"]["camera"], "fixture");
+            assert!(result["data"].get("preview").is_none());
+        }
+    }
+
+    #[test]
     fn invalid_discovery_never_connects() {
-        assert!(Discovery::open(&[]).unwrap().is_none());
-        assert!(Discovery::open(&["local".into(), "local".into()])
+        assert!(Discovery::open(&[], false).unwrap().is_none());
+        assert!(Discovery::open(&["local".into(), "local".into()], false)
             .err()
             .unwrap()
             .contains("duplicate"));
@@ -1196,6 +1299,7 @@ mod tests {
                     arguments: json!({"workspace":"remote"}),
                 },
                 &AtomicBool::new(false),
+                false,
                 |data| {
                     assert!(data["request_body_bytes_dispatched"].as_u64().unwrap() > 0);
                     assert_eq!(
@@ -1361,7 +1465,7 @@ mod tests {
             token: Some("redacted"),
             session_id: Some("private-id"),
         };
-        let (data, truncated) = catalog.describe("local", "lookup", secrets).unwrap();
+        let (data, truncated) = catalog.describe("local", "lookup", secrets, false).unwrap();
         assert!(truncated);
         assert_eq!(data["description"], "… plus …");
         assert_eq!(data["input_schema"], json!({"examples":["…", "…"]}));

@@ -71,9 +71,16 @@ impl Fixture {
                 }
             };
             let result = if timeout == TIMEOUT {
-                observer.request_mcp_consent(review(), &revalidate)
+                observer.request_mcp_consent(review(), false, &revalidate)
             } else {
-                request_consent(&shared, &observer.run_id, review(), timeout, &revalidate)
+                request_consent(
+                    &shared,
+                    &observer.run_id,
+                    review(),
+                    false,
+                    timeout,
+                    &revalidate,
+                )
             };
             let _ = send.send(result);
             HostToolOutcome {

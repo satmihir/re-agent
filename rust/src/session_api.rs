@@ -299,7 +299,7 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
             "MCP discovery needs a live, writable Session with tools",
         ));
     }
-    let mcp = crate::mcp::Discovery::open(&options.mcp_servers)
+    let mcp = crate::mcp::Discovery::open(&options.mcp_servers, options.mcp_image_results)
         .map_err(|e| error("invalid_argument", e))?;
     if options.tool_free && !options.allow_workspaces.is_empty() {
         return Err(error(
@@ -384,6 +384,15 @@ pub fn resume_session_with_mcp(
     session_id: &str,
     mcp_servers: &[String],
 ) -> Result<SessionApi, ApiError> {
+    resume_session_with_mcp_options(session_id, mcp_servers, false)
+}
+
+/// Resumes with an explicit MCP selection and the host's opening-local image-result opt-in.
+pub fn resume_session_with_mcp_options(
+    session_id: &str,
+    mcp_servers: &[String],
+    mcp_image_results: bool,
+) -> Result<SessionApi, ApiError> {
     crate::checkpoint::directory(session_id).map_err(|e| error("invalid_argument", e))?;
     let lease = Lease::claim(session_id)?;
     let saved = crate::checkpoint::load_api(session_id).map_err(|e| error("unavailable", e))?;
@@ -398,7 +407,8 @@ pub fn resume_session_with_mcp(
             "MCP discovery needs a live, writable Session with tools",
         ));
     }
-    let mcp = crate::mcp::Discovery::open(mcp_servers).map_err(|e| error("invalid_argument", e))?;
+    let mcp = crate::mcp::Discovery::open(mcp_servers, mcp_image_results)
+        .map_err(|e| error("invalid_argument", e))?;
     // git_do's mode is not saved; a Session without commands keeps it off.
     if config["no_exec"] != true {
         config["git_do"] = json!("recipe");
