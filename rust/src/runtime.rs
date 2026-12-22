@@ -24,7 +24,7 @@ impl Session {
         if let Some(mcp) = &self.tools.mcp {
             return crate::tools::specs_with_mcp(
                 config,
-                &mcp.aliases(),
+                &mcp.labels(),
                 self.state["plan"] == true,
                 self.tools.mcp_invocation,
             );
