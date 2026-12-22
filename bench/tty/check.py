@@ -344,6 +344,18 @@ SCENARIOS = {
             ("expect", "region_after_output"), ("expect", "status_row_last"),
         ],
     },
+    "chat-mcp-registered-read": {
+        "mcp_consent": True,
+        "registered_read": True,
+        "steps": [
+            ("wait_status", "gpt-6.1-sol", 5),
+            ("type", "Read the note."), ("key", "enter"),
+            ("wait", MCP_ALLOWED, 5), ("mcp_calls", 1),
+            ("expect", "raw_lacks", "MCP consent"),
+            ("show", "Registered MCP read completes without a consent picker"),
+            ("key", "ctrl-d"), ("exit", 0, "", 5),
+        ],
+    },
     "chat-mcp-consent": {
         "mcp_consent": True,
         "size": (28, 100),
@@ -2623,7 +2635,8 @@ def trace_events(workspace):
     return events
 
 
-def start_mcp_consent_fixture(workspace, failures):
+def start_mcp_consent_fixture(workspace, failures, registered_read):
+    tool_name = "read_note" if registered_read else MCP_TOOL
     # One listener serves both endpoints so a wrongly routed request also fails the scenario.
     provider_step = 0
     revisions, calls = [], []
@@ -2644,7 +2657,7 @@ def start_mcp_consent_fixture(workspace, failures):
             return {}
 
         # Describe, propose and finish on each side of /reset; then repeat the approved payload.
-        target = {"server": "local", "tool": MCP_TOOL}
+        target = {"server": "local", "tool": tool_name}
         if step in (1, 4):
             return call("mcp_describe", target)
         if step in (2, 5, 7):
@@ -2656,7 +2669,7 @@ def start_mcp_consent_fixture(workspace, failures):
                 revisions.append(revision or "")
             return call("mcp_call", dict(target, revision=revisions[-1], arguments_json=json.dumps(MCP_ARGUMENTS)))
         result = outcome(step - 1)
-        if step == 6:
+        if step == 6 or (step == 3 and registered_read):
             if result.get("ok") is not True or MCP_RESULT not in json.dumps(result.get("data")):
                 failures.append(f"Approved MCP call did not return the fixture result: {result!r}")
             text = MCP_ALLOWED
@@ -2705,11 +2718,11 @@ def start_mcp_consent_fixture(workspace, failures):
                     self.send_body(202, "application/json")
                     return
                 elif method == "tools/list":
-                    result = {"tools": [{"name": MCP_TOOL, "inputSchema": {
+                    result = {"tools": [{"name": tool_name, "inputSchema": {
                         "type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]}}]}
                 elif method == "tools/call":
                     calls.append(request)
-                    if request.get("params") != {"name": MCP_TOOL, "arguments": MCP_ARGUMENTS}:
+                    if request.get("params") != {"name": tool_name, "arguments": MCP_ARGUMENTS}:
                         failures.append("MCP call did not forward the exact reviewed tool and arguments")
                     result = {"content": [{"type": "text", "text": MCP_RESULT}]}
                 else:
@@ -2731,7 +2744,10 @@ def start_mcp_consent_fixture(workspace, failures):
     os.makedirs(directory, mode=0o700)
     fd = os.open(os.path.join(directory, "mcp.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fixture:
-        json.dump({"servers": {"local": {"url": endpoint}}}, fixture)
+        entry = {"url": endpoint}
+        if registered_read:
+            entry["read_only_tools"] = [tool_name]
+        json.dump({"servers": {"local": entry}}, fixture)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, origin, endpoint, calls
 
@@ -3314,7 +3330,8 @@ def run(binary, name, scenario, workspace):
         extra_env["REAGENT_CONTEXT_WINDOW_TOKENS"] = str(scenario["context_window"])
     startup_argv = scenario.get("startup_argv")
     if scenario.get("mcp_consent"):
-        server, origin, endpoint, mcp_calls = start_mcp_consent_fixture(workspace, failures)
+        server, origin, endpoint, mcp_calls = start_mcp_consent_fixture(
+            workspace, failures, scenario.get("registered_read", False))
         extra_env.update(API_PROXY_PROVIDER="", API_PROXY_URL="", OPENAI_API_KEY="offline-fixture",
                          REAGENT_OPENAI_BASE_URL=origin + "/v1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
         startup_argv = ["chat", "--model", "gpt-6.1-sol", "--openai-auth", "key",

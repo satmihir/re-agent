@@ -25,7 +25,7 @@ pub fn tool_references(result: &Value) -> Vec<Value> {
         return Vec::new();
     };
     let data = match s(result, "name") {
-        "view_image" | "generate_image" => &data,
+        "view_image" | "generate_image" | "mcp_call" => &data,
         "recall" if successful(&data) => &data["data"],
         _ => return Vec::new(),
     };
@@ -75,25 +75,27 @@ fn image_urls() -> &'static regex::Regex {
     })
 }
 
+fn image_omission(mime: &str, payload: &str) -> String {
+    let mime: String = mime.chars().take(80).collect();
+    format!(
+        "[image payload omitted: mime_type={}; base64_bytes={}; payload_sha256={:x}]",
+        mime,
+        payload.len(),
+        Sha256::digest(payload.as_bytes())
+    )
+}
+
+fn base64_image(value: &Value) -> bool {
+    s(value, "type") == "image" && s(&value["source"], "type") == "base64"
+}
+
 /// Replace image data URLs in text with bounded, content-identifying omission markers.
 pub(crate) fn redact_text(text: &str) -> String {
     image_urls()
         .replace_all(text, |capture: &regex::Captures<'_>| {
             let url = &capture[0];
             let (header, payload) = url.split_once(',').unwrap();
-            let mime: String = header[5..]
-                .split(';')
-                .next()
-                .unwrap_or("image")
-                .chars()
-                .take(80)
-                .collect();
-            format!(
-                "[image payload omitted: mime_type={}; base64_bytes={}; payload_sha256={:x}]",
-                mime,
-                payload.len(),
-                Sha256::digest(payload.as_bytes())
-            )
+            image_omission(header[5..].split(';').next().unwrap_or("image"), payload)
         })
         .into_owned()
 }
@@ -119,12 +121,21 @@ pub fn redact(value: &Value) -> Value {
     }
     match value {
         Value::Array(values) => Value::Array(values.iter().map(redact).collect()),
-        Value::Object(values) => Value::Object(
-            values
-                .iter()
-                .map(|(key, value)| (key.clone(), redact(value)))
-                .collect(),
-        ),
+        Value::Object(values) => {
+            let mut projected = Value::Object(
+                values
+                    .iter()
+                    .map(|(key, value)| (key.clone(), redact(value)))
+                    .collect(),
+            );
+            if base64_image(value) {
+                if let Some(payload) = value["source"]["data"].as_str() {
+                    projected["source"]["data"] =
+                        json!(image_omission(s(&value["source"], "media_type"), payload));
+                }
+            }
+            projected
+        }
         _ => value.clone(),
     }
 }
@@ -150,7 +161,7 @@ fn accounting_projection(value: &Value, images: &mut usize) -> Value {
                 projected["image_url"] = json!("");
                 return projected;
             }
-            if s(value, "type") == "image" && s(&value["source"], "type") == "base64" {
+            if base64_image(value) {
                 *images = images.saturating_add(1);
                 let mut projected = value.clone();
                 projected["source"]["data"] = json!("");

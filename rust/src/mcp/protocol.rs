@@ -15,6 +15,8 @@ pub(super) const VERSION: &str = "2025-11-25";
 const SESSION_HEADER: &str = "mcp-session-id";
 const MAX_DISCOVERY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CALL_BYTES: usize = 1024 * 1024;
+// Leave room for an 8 MiB base64-encoded image plus the JSON-RPC envelope.
+const MAX_IMAGE_CALL_BYTES: usize = 12 * 1024 * 1024;
 const MAX_EVENTS: usize = 1024;
 const MAX_DEPTH: usize = 64;
 const MAX_PAGES: usize = 32;
@@ -114,6 +116,7 @@ pub(super) async fn invoke(
     state: &mut CallState,
     name: &str,
     arguments: Value,
+    image_results: bool,
 ) -> Result<Value, Error> {
     if !connection.initialized {
         return Err("MCP session is not initialized; discover again".into());
@@ -121,7 +124,11 @@ pub(super) async fn invoke(
     let mut exchange = Exchange {
         http,
         connection,
-        bytes_left: MAX_CALL_BYTES,
+        bytes_left: if image_results {
+            MAX_IMAGE_CALL_BYTES
+        } else {
+            MAX_CALL_BYTES
+        },
         events_left: MAX_EVENTS,
         call: Some(state),
     };
@@ -325,7 +332,7 @@ impl Exchange<'_> {
                 }
                 self.bytes_left = self.bytes_left.checked_sub(data.len()).ok_or_else(|| {
                     let message = if self.call.is_some() {
-                        "MCP call response limit exceeded (1 MiB)"
+                        "MCP call response limit exceeded"
                     } else {
                         "MCP discovery response limit exceeded (2 MiB)"
                     };

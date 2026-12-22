@@ -71,13 +71,17 @@ redirects or use proxy settings.
 
 Select servers with repeatable `--mcp NAME` on `chat`, `run`, or `serve`, for
 example `reagent chat --mcp notes --mcp issues`. Interactive chat shows the exact
-endpoint, tool, and arguments before each invocation. The default is **Deny**;
+endpoint, tool, and arguments before each invocation that needs review. The default is **Deny**;
 **Allow once** permits just that call. A served Session needs a registered human
 connection to approve calls. `run` and noninteractive chat only list and
 describe tools. MCP tools are unavailable in plan mode, child agents, and BTW
 questions. `--mcp` cannot be combined with read-only, scripted, or preview
 execution. Repeat the selection when resuming; settings and credentials are
 loaded anew rather than restored from history.
+
+To authorize repeated reads without a prompt, add `"read_only_tools": ["list_cameras", "get_snapshot"]` to that server's object in `mcp.json` and reopen the Session. Only register tools you trust to be read-only for **all arguments**. This is a standing grant, not a sandbox: the server receives the arguments and can change behavior. Names match exactly, including case. New tools and tools with only a server-provided `readOnlyHint` still need approval. Remove names and reopen to revoke access without review. A consent owner is still required.
+
+An image-enabled host can privately cache previews and send them to the model provider, including in later turns. Leave `get_snapshot` out if you want to review each capture.
 
 An MCP call can send conversation or workspace data and change external state.
 Review the full arguments before approving. Server results are untrusted and may

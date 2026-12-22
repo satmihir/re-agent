@@ -638,7 +638,7 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
     {
         return usage(command, "--mcp needs a live, writable Session with tools");
     }
-    let mcp = match crate::mcp::Discovery::open(&mcp_servers) {
+    let mcp = match crate::mcp::Discovery::open(&mcp_servers, false) {
         Ok(mcp) => mcp,
         Err(e) => return startup(&e),
     };

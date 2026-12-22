@@ -12,6 +12,10 @@ pub struct SessionOptions {
     pub allow_workspaces: Vec<PathBuf>,
     /// mcp_servers selects named MCP endpoints for discovery in this opening only.
     pub mcp_servers: Vec<String>,
+    /// mcp_image_results lets this host accept bounded image previews from approved MCP calls;
+    /// the host must disclose private caching and model delivery before asking for consent.
+    /// This controls admission of new results, not previews already in retained context.
+    pub mcp_image_results: bool,
     /// model overrides the provider's default model when present.
     pub model: Option<String>,
     /// reasoning_effort overrides the catalog default when present.
@@ -55,6 +59,7 @@ impl Default for SessionOptions {
             workspace: PathBuf::from("."),
             allow_workspaces: Vec::new(),
             mcp_servers: Vec::new(),
+            mcp_image_results: false,
             model: None,
             reasoning_effort: None,
             scripted: None,

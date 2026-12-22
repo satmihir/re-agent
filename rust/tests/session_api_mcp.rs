@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
 use reagent::session_api::{
     open_session, resume_session, CommandState, HostTool, McpAuthMode, McpConsentApi,
     McpConsentRequest, McpDecision, PlanMode, RunRef, SessionApi, SessionChange, SessionOptions,
@@ -296,7 +297,14 @@ fn call_outcome(request: &Value, id: &str) -> Value {
         .iter()
         .find(|item| item["type"] == "function_call_output" && item["call_id"] == id)
         .unwrap_or_else(|| panic!("no ToolResult for {id}: {request}"));
-    serde_json::from_str(item["output"].as_str().unwrap()).unwrap()
+    let output = &item["output"];
+    serde_json::from_str(
+        output
+            .as_str()
+            .or_else(|| output[0]["text"].as_str())
+            .unwrap(),
+    )
+    .unwrap()
 }
 
 fn declarations(request: &Value, schema: &str, aliases: &[&str]) {
@@ -995,6 +1003,195 @@ fn invocation_dispatches_the_reviewed_call_once_and_stops_on_uncertain_effects()
     }
     let (stream, _, _) = wire.request("DELETE", "/mcp-alpha");
     http(stream, "405 Method Not Allowed", "application/json", "");
+    wire.finish();
+}
+
+#[test]
+fn registered_reads_repeat_without_review_only_on_the_selected_server() {
+    const TEST: &str = "registered_reads_repeat_without_review_only_on_the_selected_server";
+    if let Some(home) = env::var_os(CHILD_HOME).map(PathBuf::from) {
+        let path = config(&home);
+        let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        doc["servers"]["alpha"]["read_only_tools"] = json!(["lookup"]);
+        fs::write(path, doc.to_string()).unwrap();
+        let api = open(&home, OPENAI, &["alpha", "beta"]);
+        let owner = api.register_mcp_consent().unwrap();
+        let run = submit(&api, "reads", PlanMode::Keep);
+        let pending = await_value("unregistered lookup", || {
+            owner.get_pending_mcp_call().unwrap()
+        });
+        assert_eq!(pending.call.server, "beta");
+        assert_eq!(pending.call.tool, "lookup");
+        owner
+            .resolve_mcp_call("deny", &pending.approval, McpDecision::Deny)
+            .unwrap();
+        assert_eq!(api.wait_run(&run).unwrap().result.unwrap().reply, b"done");
+        api.close().unwrap();
+        return;
+    }
+    let mut wire = Wire::start(TEST);
+    let (mut stream, _) = wire.post("/v1/responses");
+    for alias in ["alpha", "beta"] {
+        let target = json!({"server":alias,"tool":"lookup"});
+        openai(stream, json!([call(alias, "mcp_describe", target.clone())]));
+        wire.catalog(
+            alias,
+            &[
+                json!({"tools":[{"name":"lookup","inputSchema":{"type":"object"},
+            "annotations":{"readOnlyHint":true}}]}),
+            ],
+        );
+        let (next, described) = wire.post("/v1/responses");
+        stream = next;
+        let description = result(&described, alias, "ok");
+        let mut args = target;
+        args["revision"] = description["data"]["revision"].clone();
+        args["arguments_json"] = json!("{}");
+        assert_eq!(
+            description["data"]["preapproved_read_only"] == true,
+            alias == "alpha"
+        );
+        if alias == "beta" {
+            openai(stream, json!([call("other", "mcp_call", args)]));
+            let (next, denied) = wire.post("/v1/responses");
+            result(&denied, "other", "permission_denied");
+            stream = next;
+            continue;
+        }
+        for id in ["first", "repeat"] {
+            openai(stream, json!([call(id, "mcp_call", args.clone())]));
+            let (remote, request) = wire.post("/mcp-alpha");
+            assert_eq!(request["method"], "tools/call");
+            assert_eq!(request["params"], json!({"name":"lookup","arguments":{}}));
+            rpc(remote, &request, json!({"content":[]}));
+            let (next, response) = wire.post("/v1/responses");
+            assert_eq!(call_outcome(&response, id)["code"], "ok");
+            stream = next;
+        }
+    }
+    done(stream);
+    wire.finish();
+}
+
+#[test]
+fn approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in() {
+    const TEST: &str = "approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in";
+    if let Some(home) = env::var_os(CHILD_HOME).map(PathBuf::from) {
+        for enabled in [false, true] {
+            let api = open_session(SessionOptions {
+                workspace: home.clone(),
+                model: Some(OPENAI.into()),
+                agents: false,
+                exec: false,
+                checkpoint: false,
+                mcp_servers: vec!["alpha".into()],
+                mcp_image_results: enabled,
+                ..Default::default()
+            })
+            .unwrap();
+            let owner = api.register_mcp_consent().unwrap();
+            let run = submit(&api, "snapshot", PlanMode::Keep);
+            let pending = review(&owner, &run, "snapshot");
+            fs::write(home.join(format!("reviewed-{enabled}")), "").unwrap();
+            await_value("snapshot approval", || {
+                home.join(format!("allow-{enabled}")).exists().then_some(())
+            });
+            owner
+                .resolve_mcp_call(
+                    "approve-snapshot",
+                    &pending.approval,
+                    McpDecision::AllowOnce,
+                )
+                .unwrap();
+            let completed = api.wait_run(&run).unwrap();
+            assert_eq!(completed.result.unwrap().reply, b"done");
+            let trace = home.join(format!("trace-{enabled}"));
+            let pending = trace.with_extension("tmp");
+            fs::copy(completed.trace_path.unwrap(), &pending).unwrap();
+            fs::rename(pending, trace).unwrap();
+            api.close().unwrap();
+        }
+        return;
+    }
+
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode(&[180; 18], 2, 3, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    let encoded = STANDARD.encode(&jpeg);
+    let mut wire = Wire::start(TEST);
+    for enabled in [false, true] {
+        let (stream, _) = wire.post("/v1/responses");
+        describe_store(stream);
+        wire.catalog("alpha", &[store_catalog()]);
+        let (stream, described) = wire.post("/v1/responses");
+        let description = result(&described, "describe-store", "ok");
+        openai(
+            stream,
+            json!([store_call(
+                "snapshot",
+                description["data"]["revision"].as_str().unwrap()
+            )]),
+        );
+        await_value("review before dispatch", || {
+            wire.home
+                .path()
+                .join(format!("reviewed-{enabled}"))
+                .exists()
+                .then_some(())
+        });
+        wire.assert_no_request();
+        fs::write(wire.home.path().join(format!("allow-{enabled}")), "").unwrap();
+        let (stream, request) = expect_store(&mut wire, "snapshot", None);
+        rpc(
+            stream,
+            &request,
+            json!({"content":[{"type":"text","text":"fresh snapshot"},
+            {"type":"image","mimeType":"image/jpeg","data":encoded}],
+            "structuredContent":{"camera":"offline fixture","preview":{"sha256":"not a local preview"}}}),
+        );
+
+        let (stream, next) = wire.post("/v1/responses");
+        let outcome = call_outcome(&next, "snapshot");
+        assert_eq!(outcome["code"], "ok");
+        assert_eq!(outcome["effect"], "applied");
+        assert_eq!(outcome["data"]["text"], json!(["fresh snapshot"]));
+        assert_eq!(
+            outcome["data"]["structured_content"]["camera"],
+            "offline fixture"
+        );
+        assert!(!next.to_string().contains(&encoded));
+        let output = &next["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["type"] == "function_call_output" && item["call_id"] == "snapshot")
+            .unwrap()["output"];
+        let png = if enabled {
+            assert_eq!(outcome["data"]["omitted"], json!([]));
+            assert_eq!(output.as_array().unwrap().len(), 2);
+            assert_eq!(output[1]["type"], "input_image");
+            let url = output[1]["image_url"].as_str().unwrap();
+            let png = url.strip_prefix("data:image/png;base64,").unwrap();
+            let pixels = image::load_from_memory(&STANDARD.decode(png).unwrap()).unwrap();
+            assert_eq!((pixels.width(), pixels.height()), (2, 3));
+            Some(png)
+        } else {
+            assert_eq!(outcome["data"]["omitted"], json!(["image"]));
+            assert!(outcome["data"].get("preview").is_none());
+            assert!(output.is_string());
+            None
+        };
+        done(stream);
+        let trace = wire.home.path().join(format!("trace-{enabled}"));
+        let trace = await_value("finished trace", || {
+            fs::read_to_string(&trace).ok().filter(|s| !s.is_empty())
+        });
+        assert!(!trace.contains(&encoded));
+        if let Some(png) = png {
+            assert!(!trace.contains(png));
+        }
+    }
     wire.finish();
 }
 

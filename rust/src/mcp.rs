@@ -83,6 +83,8 @@ struct Server {
     ca_file: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     bearer_env: Option<String>,
+    #[serde(default)]
+    read_only_tools: Vec<String>,
 }
 
 fn present_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -207,6 +209,12 @@ fn address_allowed(ip: IpAddr) -> bool {
 impl Server {
     fn validated(&self) -> Result<(Url, &'static str, &'static str), &'static str> {
         let url = endpoint(&self.url)?;
+        let mut names = std::collections::BTreeSet::new();
+        for name in &self.read_only_tools {
+            if !protocol::valid_name(name) || !names.insert(name) {
+                return Err("read_only_tools requires unique, exact MCP tool names");
+            }
+        }
         let https = url.scheme() == "https";
         let tls = match &self.ca_file {
             Some(_) if !https => return Err("ca_file requires HTTPS"),
@@ -270,7 +278,7 @@ fn servers() -> Result<BTreeMap<String, Server>, String> {
     };
     // Serde's messages can contain raw field names and values from malformed files.
     let Object(config): Object<Config> = serde_json::from_slice(&bytes).map_err(|e| {
-        format!("invalid mcp.json at line {}, column {}; expected a servers object with unique aliases and only url, ca_file, and bearer_env fields", e.line(), e.column())
+        format!("invalid mcp.json at line {}, column {}; expected a servers object with unique aliases and only url, ca_file, bearer_env, and read_only_tools fields", e.line(), e.column())
     })?;
     Ok(config.servers)
 }

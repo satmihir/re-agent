@@ -217,10 +217,11 @@ pub(super) fn retire(state: &mut State) {
 }
 
 impl RunObserver {
-    /// Waits for the human and claims the immutable, revalidated request before any remote send.
+    /// Claims a registered read or waits for one-time approval in the active conversation Run.
     pub(crate) fn request_mcp_consent(
         &self,
         call: McpCallReview,
+        registered_read: bool,
         revalidate: impl FnOnce(&McpConsentRequest) -> bool,
     ) -> Result<McpConsentRequest, ApiError> {
         if self.kind != RunKind::Conversation {
@@ -229,7 +230,14 @@ impl RunObserver {
                 "MCP consent requires an active conversation Run",
             ));
         }
-        request_consent(&self.shared, &self.run_id, call, TIMEOUT, revalidate)
+        request_consent(
+            &self.shared,
+            &self.run_id,
+            call,
+            registered_read,
+            TIMEOUT,
+            revalidate,
+        )
     }
 }
 
@@ -237,6 +245,7 @@ fn request_consent(
     shared: &Shared,
     run_id: &str,
     call: McpCallReview,
+    registered_read: bool,
     timeout: Duration,
     revalidate: impl FnOnce(&McpConsentRequest) -> bool,
 ) -> Result<McpConsentRequest, ApiError> {
@@ -295,6 +304,10 @@ fn request_consent(
         approval: approval.clone(),
         call,
     };
+    // Claim under the same Run and owner checks, without publishing a pending request.
+    if registered_read {
+        return Ok(request);
+    }
     state.mcp_consent.pending = Some(Pending {
         request,
         cancellation,

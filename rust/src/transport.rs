@@ -868,7 +868,11 @@ mod tests {
         for streamed in [false, true] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let endpoint = format!("http://{}/responses", listener.local_addr().unwrap());
-            let body = json!({"model":"test","input":[{"type":"input_image","image_url":"data:image/png;base64,REQUESTPIXELS==","detail":"high"}]});
+            let body = json!({"model":"test",
+                "input":[{"type":"input_image","image_url":"data:image/png;base64,REQUESTPIXELS==","detail":"high"}],
+                "messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"snapshot",
+                    "content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"ANTHROPICPIXELS=="}}]}]}]
+            });
             let expected = crate::types::json_bytes(&body);
             let response = if streamed {
                 b"data: {\"image_url\":\"data:image/png;base64,RESPONSEPIXELS==\"}\n\n".to_vec()
@@ -917,6 +921,7 @@ mod tests {
             assert_eq!(actual, response);
             let events = json_string(&json!(transport.events));
             assert!(!events.contains("REQUESTPIXELS"));
+            assert!(!events.contains("ANTHROPICPIXELS"));
             assert!(!events.contains("RESPONSEPIXELS"));
             assert!(events.contains("image payload omitted"));
             assert!(events.contains("payload_sha256"));
