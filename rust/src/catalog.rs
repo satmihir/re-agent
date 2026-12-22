@@ -160,6 +160,28 @@ pub fn models() -> Value {
             "most capable, costs most",
             1_000_000,
         ),
+        (
+            "claude-opus-5-6",
+            "anthropic",
+            "Opus",
+            "5.6",
+            REASONING_EFFORTS,
+            "medium",
+            "",
+            "long-running coding and knowledge work",
+            1_000_000,
+        ),
+        (
+            "claude-sonnet-5-6",
+            "anthropic",
+            "Sonnet",
+            "5.6",
+            REASONING_EFFORTS,
+            "medium",
+            "",
+            "balances speed and capability",
+            1_000_000,
+        ),
     ];
     // Family and version let a host show the versions of one model line as one choice.
     Value::Array(entries.iter().map(|(id,provider,family,version,efforts,effort,verbosity,note,window)| {
@@ -219,9 +241,8 @@ pub fn supports_fast(config: &Value) -> bool {
 /// Catalog models always use it; for other ids it stands in when the endpoint's metadata is unavailable.
 pub(crate) fn anthropic_max_tokens(model: &str) -> Option<i64> {
     match model {
-        "claude-haiku-5-5" | "claude-sonnet-5-5" | "claude-opus-5-5" | "claude-fable-5-2" => {
-            Some(128_000)
-        }
+        "claude-haiku-5-5" | "claude-sonnet-5-5" | "claude-opus-5-5" | "claude-fable-5-2"
+        | "claude-opus-5-6" | "claude-sonnet-5-6" => Some(128_000),
         "claude-mythos-5-2" | "claude-fable-5-1" | "claude-mythos-5-1" | "claude-fable-5"
         | "claude-mythos-5" | "claude-opus-5" | "claude-opus-4-8" | "claude-opus-4-7"
         | "claude-opus-4-6" | "claude-sonnet-5" | "claude-sonnet-4-6" => Some(128_000),
@@ -418,6 +439,8 @@ mod tests {
             ("anthropic", "gpt-6.3-astra", false),
             ("anthropic", "claude-opus-5-5", true),
             ("anthropic", "claude-fable-5-2", true),
+            ("anthropic", "claude-opus-5-6", false),
+            ("anthropic", "claude-sonnet-5-6", false),
             ("anthropic", "claude-fable-5-1", false),
             ("anthropic", "claude-sonnet-5-5", false),
             ("anthropic", "claude-haiku-5-5", false),
@@ -459,7 +482,9 @@ mod tests {
                 "gemini-4-carbon",
                 "gpt-6.2-astra",
                 "gpt-6.3-astra",
-                "claude-fable-5-2"
+                "claude-fable-5-2",
+                "claude-opus-5-6",
+                "claude-sonnet-5-6",
             ]
         );
         let haiku = select_model("6").unwrap();
@@ -566,7 +591,7 @@ mod tests {
         );
         for invalid in [
             "0",
-            "15",
+            "17",
             "gpt-5.6-luna",
             "gpt-5.6-terra",
             "claude-haiku-4-5",
@@ -636,6 +661,35 @@ mod tests {
     }
 
     #[test]
+    fn opus_and_sonnet_5_6_use_their_documented_window_and_efforts() {
+        for (position, model, family) in [
+            ("15", "claude-opus-5-6", "Opus"),
+            ("16", "claude-sonnet-5-6", "Sonnet"),
+        ] {
+            let info = select_model(position).unwrap();
+            assert_eq!(info, select_model(model).unwrap());
+            assert_eq!(info["provider"], "anthropic");
+            assert_eq!(info["family"], family);
+            assert_eq!(info["version"], "5.6");
+            assert_eq!(info["context_window"], 1_000_000);
+            assert_eq!(info["effort"], "medium");
+            assert_eq!(info["verbosity"], "");
+            let efforts = ["low", "medium", "high", "xhigh", "max"];
+            assert_eq!(info["efforts"], json!(efforts));
+            for (i, effort) in efforts.into_iter().enumerate() {
+                assert_eq!(select_effort(&info, effort).unwrap(), effort);
+                assert_eq!(select_effort(&info, &(i + 1).to_string()).unwrap(), effort);
+            }
+            for invalid in ["none", "minimal", "ultra"] {
+                assert!(select_effort(&info, invalid).is_err());
+            }
+            assert!(!defaults_to_image_generation(
+                &json!({"provider":"anthropic","model":model})
+            ));
+        }
+    }
+
+    #[test]
     fn a_family_and_version_name_exactly_one_model() {
         let catalog = models();
         let named = |provider: &str, family: &str| -> Vec<(String, String)> {
@@ -669,7 +723,13 @@ mod tests {
                 pair("6.3", "gpt-6.3-astra")
             ]
         );
-        assert_eq!(named("anthropic", "Opus"), [pair("5.5", "claude-opus-5-5")]);
+        assert_eq!(
+            named("anthropic", "Opus"),
+            [
+                pair("5.5", "claude-opus-5-5"),
+                pair("5.6", "claude-opus-5-6")
+            ]
+        );
         assert_eq!(
             named("anthropic", "Fable"),
             [pair("5.2", "claude-fable-5-2")]
