@@ -140,10 +140,13 @@ pub fn encode_request(req: &Value) -> Result<Value, String> {
     if !s(req, "reasoning_effort").is_empty() {
         body["output_config"] = json!({"effort":s(req,"reasoning_effort")});
     }
-    if s(req, "model") == "claude-fable-5-2" {
-        // Fable 5.2 answers 400 when instructions, tools or messages before a replayed thinking
-        // block changed. GC, reply suggestions and summaries without hosted search all do that,
-        // so let the server drop blocks that no longer match; matching ones are unaffected.
+    if matches!(
+        s(req, "model"),
+        "claude-fable-5-2" | "claude-opus-5-6" | "claude-sonnet-5-6"
+    ) {
+        // These models reject replayed thinking if its conversation prefix changed.
+        // GC, reply suggestions and summaries without hosted search can change it, so let
+        // the server drop only mismatched blocks.
         body["thinking"] =
             json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}});
     }
@@ -590,6 +593,8 @@ mod tests {
             ("claude-sonnet-5-5", 128_000),
             ("claude-opus-5-5", 128_000),
             ("claude-fable-5-2", 128_000),
+            ("claude-opus-5-6", 128_000),
+            ("claude-sonnet-5-6", 128_000),
         ];
         let catalog = crate::catalog::models();
         let listed: Vec<_> = catalog
@@ -1032,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn fable_replays_thinking_verbatim_and_lets_the_server_drop_blocks_whose_prefix_changed() {
+    fn claude_replays_thinking_verbatim_with_drop_block_on_strict_models() {
         let response = normalize(br#"{"stop_reason":"tool_use","content":[{"type":"thinking","thinking":"","signature":"bound"},{"type":"tool_use","id":"a","name":"read_file","input":{}}]}"#).unwrap();
         let accepted = vec![
             json!({"kind":"user","user":{"text":"task"}}),
@@ -1051,20 +1056,23 @@ mod tests {
         suggestion[crate::suggest_reply::NAME] = json!(true);
         let mut search = plain.clone();
         search["web_search"] = json!(true);
-        for request in [first, plain, after_gc, suggestion, search] {
-            let body = encode_request(&request).unwrap();
-            assert_eq!(
-                body["thinking"],
-                json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}})
-            );
-            assert_eq!(body["output_config"], json!({"effort":"max"}));
-            // Fable rejects forced tool use and sampling settings.
-            assert_eq!(body["tool_choice"]["type"], "auto");
-            for rejected in ["temperature", "top_p", "top_k"] {
-                assert!(body.get(rejected).is_none());
-            }
-            if array(&request, "history").len() > 1 {
-                assert_eq!(body["messages"][1]["content"], response["native"]["items"]);
+        for mut request in [first, plain, after_gc, suggestion, search] {
+            for model in ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"] {
+                request["model"] = json!(model);
+                let body = encode_request(&request).unwrap();
+                assert_eq!(body["model"], model);
+                assert_eq!(
+                    body["thinking"],
+                    json!({"type":"adaptive","block_binding":{"prefix_mismatch_behavior":"drop_block"}})
+                );
+                assert_eq!(body["output_config"], json!({"effort":"max"}));
+                assert_eq!(body["tool_choice"]["type"], "auto");
+                for rejected in ["temperature", "top_p", "top_k"] {
+                    assert!(body.get(rejected).is_none());
+                }
+                if array(&request, "history").len() > 1 {
+                    assert_eq!(body["messages"][1]["content"], response["native"]["items"]);
+                }
             }
         }
     }

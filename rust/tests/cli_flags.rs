@@ -334,6 +334,18 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
         ("claude-fable-5-2", vec![], "claude-fable-5-2", ""),
         (
             "",
+            vec!["--model", "claude-opus-5-6"],
+            "claude-opus-5-6",
+            "",
+        ),
+        (
+            "",
+            vec!["--model", "claude-sonnet-5-6"],
+            "claude-sonnet-5-6",
+            "",
+        ),
+        (
+            "",
             vec!["--model", "claude-haiku-4-5"],
             "claude-haiku-4-5",
             "",
@@ -361,6 +373,10 @@ fn default_model_and_effort_preview_and_explicit_overrides() {
             assert_eq!(request["output_config"]["effort"], "high", "{flags:?}");
             assert_eq!(request["max_tokens"], 128_000, "{flags:?}");
             assert_eq!(request["thinking"]["type"], "adaptive", "{flags:?}");
+        }
+        if matches!(model, "claude-opus-5-6" | "claude-sonnet-5-6") {
+            assert_eq!(request["output_config"]["effort"], "medium", "{flags:?}");
+            assert!(request.get("speed").is_none(), "{flags:?}");
         }
         if model == "claude-haiku-4-5" {
             // Previews stay offline, so an unlisted model shows its documented limit.
