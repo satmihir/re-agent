@@ -1,5 +1,5 @@
 use super::{http::Http, protocol, Error, Object};
-use crate::session_api::{McpAuthMode, McpCallReview, RunObserver};
+use crate::session_api::{McpAuthMode, McpCallReview, McpHostServer, McpTokenSource, RunObserver};
 use crate::tools::{fail, outcome};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
@@ -23,6 +23,7 @@ const SUMMARY_BYTES: usize = 512;
 const CATALOG_TTL: Duration = Duration::from_secs(5 * 60);
 // Longer than the two-minute consent wait: a catalog admitted before review is current at the claim.
 const REVIEW_MARGIN: Duration = Duration::from_secs(150);
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(15);
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 
 /// The opening's selected endpoints, with private and nonserializable live state.
@@ -41,6 +42,11 @@ struct Selected {
     description: Option<String>,
     /// Binds revisions to this opening; absent until a tool is described.
     revision_key: Option<Uuid>,
+    /// The only tools the model may see, when the host chose them.
+    tools: Option<Vec<String>>,
+    token_source: Option<McpTokenSource>,
+    /// Whether the server answered HTTP 401 to the token in use.
+    token_rejected: bool,
 }
 
 struct Catalog {
@@ -103,12 +109,16 @@ impl CallArguments {
 
 impl Discovery {
     /// Snapshot endpoint credentials and trust at open without contacting any server.
-    pub(crate) fn open(aliases: &[String], image_results: bool) -> Result<Option<Self>, String> {
-        if aliases.is_empty() {
+    pub(crate) fn open(
+        aliases: &[String],
+        host_servers: &[McpHostServer],
+        image_results: bool,
+    ) -> Result<Option<Self>, String> {
+        if aliases.is_empty() && host_servers.is_empty() {
             return Ok(None);
         }
         let mut names = BTreeSet::new();
-        for alias in aliases {
+        for alias in aliases.iter().chain(host_servers.iter().map(|s| &s.alias)) {
             if !super::valid_alias(alias) {
                 return Err("MCP server aliases must match [a-z][a-z0-9_-]{0,31}".into());
             }
@@ -116,12 +126,21 @@ impl Discovery {
                 return Err(format!("duplicate MCP server selection {alias}"));
             }
         }
-        let mut config = super::servers()?;
-        let mut validated = Vec::with_capacity(names.len());
-        for alias in names {
-            let server = config
-                .remove(alias)
-                .ok_or_else(|| format!("MCP server {alias} is not configured in mcp.json"))?;
+        let mut selected: BTreeMap<_, super::Server> = host_servers
+            .iter()
+            .map(|host| (&host.alias, host.clone().into()))
+            .collect();
+        if !aliases.is_empty() {
+            let mut config = super::servers()?;
+            for alias in aliases {
+                let server = config
+                    .remove(alias)
+                    .ok_or_else(|| format!("MCP server {alias} is not configured in mcp.json"))?;
+                selected.insert(alias, server);
+            }
+        }
+        let mut validated = Vec::with_capacity(selected.len());
+        for (alias, server) in selected {
             let (url, _, _) = server
                 .validated()
                 .map_err(|e| format!("MCP server {alias}: {e}"))?;
@@ -146,6 +165,9 @@ impl Discovery {
                     read_only_tools: server.read_only_tools,
                     description: server.description,
                     revision_key: None,
+                    tools: server.tools,
+                    token_source: server.token,
+                    token_rejected: false,
                 },
             );
         }
@@ -382,17 +404,63 @@ impl Selected {
         Ok(catalog.list(alias, offset, secrets))
     }
 
+    /// Asks the host for the token the next requests will carry.
+    fn authorize(&mut self, cancelled: &AtomicBool) -> Result<(), Error> {
+        let Some(source) = self.token_source.clone() else {
+            return Ok(());
+        };
+        let rejected = self
+            .http
+            .token()
+            .filter(|_| self.token_rejected)
+            .map(str::to_owned);
+        let token = super::with_runtime(|runtime| {
+            runtime.block_on(cancellable(
+                async {
+                    // The host may refresh over the network, which must not hold up cancellation.
+                    let answer =
+                        tokio::task::spawn_blocking(move || (source.0)(rejected.as_deref()));
+                    match tokio::time::timeout(TOKEN_TIMEOUT, answer).await {
+                        Ok(Ok(answer)) => answer.map_err(|text| Error::new("mcp_auth", text)),
+                        Ok(Err(_)) => Err(Error::new(
+                            "mcp_auth",
+                            "the host's MCP token source panicked",
+                        )),
+                        Err(_) => Err(Error::new(
+                            "mcp_timeout",
+                            "the host did not supply an MCP token within 15 seconds",
+                        )),
+                    }
+                },
+                cancelled,
+                "MCP authorization was cancelled",
+            ))
+        })??;
+        if self.http.set_token(&token)? {
+            // Metadata that echoes the old token could no longer be redacted.
+            self.catalog = None;
+        }
+        self.token_rejected = false;
+        Ok(())
+    }
+
     /// Fetches a complete catalog, replacing the previous generation only on success.
     fn refresh(&mut self, cancelled: &AtomicBool) -> Result<(), Error> {
-        let tools = super::with_runtime(|runtime| {
+        self.authorize(cancelled)?;
+        let discovered = super::with_runtime(|runtime| {
             runtime.block_on(cancellable(
                 protocol::discover(&self.http, &mut self.connection),
                 cancelled,
                 "MCP discovery was cancelled",
             ))
-        })??;
+        })?;
+        self.token_rejected = matches!(&discovered, Err(e) if e.code == "mcp_unauthorized");
+        let mut tools = discovered?;
         if cancelled.load(Ordering::Relaxed) {
             return Err(cancelled_error());
+        }
+        if let Some(offered) = &self.tools {
+            tools.retain(|name, _| offered.contains(name));
         }
         self.catalog = Some(Catalog {
             tools,
@@ -457,22 +525,24 @@ impl Selected {
         let mut state = protocol::CallState::default();
         let session_id = self.connection.session_id().map(str::to_owned);
         let start = Instant::now();
-        let result = super::with_runtime(|runtime| {
-            runtime.block_on(cancellable(
-                protocol::invoke(
-                    &self.http,
-                    &mut self.connection,
-                    &mut state,
-                    &call.tool,
-                    call.arguments,
-                    image_results,
-                ),
-                cancelled,
-                "MCP call was cancelled",
-            ))
-        })
-        .and_then(|result| result);
+        let result = self.authorize(cancelled).and_then(|()| {
+            super::with_runtime(|runtime| {
+                runtime.block_on(cancellable(
+                    protocol::invoke(
+                        &self.http,
+                        &mut self.connection,
+                        &mut state,
+                        &call.tool,
+                        call.arguments,
+                        image_results,
+                    ),
+                    cancelled,
+                    "MCP call was cancelled",
+                ))
+            })?
+        });
         let latency_ms = start.elapsed().as_millis();
+        self.token_rejected |= state.unauthorized;
         if state.catalog_invalidated {
             self.catalog = None;
         }
@@ -491,7 +561,7 @@ impl Selected {
             )
         }) {
             Ok(result) => result,
-            Err(error) if state.dispatched_body_bytes.is_some() => outcome(
+            Err(error) if state.dispatched_body_bytes.is_some() && !state.unauthorized => outcome(
                 false,
                 "mcp_effect_unknown",
                 &format!(
@@ -933,6 +1003,9 @@ mod tests {
                         read_only_tools: Vec::new(),
                         description: None,
                         revision_key: None,
+                        tools: None,
+                        token_source: None,
+                        token_rejected: false,
                     },
                 )]),
             },
@@ -1113,11 +1186,13 @@ mod tests {
 
     #[test]
     fn invalid_discovery_never_connects() {
-        assert!(Discovery::open(&[], false).unwrap().is_none());
-        assert!(Discovery::open(&["local".into(), "local".into()], false)
-            .err()
-            .unwrap()
-            .contains("duplicate"));
+        assert!(Discovery::open(&[], &[], false).unwrap().is_none());
+        assert!(
+            Discovery::open(&["local".into(), "local".into()], &[], false)
+                .err()
+                .unwrap()
+                .contains("duplicate")
+        );
         let (mut discovery, listener) = fixture();
         let cancelled = AtomicBool::new(false);
         for (name, args) in [
@@ -1566,7 +1641,7 @@ mod tests {
 
     #[test]
     fn disclosure_cannot_reintroduce_a_secret_via_its_marker() {
-        let mut catalog = Catalog {
+        let catalog = Catalog {
             tools: BTreeMap::from([(
                 "lookup".into(),
                 protocol::Tool {
@@ -1587,6 +1662,49 @@ mod tests {
         assert!(truncated);
         assert_eq!(data["description"], "… plus …");
         assert_eq!(data["input_schema"], json!({"examples":["…", "…"]}));
+    }
+
+    #[test]
+    fn a_slow_or_failing_token_source_sends_nothing() {
+        let (mut discovery, listener) = fixture();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let blocked = std::sync::Mutex::new(blocked);
+        let server = discovery.servers.get_mut("local").unwrap();
+        server.token_source = Some(McpTokenSource::new(move |_| {
+            let _ = blocked.lock().unwrap().recv();
+            Ok("late".into())
+        }));
+        let cancelled = AtomicBool::new(false);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(50));
+                cancelled.store(true, Ordering::Release);
+            });
+            let error = server.refresh(&cancelled).unwrap_err();
+            assert_eq!(error.code, "mcp_timeout");
+        });
+        drop(release);
+        for (source, text) in [
+            (
+                McpTokenSource::new(|_| Err("sign in again".into())),
+                "sign in again",
+            ),
+            (
+                McpTokenSource::new(|_| Ok("two words".into())),
+                "invalid MCP token",
+            ),
+        ] {
+            let server = discovery.servers.get_mut("local").unwrap();
+            server.token_source = Some(source);
+            let failed = list(&mut discovery);
+            assert_eq!(failed["code"], "mcp_auth");
+            assert!(failed["message"].as_str().unwrap().contains(text));
+            assert!(!failed.to_string().contains("two words"));
+        }
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
 
     #[test]

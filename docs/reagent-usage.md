@@ -91,6 +91,14 @@ To authorize repeated reads without a prompt, add `"read_only_tools": ["list_cam
 
 An image-enabled host can privately cache previews and send them to the model provider, including in later turns. Leave `get_snapshot` out if you want to review each capture.
 
+A host that embeds re:agent can define servers itself with
+`SessionOptions.mcp_host_servers` (or `resume_session_with_host_mcp`), without
+`mcp.json`. `tools` limits what the model can discover and call. `token` is a
+function that returns a current bearer token, for credentials that expire: it is
+called before each discovery and each call, and is told when the server refused
+the last token with HTTP 401. If it returns an error, the model sees that text
+and nothing is sent. re:agent never signs in or stores a token itself.
+
 An MCP call can send conversation or workspace data and change external state.
 Review the full arguments before approving. Server results are untrusted and may
 be sent to the model provider or retained in history and traces. If the Run

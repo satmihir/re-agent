@@ -2,6 +2,7 @@ use super::{ContextSummary, EventCursor, WorkspaceApprovalRef};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// SessionOptions selects the currently supported trusted-local launch settings.
 #[derive(Clone, Debug)]
@@ -12,6 +13,8 @@ pub struct SessionOptions {
     pub allow_workspaces: Vec<PathBuf>,
     /// mcp_servers selects named MCP endpoints for discovery in this opening only.
     pub mcp_servers: Vec<String>,
+    /// mcp_host_servers adds MCP endpoints that this host defines itself, for this opening only.
+    pub mcp_host_servers: Vec<McpHostServer>,
     /// mcp_image_results lets this host accept bounded image previews from approved MCP calls;
     /// the host must disclose private caching and model delivery before asking for consent.
     /// This controls admission of new results, not previews already in retained context.
@@ -59,6 +62,7 @@ impl Default for SessionOptions {
             workspace: PathBuf::from("."),
             allow_workspaces: Vec::new(),
             mcp_servers: Vec::new(),
+            mcp_host_servers: Vec::new(),
             mcp_image_results: false,
             model: None,
             reasoning_effort: None,
@@ -78,6 +82,48 @@ impl Default for SessionOptions {
             exec: true,
             host_tools: Vec::new(),
         }
+    }
+}
+
+/// McpHostServer is an MCP server that the host application defines instead of `mcp.json`.
+#[derive(Clone, Debug)]
+pub struct McpHostServer {
+    /// alias names the server to the model, under the same rules as in `mcp.json`.
+    pub alias: String,
+    /// url is an HTTPS endpoint, or a loopback HTTP one when there is no token.
+    pub url: String,
+    /// description tells the model what the server is for, in one trusted line of at most 200 bytes.
+    pub description: Option<String>,
+    /// tools, when present, are the only ones the model can discover or call, by exact name.
+    pub tools: Option<Vec<String>>,
+    /// read_only_tools run without review, by exact name.
+    pub read_only_tools: Vec<String>,
+    /// token supplies the bearer token; without one, requests are anonymous.
+    pub token: Option<McpTokenSource>,
+}
+
+type TokenFn = dyn Fn(Option<&str>) -> Result<String, String> + Send + Sync;
+
+/// McpTokenSource is how a host supplies an MCP bearer token that expires.
+#[derive(Clone)]
+pub struct McpTokenSource(pub(crate) Arc<TokenFn>);
+
+impl McpTokenSource {
+    /// New wraps a function that returns a currently valid token, which may block for up to 15 seconds.
+    ///
+    /// It is called before each discovery and each tool call, so the host should cache. Its argument
+    /// is the last token when the server answered it with HTTP 401. An `Err` is shown to the model
+    /// and nothing is sent.
+    pub fn new(
+        source: impl Fn(Option<&str>) -> Result<String, String> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(source))
+    }
+}
+
+impl std::fmt::Debug for McpTokenSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("McpTokenSource")
     }
 }
 

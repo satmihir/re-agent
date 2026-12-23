@@ -1,3 +1,4 @@
+use crate::session_api::{McpHostServer, McpTokenSource};
 use reqwest::Url;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -87,6 +88,25 @@ struct Server {
     read_only_tools: Vec<String>,
     #[serde(default, deserialize_with = "present_string")]
     description: Option<String>,
+    /// The only tools offered to the model, when the embedding host chose them.
+    #[serde(skip)]
+    tools: Option<Vec<String>>,
+    #[serde(skip)]
+    token: Option<McpTokenSource>,
+}
+
+impl From<McpHostServer> for Server {
+    fn from(host: McpHostServer) -> Self {
+        Self {
+            url: host.url,
+            ca_file: None,
+            bearer_env: None,
+            read_only_tools: host.read_only_tools,
+            description: host.description,
+            tools: host.tools,
+            token: host.token,
+        }
+    }
 }
 
 fn present_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -216,6 +236,17 @@ impl Server {
             if !protocol::valid_name(name) || !names.insert(name) {
                 return Err("read_only_tools requires unique, exact MCP tool names");
             }
+        }
+        if self
+            .tools
+            .iter()
+            .flatten()
+            .any(|name| !protocol::valid_name(name))
+        {
+            return Err("tools requires exact MCP tool names");
+        }
+        if self.token.is_some() && url.scheme() != "https" {
+            return Err("a token requires HTTPS");
         }
         if self.description.as_ref().is_some_and(|text| {
             text.trim().is_empty() || text.len() > 200 || text.chars().any(char::is_control)

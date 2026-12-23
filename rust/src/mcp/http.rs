@@ -174,6 +174,15 @@ impl Http {
         })
     }
 
+    /// Replaces the bearer token for later requests, reporting whether it changed.
+    pub(super) fn set_token(&mut self, token: &str) -> Result<bool, Error> {
+        let header = bearer(token)
+            .ok_or_else(|| Error::new("mcp_auth", "the host supplied an invalid MCP token"))?;
+        let changed = self.authorization.as_ref() != Some(&header);
+        self.authorization = Some(header);
+        Ok(changed)
+    }
+
     /// The validated token, for exact-match redaction of echoed display text.
     pub(super) fn token(&self) -> Option<&str> {
         self.authorization
@@ -187,18 +196,21 @@ impl Http {
 fn bearer_header(variable: &str) -> Result<header::HeaderValue, String> {
     let token = std::env::var(variable)
         .map_err(|_| format!("set MCP bearer environment variable {variable} to a valid token"))?;
+    bearer(&token).ok_or_else(|| format!("invalid MCP bearer token in {variable}"))
+}
+
+fn bearer(token: &str) -> Option<header::HeaderValue> {
     let base = token.trim_end_matches('=');
     if base.is_empty()
         || !base.bytes().all(|b| {
             b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'+' | b'/')
         })
     {
-        return Err(format!("invalid MCP bearer token in {variable}"));
+        return None;
     }
-    let mut header = header::HeaderValue::from_str(&format!("Bearer {token}"))
-        .map_err(|_| format!("invalid MCP bearer token in {variable}"))?;
+    let mut header = header::HeaderValue::from_str(&format!("Bearer {token}")).ok()?;
     header.set_sensitive(true);
-    Ok(header)
+    Some(header)
 }
 
 #[derive(Clone)]

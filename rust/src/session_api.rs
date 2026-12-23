@@ -291,7 +291,7 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
         }
     }
     host_tools::check(&options.host_tools, options.tool_free)?;
-    if !options.mcp_servers.is_empty()
+    if !(options.mcp_servers.is_empty() && options.mcp_host_servers.is_empty())
         && (scripted.is_some() || options.read_only || options.tool_free)
     {
         return Err(error(
@@ -299,8 +299,12 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
             "MCP discovery needs a live, writable Session with tools",
         ));
     }
-    let mcp = crate::mcp::Discovery::open(&options.mcp_servers, options.mcp_image_results)
-        .map_err(|e| error("invalid_argument", e))?;
+    let mcp = crate::mcp::Discovery::open(
+        &options.mcp_servers,
+        &options.mcp_host_servers,
+        options.mcp_image_results,
+    )
+    .map_err(|e| error("invalid_argument", e))?;
     if options.tool_free && !options.allow_workspaces.is_empty() {
         return Err(error(
             "invalid_argument",
@@ -393,11 +397,21 @@ pub fn resume_session_with_mcp_options(
     mcp_servers: &[String],
     mcp_image_results: bool,
 ) -> Result<SessionApi, ApiError> {
+    resume_session_with_host_mcp(session_id, mcp_servers, &[], mcp_image_results)
+}
+
+/// Resumes with named servers and servers the host defines, both for the new opening only.
+pub fn resume_session_with_host_mcp(
+    session_id: &str,
+    mcp_servers: &[String],
+    mcp_host_servers: &[McpHostServer],
+    mcp_image_results: bool,
+) -> Result<SessionApi, ApiError> {
     crate::checkpoint::directory(session_id).map_err(|e| error("invalid_argument", e))?;
     let lease = Lease::claim(session_id)?;
     let saved = crate::checkpoint::load_api(session_id).map_err(|e| error("unavailable", e))?;
     let mut config = saved["config"].clone();
-    if !mcp_servers.is_empty()
+    if !(mcp_servers.is_empty() && mcp_host_servers.is_empty())
         && (config["read_only"] == true
             || config["tool_free"] == true
             || config["provider"] == "scripted")
@@ -407,7 +421,7 @@ pub fn resume_session_with_mcp_options(
             "MCP discovery needs a live, writable Session with tools",
         ));
     }
-    let mcp = crate::mcp::Discovery::open(mcp_servers, mcp_image_results)
+    let mcp = crate::mcp::Discovery::open(mcp_servers, mcp_host_servers, mcp_image_results)
         .map_err(|e| error("invalid_argument", e))?;
     // git_do's mode is not saved; a Session without commands keeps it off.
     if config["no_exec"] != true {

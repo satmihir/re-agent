@@ -107,6 +107,8 @@ pub(super) struct CallState {
     pub(super) response_bytes_seen: usize,
     /// Whether the catalog expired on the wire during the call.
     pub(super) catalog_invalidated: bool,
+    /// Whether HTTP 401 answered the call itself, so the server did not apply it.
+    pub(super) unauthorized: bool,
 }
 
 /// Sends exactly one tool request on the existing logical session, without initializing it.
@@ -276,8 +278,12 @@ impl Exchange<'_> {
         match reply.response.status() {
             StatusCode::OK | StatusCode::ACCEPTED => {}
             StatusCode::UNAUTHORIZED => {
+                // A refused reply to a server's ping says nothing about the call in progress.
+                if let Some(state) = self.call.as_deref_mut().filter(|_| request) {
+                    state.unauthorized = true;
+                }
                 return Err(Error::new(
-                    "mcp_auth",
+                    "mcp_unauthorized",
                     "MCP authentication failed (HTTP 401); check the configured credential",
                 ));
             }
