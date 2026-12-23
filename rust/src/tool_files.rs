@@ -848,33 +848,44 @@ fn plan_edit(ws: &Workspace, args: &Value) -> Result<PlannedEdit, Value> {
     if !edits.is_empty() && skipped.len() == edits.len() {
         return Err(fail("invalid_arguments", "every edit changes nothing"));
     }
-    let mut counts = vec![0usize; edits.len()];
-    let mut after = String::new();
+    let mut size = Some(0usize);
     let mut from = 0;
     let mut previous = 0;
-    for (start, end, i) in matches {
+    for &(start, end, i) in &matches {
         if start < from {
             return Err(fail(
                 "invalid_arguments",
                 &format!("edits[{previous}] and edits[{i}]: matched ranges overlap"),
             ));
         }
+        size = size
+            .and_then(|n| n.checked_add(start - from))
+            .and_then(|n| n.checked_add(edits[i].new.len()));
+        from = end;
+        previous = i;
+    }
+    size = size
+        .and_then(|n| n.checked_add(before.len() - from))
+        .and_then(|n| n.checked_add(append.len()));
+    let Some(size) = size.filter(|&n| n <= MAX_FILE_BYTES) else {
+        return Err(fail(
+            "file_too_large",
+            &format!("the result would exceed the {MAX_FILE_BYTES} byte limit"),
+        ));
+    };
+    let mut counts = vec![0usize; edits.len()];
+    let mut after = String::with_capacity(size);
+    let mut from = 0;
+    for (start, end, i) in matches {
         after.push_str(&before[from..start]);
         after.push_str(&edits[i].new);
         if edits[i].old != edits[i].new {
             counts[i] += 1;
         }
         from = end;
-        previous = i;
     }
     after.push_str(&before[from..]);
     after.push_str(&append);
-    if after.len() > MAX_FILE_BYTES {
-        return Err(fail(
-            "file_too_large",
-            &format!("the result would exceed the {MAX_FILE_BYTES} byte limit"),
-        ));
-    }
     if after.contains('\0') {
         return Err(fail("binary_file", "the result would contain NUL bytes"));
     }
