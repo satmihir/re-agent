@@ -949,6 +949,18 @@ SCENARIOS = {
             ("expect", "status_row_last"),
         ],
     },
+    "batch-read-partial": {
+        "file_diffs": True,
+        "size": (24, 100),
+        "script": [tool("", "batch-read", "read_file", {"paths": ["alpha.txt", "beta.txt", "missing.txt"]}), reply("Read complete.")],
+        "steps": [
+            ("wait_status", "scripted", 5),
+            ("type", "read the batch"), ("key", "enter"),
+            ("wait", "Read complete.", 8),
+            ("show", "A partially failed batch read is visible in chat"),
+            ("expect", "all_lines", ["read_file", "1 failed", "Read complete."]),
+        ],
+    },
     "file-diffs": {
         "file_diffs": True,
         "size": (48, 110),
