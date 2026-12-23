@@ -480,6 +480,15 @@ impl Run<'_> {
         let (out, code, _) = self.exec(&strings(argv));
         (out.trim().into(), code == 0)
     }
+    /// head returns the current commit, or None on a branch without one.
+    fn head(&self) -> Option<String> {
+        let (head, ok) = self.quiet(&["git", "rev-parse", "--verify", "--quiet", "HEAD"]);
+        ok.then_some(head)
+    }
+    fn commits_since(&self, before: Option<String>) -> String {
+        let range = before.map_or("HEAD".into(), |before| format!("{before}..HEAD"));
+        self.quiet(&["git", "rev-list", "--count", &range]).0
+    }
     fn step(&mut self, argv: &[&str]) -> Result<String, Error> {
         self.step_vec(strings(argv))
     }
@@ -1179,7 +1188,7 @@ impl Run<'_> {
                 Ok((out, vec![]))
             }
             "commit" => {
-                let (before, _) = self.quiet(&["git", "rev-parse", "HEAD"]);
+                let before = self.head();
                 let sha = self.commit_changes(message)?;
                 if sha.is_empty() && !self.paths().is_empty() {
                     return Ok((
@@ -1187,8 +1196,7 @@ impl Run<'_> {
                         vec![self.clean_check()],
                     ));
                 }
-                let (count, _) =
-                    self.quiet(&["git", "rev-list", "--count", &format!("{before}..HEAD")]);
+                let count = self.commits_since(before);
                 let (last, _) = self.quiet(&["git", "log", "-1", "--format=%h %s"]);
                 Ok((
                     format!("committed {last}"),
@@ -1199,7 +1207,7 @@ impl Run<'_> {
                 ))
             }
             "split_commits" => {
-                let (before, _) = self.quiet(&["git", "rev-parse", "HEAD"]);
+                let before = self.head();
                 self.reject_embedded(&[])?;
                 for file in self.changed.clone() {
                     self.step(&["git", "add", "-A", "--", &format!(":(literal){file}")])?;
@@ -1221,8 +1229,7 @@ impl Run<'_> {
                         &format!(":(literal){file}"),
                     ])?;
                 }
-                let (count, _) =
-                    self.quiet(&["git", "rev-list", "--count", &format!("{before}..HEAD")]);
+                let count = self.commits_since(before);
                 let want = self.changed.len().to_string();
                 Ok((
                     format!("{count} commits"),
