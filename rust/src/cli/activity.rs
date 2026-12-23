@@ -449,10 +449,34 @@ fn activity_text(
                 return String::new();
             }
             "read_file" if a.is_some() => {
-                let key = json!([outcome["workspace"], text(a.as_ref().unwrap(), "path")]);
+                let data = &outcome["data"];
                 let reads = state["_display"]["reads"].as_array_mut().unwrap();
-                if !reads.contains(&key) {
-                    reads.push(key);
+                let mut remember = |path: &str| {
+                    if !path.is_empty() {
+                        let key = json!([outcome["workspace"], path]);
+                        if !reads.contains(&key) {
+                            reads.push(key);
+                        }
+                    }
+                };
+                if let Some(files) = data["files"].as_array() {
+                    for file in files {
+                        remember(text(file, "path"));
+                    }
+                    let failed = data["errors"].as_array().map_or(0, Vec::len);
+                    let omitted = data["omitted"].as_array().map_or(0, Vec::len);
+                    if failed > 0 || omitted > 0 {
+                        let mut parts = Vec::new();
+                        if failed > 0 {
+                            parts.push(format!("{failed} failed"));
+                        }
+                        if omitted > 0 {
+                            parts.push(format!("{omitted} omitted"));
+                        }
+                        return format!("  ! read_file → {}\n", parts.join("; "));
+                    }
+                } else {
+                    remember(text(a.as_ref().unwrap(), "path"));
                 }
                 return String::new();
             }
@@ -494,9 +518,7 @@ fn activity_text(
             match name {
                 "view_image" | "generate_image" => {
                     result = format!("{} × {}", number(data, "width"), number(data, "height"));
-                    if data["preview"]["width"] != data["width"]
-                        || data["preview"]["height"] != data["height"]
-                    {
+                    if yes(data, "preview_resized") {
                         result.push_str("; preview resized");
                     }
                 }

@@ -258,8 +258,20 @@ fn parse(args: &[String]) -> Result<(Value, BTreeSet<String>, Vec<String>, bool)
             ""
         } else {
             i += 1;
-            args.get(i)
-                .ok_or_else(|| format!("--{name} requires {expected}"))?
+            let next = args
+                .get(i)
+                .ok_or_else(|| format!("--{name} requires {expected}"))?;
+            let flag_name = next.strip_prefix('-').unwrap_or("").trim_start_matches('-');
+            if next.starts_with("--")
+                || (next.starts_with('-')
+                    && (definitions
+                        .iter()
+                        .any(|f| f.0 == flag_name.split('=').next().unwrap())
+                        || matches!(flag_name, "h" | "help")))
+            {
+                return Err(format!("--{name} requires {expected}; use --{name}=VALUE for a value beginning with a flag"));
+            }
+            next
         };
         let value = if f.3.is_boolean() {
             match text {

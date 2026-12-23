@@ -370,7 +370,7 @@ pub fn render_models(current: &str, available: &Value) -> String {
         }
         out.push('\n');
     }
-    out.push_str("\na model change starts a fresh session; /model <number or name> switches");
+    out.push_str("\n/model <number or name> carries conversation history as text; /model <number or name> fresh discards it");
     out
 }
 

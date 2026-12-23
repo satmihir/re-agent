@@ -677,6 +677,20 @@ SCENARIOS = {
             ("show", "Invalid paste followed by clean Ctrl-C cancellation"),
         ],
     },
+    "image-oriented-preview": {
+        "chatgpt": True,
+        "image_tools": True,
+        "image_orientation": True,
+        "size": (24, 110),
+        "steps": [
+            ("wait_status", "gpt-6-luna / medium", 5),
+            ("type", "inspect the rotated image"), ("key", "enter"),
+            ("wait", "Image input received; please configure OPENAI_API_KEY for generation.", 10),
+            ("show", "An oriented preview is not reported as resized"),
+            ("expect", "raw_has", "3 × 2"),
+            ("expect", "raw_lacks", "preview resized"),
+        ],
+    },
     "image-view-and-missing-key": {
         "chatgpt": True,
         "image_tools": True,
@@ -933,6 +947,18 @@ SCENARIOS = {
             ("wait", "Next ordinary turn works.", 5),
             ("wait_status", "scripted", 5),
             ("expect", "status_row_last"),
+        ],
+    },
+    "batch-read-partial": {
+        "file_diffs": True,
+        "size": (24, 100),
+        "script": [tool("", "batch-read", "read_file", {"paths": ["alpha.txt", "beta.txt", "missing.txt"]}), reply("Read complete.")],
+        "steps": [
+            ("wait_status", "scripted", 5),
+            ("type", "read the batch"), ("key", "enter"),
+            ("wait", "Read complete.", 8),
+            ("show", "A partially failed batch read is visible in chat"),
+            ("expect", "all_lines", ["read_file", "1 failed", "Read complete."]),
         ],
     },
     "file-diffs": {
@@ -1342,6 +1368,20 @@ SCENARIOS = {
             ("expect", "region_after_output"), ("expect", "status_row_last"),
         ],
     },
+    "input-history-repeated": {
+        "script": [reply("First accepted."), reply("Second accepted."), reply("Third accepted.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "repeat input"), ("key", "enter"), ("wait", "First accepted.", 5),
+            ("type", "other input"), ("key", "enter"), ("wait", "Second accepted.", 5),
+            ("type", "repeat input"), ("key", "enter"), ("wait", "Third accepted.", 5),
+            ("wait_check", "input_history", ["repeat input", "other input", "repeat input"]),
+            ("key", "ctrl-d"), ("exit", 0, "", 5), ("restart", "alias"),
+            ("wait_status", "scripted / low", 5), ("key", "up"),
+            ("wait_check", "input_rows", ["❯ repeat input"]),
+            ("show", "The last repeated input remains available after restart"),
+        ],
+    },
     "input-history-restart": {
         "script": [reply("History turn accepted.")],
         "steps": [
@@ -1376,6 +1416,17 @@ SCENARIOS = {
             ("show", "A second workspace with the same HOME has independent input history"),
         ],
     },
+    "paste-controls-are-text": {
+        "script": [reply("paste accepted")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("paste", "caféX\x7fZ\n\x1b[31mred\x1b[0m\x03end"),
+            ("wait_check", "input_rows", ["❯ caféX\\x7fZ", "  \\x1b[31mred\\x1b[0m\\x03end"]),
+            ("show", "Pasted control characters are shown safely rather than editing the draft"),
+            ("key", "enter"), ("wait", "paste accepted", 5),
+            ("wait_check", "dispatched_prompts", ["caféX\x7fZ\n\x1b[31mred\x1b[0m\x03end"]),
+        ],
+    },
     "paste-and-submit": {
         "script": [reply("got it")],
         "steps": [
@@ -1392,6 +1443,18 @@ SCENARIOS = {
             ("wait_check", "dispatched_prompts", ["line one\nline two"]),
             ("expect", "no_adjacent_rules"),
             ("expect", "status_row_last"),
+        ],
+    },
+    "paste-no-argument-command": {
+        "script": [reply("First turn kept."), reply("Pasted path accepted.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "remember previous work"), ("key", "enter"),
+            ("wait", "First turn kept.", 5),
+            ("paste", "/reset documentation\nPlease inspect src/naïve file.txt"),
+            ("key", "enter"), ("wait", "Pasted path accepted.", 5),
+            ("wait_check", "dispatched_prompts", ["remember previous work", "/reset documentation\nPlease inspect src/naïve file.txt"]),
+            ("show", "A pasted path after /reset is a message, not a reset"),
         ],
     },
     "tool-turn": {
@@ -1582,6 +1645,21 @@ SCENARIOS = {
             ("wait_status", "scripted / low", 5),
             ("show", "Repeated raw-mode exit and re-entry preserve editor and next-turn input"),
             ("expect", "all_lines", ["First handoff works.", "Second handoff works.", "Next turn works."]),
+            ("expect", "status_row_last"),
+        ],
+    },
+    "edit-failed-draft": {
+        "editor": "#!/bin/sh\nprintf 'saved draft\\n' > \"$1\"\nexit 7\n",
+        "script": [reply("Next ordinary turn works.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "/edit"), ("key", "enter"),
+            ("wait", "draft retained at", 5),
+            ("show", "An editor failure reports the recovery path"),
+            ("expect", "all_lines", ["command exited with status 7", "draft retained at"]),
+            ("type", "next question"), ("key", "enter"),
+            ("wait", "Next ordinary turn works.", 5),
+            ("wait_status", "scripted / low", 5),
             ("expect", "status_row_last"),
         ],
     },
@@ -2778,8 +2856,13 @@ def run(binary, name, scenario, workspace):
     if scenario.get("image_tools"):
         def chunk(kind, data):
             return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-        pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
-                  + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\xff\xff")) + chunk(b"IEND", b""))
+        if scenario.get("image_orientation"):
+            exif = b"II" + struct.pack("<HIH", 42, 8, 1) + struct.pack("<HHIHHI", 0x112, 3, 1, 6, 0, 0)
+            pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 3, 2, 8, 6, 0, 0, 0))
+                      + chunk(b"eXIf", exif) + chunk(b"IDAT", zlib.compress((b"\x00" + b"\x00\x00\xff\xff" * 3) * 2)) + chunk(b"IEND", b""))
+        else:
+            pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+                      + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\xff\xff")) + chunk(b"IEND", b""))
         with open(os.path.join(workspace, "input.png"), "wb") as fixture:
             fixture.write(pixels)
     if scenario.get("no_color"):
@@ -3220,6 +3303,10 @@ def run(binary, name, scenario, workspace):
                             outputs = [item for item in body["input"] if item.get("type") == "function_call_output"]
                             if not any(part.get("type") == "input_image" for part in outputs[-1]["output"]):
                                 failures.append("view_image did not supply pixels in the next real request")
+                            if scenario.get("image_orientation"):
+                                observed = json.loads(outputs[-1]["output"][0]["text"])["data"]
+                                if observed.get("preview_resized") or (observed["preview"]["width"], observed["preview"]["height"]) != (2, 3):
+                                    failures.append("image fixture was not oriented without resizing: %r" % observed)
                         if number == 3:
                             outputs = [item for item in body["input"] if item.get("type") == "function_call_output"]
                             if json.loads(outputs[-1]["output"]).get("code") != "credentials_required":
