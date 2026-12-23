@@ -1648,6 +1648,21 @@ SCENARIOS = {
             ("expect", "status_row_last"),
         ],
     },
+    "edit-failed-draft": {
+        "editor": "#!/bin/sh\nprintf 'saved draft\\n' > \"$1\"\nexit 7\n",
+        "script": [reply("Next ordinary turn works.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "/edit"), ("key", "enter"),
+            ("wait", "draft retained at", 5),
+            ("show", "An editor failure reports the recovery path"),
+            ("expect", "all_lines", ["command exited with status 7", "draft retained at"]),
+            ("type", "next question"), ("key", "enter"),
+            ("wait", "Next ordinary turn works.", 5),
+            ("wait_status", "scripted / low", 5),
+            ("expect", "status_row_last"),
+        ],
+    },
     "edit-error-recovery": {
         "missing_editor": True,
         "script": [reply("Next ordinary turn works.")],
