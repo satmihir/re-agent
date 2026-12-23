@@ -308,13 +308,16 @@ impl Scan {
                 if self.full() {
                     break;
                 }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if withheld(&name) {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    self.skip();
+                    continue;
+                };
+                if withheld(name) {
                     continue;
                 }
                 if entry.file_type().is_ok_and(|t| t.is_dir())
-                    && ["node_modules", "vendor", ".venv", "venv", "dist", "build"]
-                        .contains(&name.as_str())
+                    && ["node_modules", "vendor", ".venv", "venv", "dist", "build"].contains(&name)
                 {
                     continue;
                 }
