@@ -155,11 +155,11 @@ impl Workspace {
             }
         }
         let resolved = fs::canonicalize(probe).map_err(os_outcome)?;
-        if !resolved.starts_with(&self.root)
-            || resolved
+        if resolved.strip_prefix(&self.root).map_or(true, |relative| {
+            relative
                 .components()
                 .any(|p| withheld(&p.as_os_str().to_string_lossy()))
-        {
+        }) {
             return Err(fail(
                 "invalid_path",
                 "resolved path must be inside the workspace and not withheld",
