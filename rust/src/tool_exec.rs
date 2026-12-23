@@ -989,7 +989,7 @@ fn run(
         data[format!("{prefix}_truncated")] = json!(truncated);
     }
     data["encoding_replaced"] = json!(encoding);
-    let (code, message, effect) = if cancellation.load(Ordering::Acquire) {
+    let (code, message, effect) = if captured.cancelled {
         data["termination_reason"] = json!("cancelled");
         (
             "cancelled",
