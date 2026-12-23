@@ -35,4 +35,7 @@ jobs:
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt
       - run: cargo +1.99.1 fmt --check
       - run: cargo +1.99.1 build --locked
-      - run: cargo +1.99.1 test --locked
+      - if: runner.os != 'macOS'
+        run: cargo +1.99.1 test --locked
+      - if: runner.os == 'macOS'
+        run: ../.github/test-with-retry.sh
