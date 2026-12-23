@@ -1216,6 +1216,9 @@ impl Run<'_> {
                                 .unwrap_or_default()
                                 .to_string_lossy()
                         ),
+                        "--only",
+                        "--",
+                        &format!(":(literal){file}"),
                     ])?;
                 }
                 let (count, _) =
