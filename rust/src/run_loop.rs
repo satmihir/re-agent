@@ -290,6 +290,14 @@ impl Session {
                 self.state["resumable"] = json!(true);
                 return self.finish("cancelled", "cancelled at a settled boundary", "");
             }
+            if number(&self.config["max_steps"]) > 0
+                && number(&self.state["steps"]) >= number(&self.config["max_steps"])
+            {
+                if flag(&self.config["agent"]) {
+                    return self.agent_cap_summary("agent model step budget exhausted");
+                }
+                return self.finish("limit_exceeded", "no_followup_step", "");
+            }
             if crate::auto::route_next(self).is_err()
                 || crate::agents::cancelled(self)
                 || self.cancelled()
@@ -303,12 +311,6 @@ impl Session {
             }
             if let Err(error) = self.save_run("model", "") {
                 return self.finish("persistence_error", &error, "");
-            }
-            if flag(&self.config["agent"])
-                && number(&self.config["max_steps"]) > 0
-                && number(&self.state["steps"]) >= number(&self.config["max_steps"])
-            {
-                return self.agent_cap_summary("agent model step budget exhausted");
             }
             if flag(&self.config["agent"])
                 && string(&self.config["agent_kind"]) != "teammate"
