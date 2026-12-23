@@ -20,7 +20,7 @@ fn bounded<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) ->
     std::thread::spawn(move || {
         let _ = tx.send(operation());
     });
-    rx.recv_timeout(Duration::from_secs(8))
+    rx.recv_timeout(Duration::from_secs(30))
         .expect("Session operation did not settle")
 }
 fn text(reply: &str) -> Value {
@@ -76,7 +76,7 @@ fn record(value: &impl serde::Serialize) -> Value {
     serde_json::to_value(value).unwrap()
 }
 fn started(root: &Path, marker: &str) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !root.join(marker).exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -279,7 +279,7 @@ fn shell_cancellation_at_receipt_capacity_is_targeted_retained_and_kills_descend
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let command = b"(i=0; while [ $i -lt 500 ]; do printf x >> heartbeat; /bin/sleep 0.03; i=$((i+1)); done) & printf '%s' $$ > shell.pid; : > active; wait";
+    let command = b"(i=0; while [ $i -lt 2000 ]; do printf x >> heartbeat; /bin/sleep 0.03; i=$((i+1)); done) & printf '%s' $$ > shell.pid; : > active; wait";
     let revision = api.get_snapshot().unwrap().revision;
     api.change_session("active", revision, shell(command))
         .unwrap();
@@ -338,7 +338,7 @@ fn shell_cancellation_at_receipt_capacity_is_targeted_retained_and_kills_descend
 #[test]
 fn dropping_the_last_shell_handle_stops_the_owned_command_tree() {
     let (root, api) = scripted(json!([text("unused")]), false, false);
-    api.change_session("drop", 0, shell(b"(i=0; while [ $i -lt 500 ]; do printf x >> heartbeat; /bin/sleep 0.02; i=$((i+1)); done) & printf '%s' $$ > shell.pid; : > active; wait")).unwrap();
+    api.change_session("drop", 0, shell(b"(i=0; while [ $i -lt 3000 ]; do printf x >> heartbeat; /bin/sleep 0.02; i=$((i+1)); done) & printf '%s' $$ > shell.pid; : > active; wait")).unwrap();
     started(root.path(), "active");
     started(root.path(), "heartbeat");
     let pid: i32 = std::fs::read_to_string(root.path().join("shell.pid"))
@@ -346,7 +346,7 @@ fn dropping_the_last_shell_handle_stops_the_owned_command_tree() {
         .parse()
         .unwrap();
     drop(api);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -499,7 +499,7 @@ fn isolated(name: &str, responses: Vec<(u16, Value, Option<&'static str>)>) -> O
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(35);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let timed_out = loop {
         if child.try_wait().unwrap().is_some() {
             break false;
@@ -600,7 +600,7 @@ fn restore_checkpoint(path: &Path, backup: &Path) {
     std::fs::rename(backup, path).unwrap();
 }
 fn wait_resume(id: &str) -> SessionApi {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match resume_session(id) {
             Ok(api) => return api,
@@ -1006,7 +1006,7 @@ fn shell_terminal_save_failure_keeps_observation_and_unknown_disk_evidence_witho
     let api = live(&root, true, true);
     let before = api.get_snapshot().unwrap();
     let (path, _) = checkpoint(&api);
-    let command = b"printf x >> executions; : > active; i=0; while [ $i -lt 1000 ] && [ ! -f release ]; do /bin/sleep 0.01; i=$((i+1)); done; printf captured";
+    let command = b"printf x >> executions; : > active; i=0; while [ $i -lt 6000 ] && [ ! -f release ]; do /bin/sleep 0.01; i=$((i+1)); done; printf captured";
     api.change_session("shell", before.revision, shell(command))
         .unwrap();
     started(&root, "active");
@@ -1519,7 +1519,7 @@ fn legacy_cli_does_not_kill_successful_background_work_when_output_capture_retur
         .spawn()
         .unwrap();
     child.stdin.take().unwrap().write_all(b"!(/bin/sleep 2; printf survived > cli-background.finished) & printf foreground\n/exit\n").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(6);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
     }

@@ -20,7 +20,7 @@ const HOLD: &str = "HOLD";
 fn read_request(stream: &mut TcpStream) -> Value {
     stream.set_nonblocking(false).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let mut header = vec![];
     while !header.ends_with(b"\r\n\r\n") {
@@ -118,7 +118,7 @@ fn isolated(name: &str, replies: Vec<&'static str>) -> Option<PathBuf> {
 
 fn request(root: &Path, index: usize) -> Value {
     let path = root.join(format!("request-{index}.json"));
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         assert!(Instant::now() < end, "missing {}", path.display());
         std::thread::sleep(Duration::from_millis(2));

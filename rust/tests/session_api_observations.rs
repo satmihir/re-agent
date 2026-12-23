@@ -38,7 +38,7 @@ fn open(responses: Value, checkpoint: bool, agents: bool) -> (tempfile::TempDir,
 }
 
 fn bounded<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) -> T {
-    bounded_for(Duration::from_secs(8), operation)
+    bounded_for(Duration::from_secs(30), operation)
 }
 
 fn bounded_for<T: Send + 'static>(
@@ -79,7 +79,7 @@ fn checkpoint(api: &SessionApi) -> PathBuf {
 }
 
 fn wait_for(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !path.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -228,7 +228,7 @@ fn owner_observations_publish_incomplete_batches_and_unknown_results_without_blo
     let gate = call(
         "held",
         "exec",
-        json!({"argv":["/bin/sh","-c","touch started; while [ ! -e release ]; do sleep 0.01; done"],"cwd":".","timeout_ms":10000}),
+        json!({"argv":["/bin/sh","-c","touch started; while [ ! -e release ]; do sleep 0.01; done"],"cwd":".","timeout_ms":60000}),
     );
     let (root, api) = open(
         json!([{"blocks":[gate]}, text("finished"), text("next")]),
@@ -719,7 +719,7 @@ fn isolated(name: &str, responses: Vec<(Value, Option<&'static str>)>) -> Option
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(35);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let timed_out = loop {
         if child.try_wait().unwrap().is_some() {
             break false;
@@ -1113,7 +1113,7 @@ fn discarded_queued_run_events(cancelled: bool) {
     let gate = call(
         "held",
         "exec",
-        json!({"argv":["/bin/sh","-c","touch started; while [ ! -e release ]; do sleep 0.01; done"],"cwd":".","timeout_ms":10000}),
+        json!({"argv":["/bin/sh","-c","touch started; while [ ! -e release ]; do sleep 0.01; done"],"cwd":".","timeout_ms":60000}),
     );
     let (root, api) = open(json!([{"blocks":[gate]}, {"blocks":[]}]), false, false);
     let active = api

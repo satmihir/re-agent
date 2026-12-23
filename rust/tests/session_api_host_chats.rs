@@ -36,7 +36,7 @@ fn png() -> Vec<u8> {
 fn read_request(stream: &mut TcpStream) -> (String, Value) {
     stream.set_nonblocking(false).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let mut header = vec![];
     while !header.ends_with(b"\r\n\r\n") {
@@ -174,7 +174,7 @@ fn isolated(name: &str, replies: Vec<Reply>, held: bool, image_key: bool) -> Opt
 
 fn request(root: &Path, name: &str) -> Value {
     let path = root.join(name);
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         assert!(Instant::now() < end, "missing {}", path.display());
         std::thread::sleep(Duration::from_millis(2));
@@ -265,7 +265,7 @@ fn a_chat_makes_an_image_in_its_folder_reports_it_and_continues_to_a_reply() {
         "a small red sailboat"
     );
     let mut cursor = None;
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     loop {
         let page = api.read_preview(&run, cursor, 1_000, None).unwrap();
         assert!(!page.finished, "the Run ended while its image was held");

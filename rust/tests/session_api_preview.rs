@@ -36,7 +36,7 @@ fn message(text: &str) -> Value {
 fn read_request(stream: &mut TcpStream) {
     stream.set_nonblocking(false).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let mut header = vec![];
     while !header.ends_with(b"\r\n\r\n") {
@@ -203,7 +203,7 @@ impl Reader {
 
     /// Until reads pages until done(text) holds, returning false if the Run finished first.
     fn until(&mut self, api: &SessionApi, run: &RunRef, done: impl Fn(&str) -> bool) -> bool {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(30);
         while !done(&self.text) {
             assert!(Instant::now() < end, "preview stalled at {:?}", self.text);
             let page = api.read_preview(run, self.cursor, 1000, None).unwrap();

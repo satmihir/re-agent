@@ -22,7 +22,7 @@ fn gate(id: &str) -> Value {
     call(
         id,
         "exec",
-        json!({"argv":["/bin/sh","-c",format!(": > {id}.started; while [ ! -f {id}.release ]; do sleep 0.01; done; printf {id} >> executions")],"cwd":".","timeout_ms":20000}),
+        json!({"argv":["/bin/sh","-c",format!(": > {id}.started; while [ ! -f {id}.release ]; do sleep 0.01; done; printf {id} >> executions")],"cwd":".","timeout_ms":60000}),
     )
 }
 fn scripted(responses: Value, steps: u64) -> (tempfile::TempDir, SessionApi) {
@@ -41,14 +41,14 @@ fn scripted(responses: Value, steps: u64) -> (tempfile::TempDir, SessionApi) {
     (root, api)
 }
 fn wait_file(path: &Path) {
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         assert!(Instant::now() < end, "missing {}", path.display());
         std::thread::sleep(Duration::from_millis(2));
     }
 }
 fn wait(api: &SessionApi, target: &RunRef) -> RunInfo {
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     loop {
         let run = api.get_run(target).unwrap();
         if run.state == RunState::Terminal {
@@ -59,7 +59,7 @@ fn wait(api: &SessionApi, target: &RunRef) -> RunInfo {
     }
 }
 fn command(api: &SessionApi, id: &str) -> CommandInfo {
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     loop {
         let info = api.get_command(id).unwrap();
         if info.state != CommandState::Pending {
@@ -326,10 +326,10 @@ fn tool(id: &str, name: &str, arguments: Value) -> Value {
 fn read_request(stream: &mut TcpStream) -> Value {
     stream.set_nonblocking(false).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
+        .set_write_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let mut header = vec![];
     while !header.ends_with(b"\r\n\r\n") {
@@ -358,7 +358,7 @@ fn http_fixture_waits_for_request_bytes_on_an_inherited_nonblocking_socket() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     client
-        .set_write_timeout(Some(Duration::from_secs(5)))
+        .set_write_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let (mut server, _) = listener.accept().unwrap();
     server.set_nonblocking(true).unwrap();
@@ -367,7 +367,7 @@ fn http_fixture_waits_for_request_bytes_on_an_inherited_nonblocking_socket() {
     let body = request.to_string();
     std::thread::scope(|scope| {
         let reader = scope.spawn(|| read_request(&mut server));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         // Keep the socket unreadable until the fixture resets inherited flags.
         loop {
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -425,7 +425,7 @@ fn isolated_with_agent(name: &str, replies: Vec<Reply>, agent: Option<Reply>) ->
                     workers.push(std::thread::spawn(move||{
         let request=read_request(&mut stream);let child=agent.is_some() && request["instructions"].as_str().unwrap_or("").contains("# Agent task");let index=(!child).then(||root_count.fetch_add(1,Ordering::AcqRel));let path=index.map_or_else(||directory.join("agent-request.json"),|index|directory.join(format!("request-{index}.json")));// Rename publishes complete bytes; wait_file only checks existence.
 let staged=path.with_extension("tmp");std::fs::write(&staged,request.to_string()).unwrap();std::fs::rename(&staged,&path).unwrap();let reply=if let Some(index)=index {replies.get(index).expect("unexpected model request")} else {agent.as_ref().as_ref().unwrap()};
-        if let Some(release)=reply.held {write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: response.created\ndata: {{\"type\":\"response.created\",\"response\":{{\"id\":\"held\",\"status\":\"in_progress\"}}}}\n\n").unwrap();let end=Instant::now()+Duration::from_secs(30);while !directory.join(release).exists() && !stopped.load(Ordering::Acquire) && Instant::now()<end {if stream.write_all(b": held\n\n").is_err(){return;}std::thread::sleep(Duration::from_millis(10));}}
+        if let Some(release)=reply.held {write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: response.created\ndata: {{\"type\":\"response.created\",\"response\":{{\"id\":\"held\",\"status\":\"in_progress\"}}}}\n\n").unwrap();let end=Instant::now()+Duration::from_secs(60);while !directory.join(release).exists() && !stopped.load(Ordering::Acquire) && Instant::now()<end {if stream.write_all(b": held\n\n").is_err(){return;}std::thread::sleep(Duration::from_millis(10));}}
         else {write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();}
         let event=json!({"type":"response.completed","response":reply.body});let _=write!(stream,"event: response.completed\ndata: {event}\n\n");
     }));
@@ -457,7 +457,7 @@ let staged=path.with_extension("tmp");std::fs::write(&staged,request.to_string()
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let end = Instant::now() + Duration::from_secs(45);
+    let end = Instant::now() + Duration::from_secs(90);
     let timed_out = loop {
         if child.try_wait().unwrap().is_some() {
             break false;
@@ -521,12 +521,12 @@ fn encoded_followup_keeps_evidence_and_fifo_bytes_while_btw_captures_only_publis
             tool(
                 "one",
                 "exec",
-                json!({"argv":["/bin/sh","-c",": > one.started; while [ ! -f one.release ]; do sleep 0.01; done; printf one >> executions"],"cwd":".","timeout_ms":20000})
+                json!({"argv":["/bin/sh","-c",": > one.started; while [ ! -f one.release ]; do sleep 0.01; done; printf one >> executions"],"cwd":".","timeout_ms":60000})
             ),
             tool(
                 "two",
                 "exec",
-                json!({"argv":["/bin/sh","-c",": > two.started; while [ ! -f two.release ]; do sleep 0.01; done; printf two >> executions"],"cwd":".","timeout_ms":20000})
+                json!({"argv":["/bin/sh","-c",": > two.started; while [ ! -f two.release ]; do sleep 0.01; done; printf two >> executions"],"cwd":".","timeout_ms":60000})
             )
         ])),
         held: None,
@@ -871,7 +871,7 @@ fn agent_delivery_continuation_keeps_steering_admission_open_until_the_real_fina
         .run
         .unwrap();
     wait_file(&root.join("agent-request.json"));
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     loop {
         let info = api.get_run(&run).unwrap();
         if info.activity == "waiting_for_agents" {

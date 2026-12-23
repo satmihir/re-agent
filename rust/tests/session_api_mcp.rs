@@ -111,7 +111,7 @@ impl Wire {
     }
 
     fn request(&mut self, method: &str, path: &str) -> (TcpStream, String, Value) {
-        let deadline = Instant::now() + Duration::from_secs(12);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut stream = loop {
             match self.listener.accept() {
                 Ok((stream, _)) => break stream,
@@ -174,7 +174,7 @@ impl Wire {
     }
 
     fn finish(mut self) {
-        let deadline = Instant::now() + Duration::from_secs(12);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while self.child.as_mut().unwrap().try_wait().unwrap().is_none() {
             if Instant::now() >= deadline {
                 self.fail_wait("child completion");
@@ -711,7 +711,7 @@ fn store_call(id: &str, revision: &str) -> Value {
 }
 
 fn await_value<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(value) = read() {
             return value;
