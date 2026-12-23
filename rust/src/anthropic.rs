@@ -208,6 +208,7 @@ pub(crate) fn normalize_response(
     let raw_content = raw_tokens::array(raw_tokens::field(raw, "content").unwrap_or(b"[]"));
     let mut blocks = Vec::new();
     let mut previous_text = false;
+    let mut searches = std::collections::BTreeMap::new();
     let mut native = Vec::new();
     let mut suggestion = crate::suggest_reply::Attempt::default();
     for raw_block in raw_content {
@@ -249,6 +250,13 @@ pub(crate) fn normalize_response(
             }
             "thinking" | "redacted_thinking" => {}
             "server_tool_use" if s(b, "name") == "web_search" => {
+                let id = s(b, "id");
+                if id.is_empty() || searches.insert(id.to_owned(), Some(blocks.len())).is_some() {
+                    return Err(fail(
+                        "protocol_error",
+                        "missing or duplicate web search id".into(),
+                    ));
+                }
                 let input = raw_tokens::field(raw_block, "input")
                     .and_then(|raw| crate::provider::decode_json(raw).ok())
                     .unwrap_or(Value::Null);
@@ -256,20 +264,16 @@ pub(crate) fn normalize_response(
             }
             // Results follow their search; a failed search is data for the model, not a Run error.
             "web_search_tool_result" => {
-                let search = blocks
-                    .iter_mut()
-                    .rev()
-                    .find(|block| {
-                        block["kind"] == "web_search"
-                            && block["search"]["sources"].is_null()
-                            && block["search"]["error"].is_null()
-                    })
+                let index = searches
+                    .get_mut(s(b, "tool_use_id"))
+                    .and_then(Option::take)
                     .ok_or_else(|| {
                         fail(
                             "protocol_error",
                             "web search result without its search".into(),
                         )
                     })?;
+                let search = &mut blocks[index];
                 match &b["content"] {
                     Value::Array(results) => {
                         search["search"]["sources"] = json!(results
