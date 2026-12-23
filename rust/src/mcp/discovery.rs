@@ -586,6 +586,9 @@ impl Catalog {
         let description = secrets.redact(&tool.description);
         let mut truncated = description != tool.description;
         let mut schema = tool.schema.clone();
+        if contains_internal_encoding(&schema) {
+            return Err("MCP input schema contains an unsupported internal encoding marker".into());
+        }
         if !secrets.redact_json(&mut schema, &mut truncated) {
             return Err(
                 "MCP input schema contains a protected value and cannot be shown safely".into(),
@@ -718,6 +721,18 @@ impl Secrets<'_> {
     }
 }
 
+fn contains_internal_encoding(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            crate::raw::bytes(value).is_some()
+                || crate::raw::string_bytes(value).is_some()
+                || fields.values().any(contains_internal_encoding)
+        }
+        Value::Array(items) => items.iter().any(contains_internal_encoding),
+        _ => false,
+    }
+}
+
 fn call_outcome(
     alias: &str,
     tool: &str,
@@ -764,7 +779,8 @@ fn call_outcome(
     let mut omitted = BTreeSet::new();
     if !structured.is_null() {
         let mut redacted = false;
-        let safe = secrets.redact_json(&mut structured, &mut redacted);
+        let safe = !contains_internal_encoding(&structured)
+            && secrets.redact_json(&mut structured, &mut redacted);
         let bytes = encoded_len(&structured).saturating_sub(4); // Replaces null.
         let kept = safe && bytes <= left;
         if kept {

@@ -1348,3 +1348,60 @@ fn crash_during_an_approved_call_recovers_uncertainty_without_replaying() {
     done(stream);
     wire.finish();
 }
+
+#[test]
+fn mcp_structured_content_never_becomes_internal_raw_json() {
+    if let Some(home) = env::var_os(CHILD_HOME).map(PathBuf::from) {
+        let api = open(&home, OPENAI, &["alpha"]);
+        let owner = api.register_mcp_consent().unwrap();
+        let run = submit(&api, "test", PlanMode::Keep);
+        let pending = review(&owner, &run, "collision");
+        owner
+            .resolve_mcp_call("allow", &pending.approval, McpDecision::AllowOnce)
+            .unwrap();
+        let completed = api.wait_run(&run).unwrap();
+        assert_eq!(completed.result.unwrap().reply, b"done");
+        api.close().unwrap();
+        return;
+    }
+    let mut wire = Wire::start("mcp_structured_content_never_becomes_internal_raw_json");
+    let (stream, _) = wire.post("/v1/responses");
+    describe_store(stream);
+    let mut catalog = store_catalog();
+    catalog["tools"].as_array_mut().unwrap().push(json!({"name":"unsafe", "inputSchema":{"examples":[{"__reagent_raw_string_v1":"c2VjcmV0"}]}}));
+    wire.catalog("alpha", &[catalog]);
+    let (stream, described) = wire.post("/v1/responses");
+    let description = result(&described, "describe-store", "ok");
+    let revision = description["data"]["revision"].as_str().unwrap();
+    openai(stream, json!([store_call("collision", revision)]));
+    let (stream, request) = expect_store(&mut wire, "collision", None);
+    rpc(
+        stream,
+        &request,
+        json!({"content":[{"type":"text","text":"ok"}],
+        "structuredContent":{"nested":{"__reagent_raw_json_v1":"eyJkYW5nZXIiOiJ3cm9uZyJ9"}}}),
+    );
+    let (stream, next) = wire.post("/v1/responses");
+    let outcome = call_outcome(&next, "collision");
+    assert_eq!(outcome["ok"], true, "{outcome}");
+    assert_eq!(
+        outcome["data"]["structured_content"],
+        Value::Null,
+        "{outcome}"
+    );
+    assert_eq!(outcome["data"]["omitted"], json!(["structured_content"]));
+    assert_eq!(outcome["truncated"], true);
+    assert_eq!(outcome["data"]["text"], json!(["ok"]));
+    openai(
+        stream,
+        json!([call(
+            "bad-schema",
+            "mcp_describe",
+            json!({"server":"alpha", "tool":"unsafe"})
+        )]),
+    );
+    let (stream, described) = wire.post("/v1/responses");
+    result(&described, "bad-schema", "mcp_protocol");
+    done(stream);
+    wire.finish();
+}
