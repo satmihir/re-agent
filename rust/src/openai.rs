@@ -663,14 +663,16 @@ mod tests {
     }
 
     #[test]
-    fn only_image_tools_and_one_recall_wrapper_project_pixels_or_unavailable_diagnostics() {
+    fn only_image_tools_and_successful_recalls_project_pixels_or_unavailable_diagnostics() {
         let preview = missing_preview();
         let image = image_tool("view_image", &preview);
         let recall = json!({"kind":"tool","tool":{"name":"recall","call_id":"recall-image","outcome":{"ok":true,"code":"ok","data":image["tool"]["outcome"]}}});
+        let nested = json!({"kind":"tool","tool":{"name":"recall","call_id":"nested","outcome":{"ok":true,"code":"ok","data":recall["tool"]["outcome"]}}});
         for entry in [
             image.clone(),
             image_tool("generate_image", &preview),
             recall.clone(),
+            nested.clone(),
         ] {
             let body =
                 encode_request(&json!({"model":"gpt-6.1-sol","history":[entry]}), false).unwrap();
@@ -680,13 +682,14 @@ mod tests {
             assert!(s(&output[1], "text").contains("pixels unavailable"));
             assert!(s(&output[1], "text").contains(s(&preview, "sha256")));
         }
-        let nested = json!({"kind":"tool","tool":{"name":"recall","call_id":"nested","outcome":{"ok":true,"code":"ok","data":recall["tool"]["outcome"]}}});
+        let mut failed_nested = nested;
+        failed_nested["tool"]["outcome"]["data"]["data"]["ok"] = json!(false);
         let mut gc = image.clone();
         gc["tool"]["outcome"]["code"] = json!("context_gc");
         for entry in [
             image_tool("exec", &preview),
             image_tool("read_file", &preview),
-            nested,
+            failed_nested,
             gc,
         ] {
             let outcome = json_string(&entry["tool"]["outcome"]);
