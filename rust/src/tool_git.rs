@@ -464,7 +464,7 @@ fn valid_path(p: &str) -> bool {
     !p.is_empty()
         && p.len() <= 4096
         && !Path::new(p).is_absolute()
-        && !p.contains(['\\', '\0'])
+        && !p.contains('\0')
         && !p.split('/').any(|c| c == ".." || withheld(c))
 }
 fn clean(p: &str) -> String {
