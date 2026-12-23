@@ -677,6 +677,20 @@ SCENARIOS = {
             ("show", "Invalid paste followed by clean Ctrl-C cancellation"),
         ],
     },
+    "image-oriented-preview": {
+        "chatgpt": True,
+        "image_tools": True,
+        "image_orientation": True,
+        "size": (24, 110),
+        "steps": [
+            ("wait_status", "gpt-6-luna / medium", 5),
+            ("type", "inspect the rotated image"), ("key", "enter"),
+            ("wait", "Image input received; please configure OPENAI_API_KEY for generation.", 10),
+            ("show", "An oriented preview is not reported as resized"),
+            ("expect", "raw_has", "3 × 2"),
+            ("expect", "raw_lacks", "preview resized"),
+        ],
+    },
     "image-view-and-missing-key": {
         "chatgpt": True,
         "image_tools": True,
@@ -2789,8 +2803,13 @@ def run(binary, name, scenario, workspace):
     if scenario.get("image_tools"):
         def chunk(kind, data):
             return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-        pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
-                  + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\xff\xff")) + chunk(b"IEND", b""))
+        if scenario.get("image_orientation"):
+            exif = b"II" + struct.pack("<HIH", 42, 8, 1) + struct.pack("<HHIHHI", 0x112, 3, 1, 6, 0, 0)
+            pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 3, 2, 8, 6, 0, 0, 0))
+                      + chunk(b"eXIf", exif) + chunk(b"IDAT", zlib.compress((b"\x00" + b"\x00\x00\xff\xff" * 3) * 2)) + chunk(b"IEND", b""))
+        else:
+            pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+                      + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\xff\xff")) + chunk(b"IEND", b""))
         with open(os.path.join(workspace, "input.png"), "wb") as fixture:
             fixture.write(pixels)
     if scenario.get("no_color"):
@@ -3231,6 +3250,10 @@ def run(binary, name, scenario, workspace):
                             outputs = [item for item in body["input"] if item.get("type") == "function_call_output"]
                             if not any(part.get("type") == "input_image" for part in outputs[-1]["output"]):
                                 failures.append("view_image did not supply pixels in the next real request")
+                            if scenario.get("image_orientation"):
+                                observed = json.loads(outputs[-1]["output"][0]["text"])["data"]
+                                if observed.get("preview_resized") or (observed["preview"]["width"], observed["preview"]["height"]) != (2, 3):
+                                    failures.append("image fixture was not oriented without resizing: %r" % observed)
                         if number == 3:
                             outputs = [item for item in body["input"] if item.get("type") == "function_call_output"]
                             if json.loads(outputs[-1]["output"]).get("code") != "credentials_required":

@@ -494,9 +494,7 @@ fn activity_text(
             match name {
                 "view_image" | "generate_image" => {
                     result = format!("{} × {}", number(data, "width"), number(data, "height"));
-                    if data["preview"]["width"] != data["width"]
-                        || data["preview"]["height"] != data["height"]
-                    {
+                    if yes(data, "preview_resized") {
                         result.push_str("; preview resized");
                     }
                 }
