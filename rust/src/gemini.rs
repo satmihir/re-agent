@@ -319,9 +319,7 @@ pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Va
                     if !open.remove(&index) {
                         return Err(malformed());
                     }
-                    if event["usage"].is_object() {
-                        interaction["usage"] = event["usage"].clone();
-                    }
+                    merge_usage(&mut interaction, &event["usage"]);
                 }
                 "interaction.completed" => {
                     if interaction.is_null()
@@ -331,7 +329,11 @@ pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Va
                         return Err(malformed());
                     }
                     for (key, value) in event["interaction"].as_object().unwrap() {
-                        interaction[key] = value.clone();
+                        if key == "usage" {
+                            merge_usage(&mut interaction, value);
+                        } else {
+                            interaction[key] = value.clone();
+                        }
                     }
                     completed = true;
                 }
@@ -377,6 +379,19 @@ pub(crate) fn assemble_stream(raw: &[u8], reserve_annotation: bool) -> Result<Va
         failure
     })?;
     Ok(interaction)
+}
+
+fn merge_usage(interaction: &mut Value, usage: &Value) {
+    let Some(fields) = usage.as_object() else {
+        return;
+    };
+    if !interaction["usage"].is_object() {
+        interaction["usage"] = json!({});
+    }
+    interaction["usage"]
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.clone());
 }
 
 fn append_text(step: &mut Value, field: &str, text: &str) -> Result<(), ModelError> {
