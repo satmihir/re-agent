@@ -29,7 +29,8 @@ fn bounded<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) ->
     std::thread::spawn(move || {
         let _ = tx.send(operation());
     });
-    rx.recv_timeout(Duration::from_secs(8))
+    // Slow CI Macs take over 8 s to carry a 1 MB history; this only has to catch a hang.
+    rx.recv_timeout(Duration::from_secs(30))
         .expect("Session API operation did not settle")
 }
 
@@ -216,7 +217,7 @@ fn isolated(name: &str, responses: Vec<(u16, Value)>) -> Option<PathBuf> {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(25);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let timed_out = loop {
         if child.try_wait().unwrap().is_some() {
             break false;
