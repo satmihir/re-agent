@@ -105,3 +105,52 @@ fn terminal_trace_reports_checkpoint_failure_after_interrupted_request() {
         .contains("checkpoint"));
     assert!(finished["data"].get("resumable").is_none());
 }
+
+#[test]
+fn empty_refusal_is_never_reported_as_success() {
+    use serde_json::json;
+    for (index, blocks) in [
+        json!([{"kind":"refusal","text":""}]),
+        json!([{"kind":"refusal","text":" \n\t"}]),
+        json!([{"kind":"text","text":"partial text"},{"kind":"refusal","text":""}]),
+        json!([{"kind":"refusal","text":"No."}]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("script.json");
+        let trace = root.path().join("trace.jsonl");
+        std::fs::write(&script, json!([{"blocks":blocks}]).to_string()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_reagent"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", root.path())
+            .env("XDG_CACHE_HOME", root.path().join("cache"))
+            .args(["run", "--workspace"])
+            .arg(root.path())
+            .arg("--scripted")
+            .arg(&script)
+            .arg("--trace-file")
+            .arg(&trace)
+            .arg("perform the task")
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "case {index}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let events: Vec<Value> = std::fs::read_to_string(trace)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let last = events.last().unwrap();
+        assert_eq!(last["type"], "run.finished");
+        assert_eq!(last["data"]["status"], "refused", "case {index}");
+        assert_eq!(last["data"]["reason"], "the model refused the task");
+        assert!(!events.iter().any(|e| e["type"] == "tool.started"));
+    }
+}

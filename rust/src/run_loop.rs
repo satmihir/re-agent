@@ -518,8 +518,11 @@ impl Session {
                     Ok(false) => {}
                     Err(reason) => return self.finish("persistence_error", &reason, ""),
                 }
-                let refusal = block_text(&resp, "refusal");
-                if !refusal.is_empty() {
+                if crate::provider::array(&resp, "blocks")
+                    .iter()
+                    .any(|block| block["kind"] == "refusal")
+                {
+                    let refusal = block_text(&resp, "refusal");
                     return self.finish("refused", "the model refused the task", &refusal);
                 }
                 self.state["sources"] = cited_sources(&resp);
