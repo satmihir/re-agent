@@ -1741,7 +1741,7 @@ mod cancellation_tests {
             }
             ready.exists()
         });
-        let script = "import os,time,pathlib\npathlib.Path('parent.pid').write_text(str(os.getpid()))\npid=os.fork()\nif pid==0:\n os.setsid()\n pathlib.Path('escaped.pid').write_text(str(os.getpid()))\nprint('started',flush=True)\ntime.sleep(30)";
+        let script = "import os,time,pathlib\npathlib.Path('parent.pid').write_text(str(os.getpid()))\npid=os.fork()\nif pid==0:\n os.setsid()\n pathlib.Path('escaped.tmp').write_text(str(os.getpid()))\n os.rename('escaped.tmp','escaped.pid')\nprint('started',flush=True)\ntime.sleep(30)";
         let result = execute(&mut workspace, &config, &json!({"argv":[python,"-c",script],"cwd":".","timeout_ms":1,"then":[["/bin/sh","-c","touch unexpected"]]})).unwrap();
         assert!(
             interrupter.join().unwrap(),
