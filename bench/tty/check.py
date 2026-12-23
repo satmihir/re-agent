@@ -1356,6 +1356,20 @@ SCENARIOS = {
             ("expect", "region_after_output"), ("expect", "status_row_last"),
         ],
     },
+    "input-history-repeated": {
+        "script": [reply("First accepted."), reply("Second accepted."), reply("Third accepted.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "repeat input"), ("key", "enter"), ("wait", "First accepted.", 5),
+            ("type", "other input"), ("key", "enter"), ("wait", "Second accepted.", 5),
+            ("type", "repeat input"), ("key", "enter"), ("wait", "Third accepted.", 5),
+            ("wait_check", "input_history", ["repeat input", "other input", "repeat input"]),
+            ("key", "ctrl-d"), ("exit", 0, "", 5), ("restart", "alias"),
+            ("wait_status", "scripted / low", 5), ("key", "up"),
+            ("wait_check", "input_rows", ["❯ repeat input"]),
+            ("show", "The last repeated input remains available after restart"),
+        ],
+    },
     "input-history-restart": {
         "script": [reply("History turn accepted.")],
         "steps": [

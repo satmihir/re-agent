@@ -589,12 +589,14 @@ impl Input {
         self.history_failed = true;
     }
     fn remember(&mut self, text: &str) {
-        if text.trim().is_empty() || self.history.last().is_some_and(|last| last == text) {
+        if text.trim().is_empty() {
             return;
         }
-        self.history.push(text.to_string());
-        if self.history.len() > 500 {
-            self.history.remove(0);
+        if !self.history.last().is_some_and(|last| last == text) {
+            self.history.push(text.to_string());
+            if self.history.len() > 500 {
+                self.history.remove(0);
+            }
         }
         if !self.history_failed {
             if let Some(workspace) = &self.history_workspace {
