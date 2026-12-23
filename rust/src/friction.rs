@@ -342,7 +342,14 @@ impl Run {
             let args = call
                 .arguments
                 .as_str()
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|raw| {
+                    static SCHEMA: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+                        serde_json::from_str(include_str!("schemas/report_friction.json")).unwrap()
+                    });
+                    crate::tools::decode_arguments(raw, &SCHEMA)
+                        .ok()
+                        .or_else(|| serde_json::from_str::<Value>(raw).ok())
+                })
                 .filter(Value::is_object)
                 .unwrap_or(Value::Null);
             let category = text(&args, "category", "other");
