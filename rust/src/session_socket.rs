@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// MAX_LINE bounds one request; messages fit the Session API's own 10 MiB limit.
-const MAX_LINE: u64 = 11 << 20;
+/// MAX_LINE bounds one request: the Session API's 10 MiB message as six-byte JSON escapes, plus its envelope.
+const MAX_LINE: u64 = 64 << 20;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -258,9 +258,13 @@ pub(crate) fn answer(
     let mut reader = BufReader::new(stream);
     loop {
         let mut line = String::new();
-        match (&mut reader).take(MAX_LINE).read_line(&mut line) {
+        match (&mut reader).take(MAX_LINE + 1).read_line(&mut line) {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
+        }
+        if line.len() as u64 > MAX_LINE {
+            let _ = writer.write_all(b"{\"error\":{\"code\":\"invalid_argument\",\"message\":\"request line too large\"}}\n");
+            return;
         }
         busy.fetch_add(1, Ordering::AcqRel);
         let reply = match serde_json::from_str::<Request>(&line) {
