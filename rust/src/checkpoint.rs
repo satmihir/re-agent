@@ -1515,7 +1515,7 @@ mod tests {
             json!([]),
         );
         let body = crate::openai::encode_request(&request, false).unwrap();
-        assert_eq!(crate::raw::bytes(&body["input"][1]).unwrap(), native);
+        assert_eq!(crate::raw::bytes(&body["input"][2]).unwrap(), native);
         let wire = crate::types::json_bytes(&body);
         let compact = b"{\"type\":\"reasoning\",\"id\":\"\\u0061\",\"n\":1e+02,\"n\":-0.0,\"opaque\":\"\xff\xfe\"}";
         assert!(wire.windows(compact.len()).any(|w| w == compact));

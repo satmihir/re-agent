@@ -128,14 +128,17 @@ fn effort_changes_do_not_present_pinned_effort_as_current() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(requests.len(), 4);
-    let instructions = requests[0]["instructions"].as_str().unwrap();
+    assert_eq!(requests[0]["input"][0]["role"], "developer");
+    let instructions = requests[0]["input"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap();
     assert!(
         instructions
             .contains("Reasoning effort at prompt pin: high (may change during the Session)"),
         "{instructions}"
     );
     for request in &requests[1..] {
-        assert_eq!(request["instructions"], requests[0]["instructions"]);
+        assert_eq!(request["input"][0], requests[0]["input"][0]);
     }
     assert_eq!(requests[0]["reasoning"]["effort"], "high");
     assert_eq!(requests[1]["reasoning"]["effort"], "medium");

@@ -108,6 +108,11 @@ fn encode(req: &Value, proxied: bool, stream: bool) -> Result<Value, String> {
         return Err(format!("request has {preview_count} active image previews, over the {} preview limit; retire older previews with context GC or start a new run", crate::image_context::MAX_PREVIEWS));
     }
     let mut input = Vec::new();
+    // A developer message, not the `instructions` field: gpt-6.2-sol reads that field uncached on
+    // every request, while a first message is cached with the rest of the prefix.
+    if !s(req, "instructions").is_empty() {
+        input.push(json!({"role":"developer","content":[{"type":"input_text","text":s(req,"instructions")}]}));
+    }
     let mut previews = Vec::new();
     for entry in array(req, "history") {
         match s(entry, "kind") {
@@ -153,7 +158,7 @@ fn encode(req: &Value, proxied: bool, stream: bool) -> Result<Value, String> {
     if req["web_search"] == true {
         tools.push(json!({"type":"web_search"}));
     }
-    let mut body = json!({"model":s(req,"model"),"instructions":s(req,"instructions"),"input":input,"tools":tools});
+    let mut body = json!({"model":s(req,"model"),"input":input,"tools":tools});
     if req["fast"] == true {
         body["service_tier"] = json!("priority");
     }
@@ -853,6 +858,18 @@ mod tests {
     }
 
     #[test]
+    fn instructions_are_the_first_input_message_not_a_request_field() {
+        let request = json!({"model":"m","instructions":"rules","history":[{"kind":"user","user":{"text":"hi"}}]});
+        let body = encode_request(&request, false).unwrap();
+        assert!(body.get("instructions").is_none());
+        assert_eq!(
+            body["input"][0],
+            json!({"role":"developer","content":[{"type":"input_text","text":"rules"}]})
+        );
+        assert_eq!(body["input"][1]["role"], "user");
+    }
+
+    #[test]
     fn astra_requests_encode_catalog_efforts_verbosity_and_tools() {
         let info = crate::catalog::model_info("gpt-6-astra");
         for effort in info["efforts"].as_array().unwrap() {
@@ -946,7 +963,7 @@ mod tests {
         let text = crate::raw::string(b"raw\xff\xc0\x80\xef\xbf\xbd<&>\r");
         let mut request = json!({"model":"m","instructions":"i","history":[{"kind":"user","user":{"text":text,"workspace":{"branch":"a"}}}]});
         let body = encode_request(&request, false).unwrap();
-        assert_eq!(body["input"][0]["content"][0]["text"], text);
+        assert_eq!(body["input"][1]["content"][0]["text"], text);
         let expected = "\"text\":\"raw\\ufffd\\ufffd\\ufffd�\\u003c\\u0026\\u003e\\r\"".as_bytes();
         let wire = json_bytes(&body);
         assert!(wire

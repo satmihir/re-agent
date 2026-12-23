@@ -408,8 +408,9 @@ mod tests {
     fn fresh_stage_bypasses_window_not_encoded_request_limit() {
         let mut config = config();
         config["context_window_tokens"] = json!(1);
+        config["prompt"]["text"] = json!("x");
         let (_, base) = stage(&config, &[], 1000.).unwrap();
-        config["prompt"]["text"] = json!("x".repeat(crate::openai::MAX_REQUEST_BYTES - base));
+        config["prompt"]["text"] = json!("x".repeat(crate::openai::MAX_REQUEST_BYTES - base + 1));
         assert_eq!(
             stage(&config, &[], 1000.).unwrap().1,
             crate::openai::MAX_REQUEST_BYTES

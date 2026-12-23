@@ -257,7 +257,7 @@ fn a_chat_makes_an_image_in_its_folder_reports_it_and_continues_to_a_reply() {
         1,
         "{schema}"
     );
-    assert_eq!(first["instructions"], PROMPT);
+    assert_eq!(first["input"][0]["content"][0]["text"], PROMPT);
 
     // While the Images API works, the reply preview says an image is being made.
     assert_eq!(
@@ -317,7 +317,7 @@ fn a_chat_makes_an_image_in_its_folder_reports_it_and_continues_to_a_reply() {
     assert_eq!(images(&root), saved);
     assert!(!root.join("image-1.json").exists());
     let aside = request(&root, "chat-2.json");
-    assert_eq!(aside["instructions"], first["instructions"]);
+    assert_eq!(aside["input"][0], first["input"][0]);
     assert_eq!(aside["tools"], first["tools"]);
     assert!(aside.to_string().contains("input_image"));
     api.close().unwrap();
@@ -552,7 +552,7 @@ fn a_host_session_with_files_and_no_commands_keeps_its_prompt_note_and_limits_ac
 
     // The host's text replaces re:agent's rules; the Runtime block still describes the folder.
     let first = request(&root, "chat-0.json");
-    let instructions = first["instructions"].as_str().unwrap();
+    let instructions = first["input"][0]["content"][0]["text"].as_str().unwrap();
     assert!(instructions.starts_with(PROMPT), "{instructions}");
     assert!(instructions.contains("# Runtime"), "{instructions}");
     assert!(

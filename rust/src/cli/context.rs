@@ -310,7 +310,7 @@ mod tests {
             );
             let body = crate::provider::encode_request(&cfg, &request).unwrap();
             let content = if provider == "openai" {
-                &body["input"][0]["content"]
+                &body["input"][1]["content"]
             } else {
                 &body["messages"][0]["content"]
             };

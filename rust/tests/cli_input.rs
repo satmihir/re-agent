@@ -47,11 +47,11 @@ fn preview_preserves_prompt_file_and_stdin_bytes() {
         assert!(
             output.stdout.windows(expected.len()).any(|w| w == expected),
             "{}",
-            request["input"][0]["content"][0]
+            request["input"][1]["content"][0]
         );
         assert!(!String::from_utf8_lossy(&output.stdout).contains("__reagent_raw_string"));
         assert_eq!(
-            request["input"][0]["content"][0]["text"],
+            request["input"][1]["content"][0]["text"],
             "  raw\u{fffd}\u{fffd}\u{fffd}\u{fffd} \r"
         );
     }
