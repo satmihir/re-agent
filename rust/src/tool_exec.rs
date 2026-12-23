@@ -979,6 +979,9 @@ fn run(
         if truncated {
             c.omitted = c.seen - c.head.len() - c.tail.len();
         }
+        if !truncated {
+            c.head.append(&mut c.tail);
+        }
         let text = c.render();
         encoding |= std::str::from_utf8(&c.head).is_err() || std::str::from_utf8(&c.tail).is_err();
         c.head = utf8(&c.head).into_bytes();
