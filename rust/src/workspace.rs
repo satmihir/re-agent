@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 #[cfg(test)]
 use std::process::Command;
@@ -314,10 +314,14 @@ pub fn publish(path: &Path, content: &[u8], mode: u32, create: bool) -> Result<(
         let mut file = fs::OpenOptions::new()
             .create_new(true)
             .write(true)
+            .mode(if create { mode } else { 0o600 })
             .open(&temporary)?;
         file.write_all(content)?;
+        // A new file keeps what the umask left of `mode`; an overwrite restores the original's.
+        if !create {
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
         drop(file);
-        fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
         if create {
             fs::hard_link(&temporary, path)
         } else {
