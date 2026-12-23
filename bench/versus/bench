@@ -851,10 +851,9 @@ def write_report(name, sources=None):
 
 def default_name(spec):
     day = datetime.date.today().strftime("%Y%m%d")
+    builds = spec["builds"]
     stem = f"{day}-{spec['model']}-{spec['effort']}-" + "-".join(
-        {"reagent": spec["builds"].get("reagent", {}).get("short", ""),
-         "codex": "codex" + spec["builds"].get("codex", {}).get("version", " ").split()[-1]}[a]
-        for a in spec["agents"])
+        builds[a]["short"] if a == "reagent" else "codex" + builds[a]["version"].split()[-1] for a in spec["agents"])
     stem = "".join(c if c.isalnum() or c in "-." else "-" for c in stem)
     name, n = stem, 1
     while os.path.exists(round_dir(name)):

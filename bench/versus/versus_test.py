@@ -211,6 +211,13 @@ class Rounds(unittest.TestCase):
         with self.assertRaises(bench.BenchError):
             bench.summarize("ours", {"codex": "other-model"})
 
+    def test_a_round_of_one_agent_is_named_after_that_agent_alone(self):
+        spec = {"model": "m", "effort": "medium", "agents": ["reagent"], "builds": {"reagent": {"short": "abc1234"}}}
+        self.assertTrue(bench.default_name(spec).endswith("-m-medium-abc1234"))
+        spec = {**spec, "agents": ["reagent", "codex"],
+                "builds": {**spec["builds"], "codex": {"version": "codex-cli 0.1.0"}}}
+        self.assertTrue(bench.default_name(spec).endswith("-m-medium-abc1234-codex0.1.0"))
+
     def test_two_runs_side_by_side(self):
         ours = result("reagent", "a", 1, 0.0192, 10, turns=transcript.read_reagent(os.path.join(TESTDATA, "reagent-events.jsonl")))
         theirs = result("codex", "a", 2, 0.0274, 10, turns=transcript.read_codex(os.path.join(TESTDATA, "codex-rollout.jsonl")))
