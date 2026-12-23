@@ -272,7 +272,11 @@ fn inspect_inner(root: &Path, config: &Value, args: &Value) -> Result<Value, Str
         }
     };
     if top.seen > LIMIT
-        || std::fs::canonicalize(utf8(&top.bytes).trim()).map_or(true, |p| !root.starts_with(p))
+        || std::str::from_utf8(&top.bytes)
+            .ok()
+            .and_then(|s| s.strip_suffix('\n'))
+            .and_then(|s| std::fs::canonicalize(s).ok())
+            .map_or(true, |p| !root.starts_with(p))
     {
         return Ok(fail(
             "not_repository",
