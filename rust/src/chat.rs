@@ -157,6 +157,12 @@ impl Chat {
         Ok(snapshot)
     }
 
+    fn bind_consent(&mut self, snapshot: &SessionSnapshot) -> Result<(), ApiError> {
+        self.input.bind_workspace_consent(&self.api)?;
+        self.input
+            .bind_mcp_consent(&self.api, snapshot.mcp_notice.is_some())
+    }
+
     fn skills(&mut self) -> Result<(Vec<crate::skills::Skill>, Vec<String>), ApiError> {
         let workspace = self.refresh()?.workspace;
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -320,10 +326,12 @@ impl Chat {
         if command.replacement_session.is_some() {
             self.api = self.api.get_replacement()?;
             self.last_run = None;
-            self.input.bind_workspace_consent(&self.api)?;
+            let snapshot = self.refresh()?;
+            self.bind_consent(&snapshot)?;
             self.resume_hint();
+        } else {
+            self.refresh()?;
         }
-        self.refresh()?;
         Ok(Some(command))
     }
 
@@ -785,6 +793,22 @@ impl Chat {
     }
 
     fn command(&mut self, raw: &[u8]) -> Result<Option<Vec<u8>>, ApiError> {
+        let end = raw
+            .iter()
+            .position(u8::is_ascii_whitespace)
+            .unwrap_or(raw.len());
+        let name = std::str::from_utf8(&raw[..end]).unwrap_or("");
+        let no_arguments = name == "/exit"
+            || COMMANDS
+                .iter()
+                .any(|(command, arguments, _)| *command == name && arguments.is_empty());
+        if no_arguments && end < raw.len() {
+            if raw.contains(&b'\n') {
+                return Ok(Some(raw.to_vec()));
+            }
+            self.say(&format!("usage: {name}"));
+            return Ok(None);
+        }
         let semantic = String::from_utf8_lossy(raw);
         let (command, arg) = semantic
             .split_once(' ')
@@ -1040,7 +1064,12 @@ fn skill_listing((skills, warnings): (Vec<crate::skills::Skill>, Vec<String>)) -
 }
 
 /// Run reads a conversation from stdin and translates local commands into typed SessionApi operations.
-pub fn run(mut cfg: Value) -> i32 {
+pub fn run(cfg: Value) -> i32 {
+    run_with_mcp(cfg, None)
+}
+
+/// Runs chat with the CLI's explicitly selected discovery endpoints.
+pub(crate) fn run_with_mcp(mut cfg: Value, mcp: Option<crate::mcp::Discovery>) -> i32 {
     cfg["_display"] = json!(true);
     cfg["checkpoint_enabled"] = json!(text(&cfg, "provider") != "scripted");
     if text(&cfg, "session_id").is_empty() {
@@ -1049,7 +1078,11 @@ pub fn run(mut cfg: Value) -> i32 {
     let recap = yes(&cfg, "recap");
     let input = Input::new();
     cfg["background_exec"] = json!(input.interactive());
-    let api = match session_api::open_resolved(cfg, input.region()) {
+    cfg.as_object_mut().unwrap().remove("_mcp_consent");
+    if mcp.is_some() && input.region().is_some() {
+        cfg["_mcp_consent"] = json!(true);
+    }
+    let api = match session_api::open_resolved(cfg, input.region(), mcp) {
         Ok(api) => api,
         Err(error) => {
             eprintln!("error: {error}");
@@ -1081,7 +1114,10 @@ pub fn run(mut cfg: Value) -> i32 {
             return 2;
         }
     }
-    if let Err(error) = chat.input.bind_workspace_consent(&chat.api) {
+    if let Some(notice) = &snapshot.mcp_notice {
+        chat.say(notice);
+    }
+    if let Err(error) = chat.bind_consent(&snapshot) {
         chat.failure(&error);
         return 2;
     }
@@ -1135,7 +1171,7 @@ pub fn run(mut cfg: Value) -> i32 {
         interrupted = None;
         let mut turn = if let Some(bytes) = bytes {
             let raw = crate::cli::trim_bytes(&bytes);
-            if raw == b"/exit" || raw.starts_with(b"/exit ") {
+            if raw == b"/exit" {
                 break 0;
             }
             match chat.command(raw) {

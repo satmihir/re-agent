@@ -114,6 +114,7 @@ pub(crate) const ANTHROPIC_BLOCK: Shape = Object(
         ("text", String),
         ("id", String),
         ("name", String),
+        ("tool_use_id", String),
         ("input", Raw),
         ("content", Raw),
         ("citations", RawArray),

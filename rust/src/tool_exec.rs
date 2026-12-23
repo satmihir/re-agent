@@ -979,16 +979,17 @@ fn run(
         if truncated {
             c.omitted = c.seen - c.head.len() - c.tail.len();
         }
+        if !truncated {
+            c.head.append(&mut c.tail);
+        }
         let text = c.render();
         encoding |= std::str::from_utf8(&c.head).is_err() || std::str::from_utf8(&c.tail).is_err();
-        c.head = utf8(&c.head).into_bytes();
-        c.tail = utf8(&c.tail).into_bytes();
         data[*prefix] = json!(text);
         data[format!("{prefix}_bytes_seen")] = json!(c.seen);
         data[format!("{prefix}_truncated")] = json!(truncated);
     }
     data["encoding_replaced"] = json!(encoding);
-    let (code, message, effect) = if cancellation.load(Ordering::Acquire) {
+    let (code, message, effect) = if captured.cancelled {
         data["termination_reason"] = json!("cancelled");
         (
             "cancelled",
@@ -1042,7 +1043,8 @@ fn run(
         };
         let p = if i == 0 { "stdout" } else { "stderr" };
         let before = data[p].as_str().unwrap().len();
-        let text = captures[i].trim(before / 2);
+        let raw_bytes = captures[i].head.len() + captures[i].tail.len();
+        let text = captures[i].trim((before / 2).min(raw_bytes / 2));
         data[p] = json!(if text.len() >= before {
             String::new()
         } else {
@@ -1739,7 +1741,7 @@ mod cancellation_tests {
             }
             ready.exists()
         });
-        let script = "import os,time,pathlib\npathlib.Path('parent.pid').write_text(str(os.getpid()))\npid=os.fork()\nif pid==0:\n os.setsid()\n pathlib.Path('escaped.pid').write_text(str(os.getpid()))\nprint('started',flush=True)\ntime.sleep(30)";
+        let script = "import os,time,pathlib\npathlib.Path('parent.pid').write_text(str(os.getpid()))\npid=os.fork()\nif pid==0:\n os.setsid()\n pathlib.Path('escaped.tmp').write_text(str(os.getpid()))\n os.rename('escaped.tmp','escaped.pid')\nprint('started',flush=True)\ntime.sleep(30)";
         let result = execute(&mut workspace, &config, &json!({"argv":[python,"-c",script],"cwd":".","timeout_ms":1,"then":[["/bin/sh","-c","touch unexpected"]]})).unwrap();
         assert!(
             interrupter.join().unwrap(),

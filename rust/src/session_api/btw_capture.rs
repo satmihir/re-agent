@@ -97,7 +97,7 @@ pub(super) fn prepare(
         &session.config,
         crate::run_loop::scope("", "", 0),
         &[],
-        crate::tools::specs(&session.config),
+        session.tool_specs(),
     );
     let mut prefix = json!({"instructions":request["instructions"],"tools":request["tools"]});
     // Match the parent's next request, not an inherited fork's expired first-request markers.

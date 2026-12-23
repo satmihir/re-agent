@@ -125,6 +125,16 @@ fn read_files(
     }
     let mut files = vec![];
     let mut omitted = vec![];
+    let all_paths: Vec<String> = found.iter().map(|(abs, _)| ws.relative(abs)).collect();
+    if !fits(
+        ws,
+        &json!({"files":files,"errors":errors,"omitted":all_paths}),
+    ) {
+        return Err(fail(
+            "result_too_large",
+            "file paths and errors do not fit in one result",
+        ));
+    }
     let mut complete = true;
     for (i, (abs, snap)) in found.iter().enumerate() {
         let total = snap.lines.len();
@@ -135,22 +145,19 @@ fn read_files(
         // Reserving every later path as omitted keeps the final result within the bound.
         let later = found[i + 1..].iter().map(|(abs, _)| ws.relative(abs));
         let bound: Vec<String> = omitted.iter().cloned().chain(later).collect();
-        let shown = fit_elements(ws, total.min(limit), |n| {
+        let build = |n| {
             let shown = [files.as_slice(), &[entry(n)]].concat();
             json!({"files":shown,"errors":errors,"omitted":bound})
-        });
-        if shown == 0 && total > 0 {
+        };
+        let shown = fit_elements(ws, total.min(limit), build);
+        if shown == 0 && (total > 0 || !fits(ws, &build(0))) {
             omitted.push(ws.relative(abs));
             complete = false;
             continue;
         }
         complete &= shown == total;
         files.push(entry(shown));
-    }
-    for (abs, snap) in &found {
-        if !omitted.contains(&ws.relative(abs)) {
-            ws.remember(abs, &snap.sha256);
-        }
+        ws.remember(abs, &snap.sha256);
     }
     let data = json!({"files":files,"errors":errors,"omitted":omitted});
     let mut out = workspace_outcome(ws, data, "none");
@@ -195,6 +202,7 @@ fn list_files(ws: &Workspace, args: &Value) -> Result<Value, Value> {
 
 struct Scan {
     matches: Vec<Value>,
+    match_bytes: usize,
     evidence: Vec<Option<(PathBuf, String)>>,
     preview_start: Option<usize>,
     files: usize,
@@ -207,7 +215,7 @@ struct Scan {
 }
 impl Scan {
     fn full(&self) -> bool {
-        self.matches.len() >= self.limit
+        self.matches.len() >= self.limit || self.reason.as_deref() == Some("result_bytes")
     }
     fn skip(&mut self) {
         self.skipped += 1;
@@ -257,9 +265,14 @@ impl Scan {
                     result["match_end_byte"] = json!(match_end);
                     result["edit_ready"] = json!(edit_ready);
                 }
+                self.match_bytes += crate::types::json_string(&result).len() + 1;
                 self.matches.push(result);
                 self.evidence
                     .push(edit_ready.then(|| (p.to_path_buf(), snap.sha256.clone())));
+                if self.match_bytes > MAX_RESULT_BYTES {
+                    self.stop("result_bytes");
+                    return;
+                }
             }
         }
         if self.full() {
@@ -295,13 +308,16 @@ impl Scan {
                 if self.full() {
                     break;
                 }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if withheld(&name) {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    self.skip();
+                    continue;
+                };
+                if withheld(name) {
                     continue;
                 }
                 if entry.file_type().is_ok_and(|t| t.is_dir())
-                    && ["node_modules", "vendor", ".venv", "venv", "dist", "build"]
-                        .contains(&name.as_str())
+                    && ["node_modules", "vendor", ".venv", "venv", "dist", "build"].contains(&name)
                 {
                     continue;
                 }
@@ -420,6 +436,7 @@ fn search_text(ws: &mut Workspace, args: &Value) -> Result<Value, Value> {
     }
     let mut scan = Scan {
         matches: vec![],
+        match_bytes: 0,
         evidence: vec![],
         preview_start,
         files: 0,
@@ -831,33 +848,44 @@ fn plan_edit(ws: &Workspace, args: &Value) -> Result<PlannedEdit, Value> {
     if !edits.is_empty() && skipped.len() == edits.len() {
         return Err(fail("invalid_arguments", "every edit changes nothing"));
     }
-    let mut counts = vec![0usize; edits.len()];
-    let mut after = String::new();
+    let mut size = Some(0usize);
     let mut from = 0;
     let mut previous = 0;
-    for (start, end, i) in matches {
+    for &(start, end, i) in &matches {
         if start < from {
             return Err(fail(
                 "invalid_arguments",
                 &format!("edits[{previous}] and edits[{i}]: matched ranges overlap"),
             ));
         }
+        size = size
+            .and_then(|n| n.checked_add(start - from))
+            .and_then(|n| n.checked_add(edits[i].new.len()));
+        from = end;
+        previous = i;
+    }
+    size = size
+        .and_then(|n| n.checked_add(before.len() - from))
+        .and_then(|n| n.checked_add(append.len()));
+    let Some(size) = size.filter(|&n| n <= MAX_FILE_BYTES) else {
+        return Err(fail(
+            "file_too_large",
+            &format!("the result would exceed the {MAX_FILE_BYTES} byte limit"),
+        ));
+    };
+    let mut counts = vec![0usize; edits.len()];
+    let mut after = String::with_capacity(size);
+    let mut from = 0;
+    for (start, end, i) in matches {
         after.push_str(&before[from..start]);
         after.push_str(&edits[i].new);
         if edits[i].old != edits[i].new {
             counts[i] += 1;
         }
         from = end;
-        previous = i;
     }
     after.push_str(&before[from..]);
     after.push_str(&append);
-    if after.len() > MAX_FILE_BYTES {
-        return Err(fail(
-            "file_too_large",
-            &format!("the result would exceed the {MAX_FILE_BYTES} byte limit"),
-        ));
-    }
     if after.contains('\0') {
         return Err(fail("binary_file", "the result would contain NUL bytes"));
     }

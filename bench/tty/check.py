@@ -4,7 +4,8 @@
 
 `make tty-check` builds the binary and runs every scenario. Most start
 `reagent chat --scripted`; startup scenarios use a local HTTP fixture and real
-checkpoints. Auto startup uses an offline proxy without making requests.
+checkpoints, and MCP consent uses local provider and MCP endpoints. Auto startup
+uses an offline proxy without making requests.
 Each runs in a pty of a fixed size, answers the terminal queries a
 real terminal would, and interprets the output with an
 independent emulator (vt.py). Screens marked `show` are printed so a reviewer
@@ -63,6 +64,13 @@ def tool(text, call_id, name, arguments):
 
 LONG_REPLY = "\n".join("reply line %02d of a long answer" % i for i in range(1, 41))
 LONG_AGENT_NAME = "long-worker-" + "a" * 48
+
+MCP_TOOL = "record_note"
+MCP_ARGUMENTS = {"note": "before\x1b[9666m\nafter\u202e"}
+MCP_RESULT = "Loopback note recorded."
+MCP_DENIED = "Default denial returned to the model."
+MCP_ALLOWED = "Approved call returned to the model."
+MCP_REPEAT_DENIED = "Repeat call required its own decision."
 
 EXEC_TAIL_SCRIPT = """import json
 import os
@@ -132,6 +140,7 @@ EXEC_TAIL_FIRST_STDOUT = "".join(f"TAIL stdout {number}\n" for number in range(1
 #   ("wait_status", text, seconds) wait for text below the last drawn prompt rule
 #   ("wait_absent", text, seconds) wait until transient screen text disappears
 #   ("release_file", name)      release an exec fixture's workspace file gate
+#   ("mcp_calls", count)        assert the loopback tools/call request count
 #   ("stall_exec_timeout",)     observe exec termination without reading the pty
 #   ("animate", seconds)        assert bubble and elapsed time advance while held
 #   ("idle", seconds)           let output settle
@@ -333,6 +342,54 @@ SCENARIOS = {
             ("wait_status", "scripted / low", 5),
             ("show", "API Reset replaces the opening, preserves the script cursor and accepts the next turn"),
             ("expect", "region_after_output"), ("expect", "status_row_last"),
+        ],
+    },
+    "chat-mcp-registered-read": {
+        "mcp_consent": True,
+        "registered_read": True,
+        "steps": [
+            ("wait_status", "gpt-6.1-sol", 5),
+            ("type", "Read the note."), ("key", "enter"),
+            ("wait", MCP_ALLOWED, 5), ("mcp_calls", 1),
+            ("expect", "raw_lacks", "MCP consent"),
+            ("show", "Registered MCP read completes without a consent picker"),
+            ("key", "ctrl-d"), ("exit", 0, "", 5),
+        ],
+    },
+    "chat-mcp-consent": {
+        "mcp_consent": True,
+        "size": (28, 100),
+        "steps": [
+            ("wait_status", "gpt-6.1-sol", 5),
+            ("type", "Try recording a note."), ("key", "enter"),
+            ("wait_check", "screen_has", "❯ 2  Deny"),
+            ("expect", "mcp_review"),
+            ("expect", "raw_lacks", "\x1b[9666m"), ("expect", "raw_lacks", "\u202e"),
+            ("mcp_calls", 0),
+            ("show", "MCP consent shows the exact escaped arguments and defaults to Deny"),
+            ("key", "enter"), ("wait", MCP_DENIED, 5),
+            ("mcp_calls", 0),
+            ("type", "/reset"), ("key", "enter"),
+            ("wait", "fresh session; the conversation so far is no longer sent", 5),
+            ("type", "Ask again in the new Session."), ("key", "enter"),
+            ("wait_check", "screen_has", "❯ 2  Deny"),
+            ("type", "\x1b[I\x1b[O\x1b[12;34R"), ("type", "y1q\t"),
+            ("paste", "Allow once\r\x1b[A\r"),
+            ("expect", "screen_has", "❯ 2  Deny"),
+            ("expect", "mcp_review"), ("mcp_calls", 0),
+            ("key", "up"), ("wait_check", "screen_has", "❯ 1  Allow once"),
+            ("mcp_calls", 0),
+            ("key", "enter"), ("wait", MCP_ALLOWED, 5),
+            ("mcp_calls", 1),
+            ("type", "Repeat the identical call."), ("key", "enter"),
+            ("wait_check", "screen_has", "❯ 2  Deny"),
+            ("expect", "mcp_review"), ("mcp_calls", 1),
+            ("show", "Allow once after Reset sends one call; the identical next call needs fresh consent"),
+            ("key", "enter"), ("wait", MCP_REPEAT_DENIED, 5),
+            ("wait_status", "gpt-6.1-sol", 5),
+            ("mcp_calls", 1),
+            ("expect", "region_after_output"), ("expect", "status_row_last"),
+            ("key", "ctrl-d"), ("exit", 0, "", 5),
         ],
     },
     "chat-api-workspace-deny-reset-allow": {
@@ -620,6 +677,20 @@ SCENARIOS = {
             ("show", "Invalid paste followed by clean Ctrl-C cancellation"),
         ],
     },
+    "image-oriented-preview": {
+        "chatgpt": True,
+        "image_tools": True,
+        "image_orientation": True,
+        "size": (24, 110),
+        "steps": [
+            ("wait_status", "gpt-6-luna / medium", 5),
+            ("type", "inspect the rotated image"), ("key", "enter"),
+            ("wait", "Image input received; please configure OPENAI_API_KEY for generation.", 10),
+            ("show", "An oriented preview is not reported as resized"),
+            ("expect", "raw_has", "3 × 2"),
+            ("expect", "raw_lacks", "preview resized"),
+        ],
+    },
     "image-view-and-missing-key": {
         "chatgpt": True,
         "image_tools": True,
@@ -680,6 +751,8 @@ SCENARIOS = {
             ("expect", "screen_has", "12  gpt-6.2-astra"),
             ("expect", "screen_has", "13  gpt-6.3-astra"),
             ("expect", "screen_has", "14  claude-fable-5-2"),
+            ("expect", "screen_has", "15  claude-opus-5-6"),
+            ("expect", "screen_has", "16  claude-sonnet-5-6"),
             ("expect", "screen_lacks", "gpt-5.6"),
             ("expect", "screen_lacks", "claude-haiku-4-5"),
             ("expect", "screen_lacks", "effort unverified"),
@@ -874,6 +947,18 @@ SCENARIOS = {
             ("wait", "Next ordinary turn works.", 5),
             ("wait_status", "scripted", 5),
             ("expect", "status_row_last"),
+        ],
+    },
+    "batch-read-partial": {
+        "file_diffs": True,
+        "size": (24, 100),
+        "script": [tool("", "batch-read", "read_file", {"paths": ["alpha.txt", "beta.txt", "missing.txt"]}), reply("Read complete.")],
+        "steps": [
+            ("wait_status", "scripted", 5),
+            ("type", "read the batch"), ("key", "enter"),
+            ("wait", "Read complete.", 8),
+            ("show", "A partially failed batch read is visible in chat"),
+            ("expect", "all_lines", ["read_file", "1 failed", "Read complete."]),
         ],
     },
     "file-diffs": {
@@ -1283,6 +1368,20 @@ SCENARIOS = {
             ("expect", "region_after_output"), ("expect", "status_row_last"),
         ],
     },
+    "input-history-repeated": {
+        "script": [reply("First accepted."), reply("Second accepted."), reply("Third accepted.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "repeat input"), ("key", "enter"), ("wait", "First accepted.", 5),
+            ("type", "other input"), ("key", "enter"), ("wait", "Second accepted.", 5),
+            ("type", "repeat input"), ("key", "enter"), ("wait", "Third accepted.", 5),
+            ("wait_check", "input_history", ["repeat input", "other input", "repeat input"]),
+            ("key", "ctrl-d"), ("exit", 0, "", 5), ("restart", "alias"),
+            ("wait_status", "scripted / low", 5), ("key", "up"),
+            ("wait_check", "input_rows", ["❯ repeat input"]),
+            ("show", "The last repeated input remains available after restart"),
+        ],
+    },
     "input-history-restart": {
         "script": [reply("History turn accepted.")],
         "steps": [
@@ -1317,6 +1416,17 @@ SCENARIOS = {
             ("show", "A second workspace with the same HOME has independent input history"),
         ],
     },
+    "paste-controls-are-text": {
+        "script": [reply("paste accepted")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("paste", "caféX\x7fZ\n\x1b[31mred\x1b[0m\x03end"),
+            ("wait_check", "input_rows", ["❯ caféX\\x7fZ", "  \\x1b[31mred\\x1b[0m\\x03end"]),
+            ("show", "Pasted control characters are shown safely rather than editing the draft"),
+            ("key", "enter"), ("wait", "paste accepted", 5),
+            ("wait_check", "dispatched_prompts", ["caféX\x7fZ\n\x1b[31mred\x1b[0m\x03end"]),
+        ],
+    },
     "paste-and-submit": {
         "script": [reply("got it")],
         "steps": [
@@ -1333,6 +1443,18 @@ SCENARIOS = {
             ("wait_check", "dispatched_prompts", ["line one\nline two"]),
             ("expect", "no_adjacent_rules"),
             ("expect", "status_row_last"),
+        ],
+    },
+    "paste-no-argument-command": {
+        "script": [reply("First turn kept."), reply("Pasted path accepted.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "remember previous work"), ("key", "enter"),
+            ("wait", "First turn kept.", 5),
+            ("paste", "/reset documentation\nPlease inspect src/naïve file.txt"),
+            ("key", "enter"), ("wait", "Pasted path accepted.", 5),
+            ("wait_check", "dispatched_prompts", ["remember previous work", "/reset documentation\nPlease inspect src/naïve file.txt"]),
+            ("show", "A pasted path after /reset is a message, not a reset"),
         ],
     },
     "tool-turn": {
@@ -1523,6 +1645,21 @@ SCENARIOS = {
             ("wait_status", "scripted / low", 5),
             ("show", "Repeated raw-mode exit and re-entry preserve editor and next-turn input"),
             ("expect", "all_lines", ["First handoff works.", "Second handoff works.", "Next turn works."]),
+            ("expect", "status_row_last"),
+        ],
+    },
+    "edit-failed-draft": {
+        "editor": "#!/bin/sh\nprintf 'saved draft\\n' > \"$1\"\nexit 7\n",
+        "script": [reply("Next ordinary turn works.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "/edit"), ("key", "enter"),
+            ("wait", "draft retained at", 5),
+            ("show", "An editor failure reports the recovery path"),
+            ("expect", "all_lines", ["command exited with status 7", "draft retained at"]),
+            ("type", "next question"), ("key", "enter"),
+            ("wait", "Next ordinary turn works.", 5),
+            ("wait_status", "scripted / low", 5),
             ("expect", "status_row_last"),
         ],
     },
@@ -2220,6 +2357,18 @@ def check_screen_has(s, text):
     return None if any(text in line for line in s.term.screen()) else "screen lacks %r" % text
 
 
+def check_mcp_review(s):
+    rows = {row.strip() for row in s.term.screen()}
+    if not any(row.startswith("MCP consent ") for row in rows):
+        return "Missing MCP consent header"
+    for line in ['Server alias: "local"', f'Endpoint: "{s.mcp_endpoint}"',
+                 f'Tool: "{MCP_TOOL}"', "Authentication: anonymous",
+                 r'Arguments: {"note":"before\u001b[9666m\nafter\u202e"}',
+                 "Warning: this tool may write to an external system.", "1  Allow once", "❯ 2  Deny"]:
+        if line not in rows:
+            return f"MCP review did not show {line!r} on a screen row"
+
+
 def check_screen_lacks(s, text):
     return "screen still shows %r" % text if any(text in line for line in s.term.screen()) else None
 
@@ -2497,6 +2646,7 @@ def check_agent_notice_width(s):
 
 
 CHECKS = {
+    "mcp_review": check_mcp_review,
     "fixture_started": check_fixture_started,
     "agent_notice_width": check_agent_notice_width,
     "agent_notice_once": check_agent_notice_once,
@@ -2565,6 +2715,123 @@ def trace_events(workspace):
     return events
 
 
+def start_mcp_consent_fixture(workspace, failures, registered_read):
+    tool_name = "read_note" if registered_read else MCP_TOOL
+    # One listener serves both endpoints so a wrongly routed request also fails the scenario.
+    provider_step = 0
+    revisions, calls = [], []
+
+    def provider_output(request, step):
+        if not {"mcp_describe", "mcp_call"} <= {tool.get("name") for tool in request["tools"]}:
+            failures.append(f"MCP fixture Model Step {step} did not declare discovery and invocation")
+
+        def call(name, arguments):
+            return [{"type": "function_call", "id": f"fc_{step}", "call_id": f"tty-{step}",
+                     "name": name, "arguments": json.dumps(arguments), "status": "completed"}]
+
+        def outcome(ordinal):
+            for item in reversed(request["input"]):
+                if item.get("type") == "function_call_output" and item.get("call_id") == f"tty-{ordinal}":
+                    return json.loads(item["output"])
+            failures.append(f"Model Step {step} did not receive the result of MCP call tty-{ordinal}")
+            return {}
+
+        # Describe, propose and finish on each side of /reset; then repeat the approved payload.
+        target = {"server": "local", "tool": tool_name}
+        if step in (1, 4):
+            return call("mcp_describe", target)
+        if step in (2, 5, 7):
+            if step != 7:
+                described = outcome(step - 1)
+                revision = (described.get("data") or {}).get("revision")
+                if described.get("ok") is not True or not isinstance(revision, str) or not revision or revision in revisions:
+                    failures.append(f"MCP description did not return a fresh revision at Model Step {step}")
+                revisions.append(revision or "")
+            return call("mcp_call", dict(target, revision=revisions[-1], arguments_json=json.dumps(MCP_ARGUMENTS)))
+        result = outcome(step - 1)
+        if step == 6 or (step == 3 and registered_read):
+            if result.get("ok") is not True or MCP_RESULT not in json.dumps(result.get("data")):
+                failures.append(f"Approved MCP call did not return the fixture result: {result!r}")
+            text = MCP_ALLOWED
+        elif step in (3, 8):
+            if (result.get("ok"), result.get("code"), result.get("effect")) != (False, "permission_denied", "none"):
+                failures.append(f"MCP denial did not return a no-effect failure: {result!r}")
+            text = MCP_DENIED if step == 3 else MCP_REPEAT_DENIED
+        else:
+            failures.append(f"Unexpected Model Step {step} in MCP fixture")
+            text = "Unexpected MCP fixture request."
+        return [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}]
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def setup(self):
+            self.request.setblocking(True)  # Accepted sockets can inherit O_NONBLOCK on macOS.
+            super().setup()
+
+        def send_body(self, status, content_type, body=b""):
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            nonlocal provider_step
+            try:
+                request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/v1/responses":
+                    provider_step += 1
+                    output = provider_output(request, provider_step)
+                    response = {"id": f"mcp-fixture-{provider_step}", "model": "gpt-6.1-sol", "status": "completed",
+                                "output": output, "usage": {"input_tokens": 11, "output_tokens": 3}}
+                    event = json.dumps({"type": "response.completed", "response": response})
+                    self.send_body(200, "text/event-stream", f"event: response.completed\ndata: {event}\n\n".encode())
+                    return
+                if self.path != "/mcp":
+                    raise ValueError(f"unexpected path {self.path!r}")
+                if "Authorization" in self.headers:
+                    failures.append("Anonymous MCP fixture received an Authorization header")
+                method = request["method"]
+                if method == "initialize":
+                    result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                              "serverInfo": {"name": "tty-fixture", "version": "1"}}
+                elif method == "notifications/initialized":
+                    self.send_body(202, "application/json")
+                    return
+                elif method == "tools/list":
+                    result = {"tools": [{"name": tool_name, "inputSchema": {
+                        "type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]}}]}
+                elif method == "tools/call":
+                    calls.append(request)
+                    if request.get("params") != {"name": tool_name, "arguments": MCP_ARGUMENTS}:
+                        failures.append("MCP call did not forward the exact reviewed tool and arguments")
+                    result = {"content": [{"type": "text", "text": MCP_RESULT}]}
+                else:
+                    raise ValueError(f"unexpected MCP method {method!r}")
+                body = json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}).encode()
+                self.send_body(200, "application/json", body)
+            except (KeyError, TypeError, ValueError) as error:
+                failures.append(f"Invalid MCP fixture request: {error}")
+                self.send_error(400)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    origin = f"http://127.0.0.1:{server.server_port}"
+    endpoint = origin + "/mcp"
+    config = "Library/Application Support" if sys.platform == "darwin" else ".config"
+    directory = os.path.join(workspace, config, "reagent")
+    os.makedirs(directory, mode=0o700)
+    fd = os.open(os.path.join(directory, "mcp.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fixture:
+        entry = {"url": endpoint}
+        if registered_read:
+            entry["read_only_tools"] = [tool_name]
+        json.dump({"servers": {"local": entry}}, fixture)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, origin, endpoint, calls
+
+
 def run(binary, name, scenario, workspace):
     failures = []
     script_path = None
@@ -2589,8 +2856,13 @@ def run(binary, name, scenario, workspace):
     if scenario.get("image_tools"):
         def chunk(kind, data):
             return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-        pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
-                  + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\xff\xff")) + chunk(b"IEND", b""))
+        if scenario.get("image_orientation"):
+            exif = b"II" + struct.pack("<HIH", 42, 8, 1) + struct.pack("<HHIHHI", 0x112, 3, 1, 6, 0, 0)
+            pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 3, 2, 8, 6, 0, 0, 0))
+                      + chunk(b"eXIf", exif) + chunk(b"IDAT", zlib.compress((b"\x00" + b"\x00\x00\xff\xff" * 3) * 2)) + chunk(b"IEND", b""))
+        else:
+            pixels = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+                      + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\xff\xff")) + chunk(b"IEND", b""))
         with open(os.path.join(workspace, "input.png"), "wb") as fixture:
             fixture.write(pixels)
     if scenario.get("no_color"):
@@ -3031,6 +3303,10 @@ def run(binary, name, scenario, workspace):
                             outputs = [item for item in body["input"] if item.get("type") == "function_call_output"]
                             if not any(part.get("type") == "input_image" for part in outputs[-1]["output"]):
                                 failures.append("view_image did not supply pixels in the next real request")
+                            if scenario.get("image_orientation"):
+                                observed = json.loads(outputs[-1]["output"][0]["text"])["data"]
+                                if observed.get("preview_resized") or (observed["preview"]["width"], observed["preview"]["height"]) != (2, 3):
+                                    failures.append("image fixture was not oriented without resizing: %r" % observed)
                         if number == 3:
                             outputs = [item for item in body["input"] if item.get("type") == "function_call_output"]
                             if json.loads(outputs[-1]["output"]).get("code") != "credentials_required":
@@ -3141,7 +3417,17 @@ def run(binary, name, scenario, workspace):
         extra_env["VISUAL"] = editor_path
     if scenario.get("context_window"):
         extra_env["REAGENT_CONTEXT_WINDOW_TOKENS"] = str(scenario["context_window"])
-    s = Session(binary, workspace, script_path, scenario.get("size", (24, 80)), extra_env, scenario.get("retry", False), scenario.get("agents", False), scenario.get("context_gc", False), scenario.get("chatgpt", False), scenario.get("login", False), scenario.get("default_model", False), scenario.get("run_prompt"), scenario.get("anthropic", False), scenario.get("fast", False), startup_argv=scenario.get("startup_argv"), recap=scenario.get("recap", True), web_search=scenario.get("web_search", False), gemini=scenario.get("gemini", False))
+    startup_argv = scenario.get("startup_argv")
+    if scenario.get("mcp_consent"):
+        server, origin, endpoint, mcp_calls = start_mcp_consent_fixture(
+            workspace, failures, scenario.get("registered_read", False))
+        extra_env.update(API_PROXY_PROVIDER="", API_PROXY_URL="", OPENAI_API_KEY="offline-fixture",
+                         REAGENT_OPENAI_BASE_URL=origin + "/v1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        startup_argv = ["chat", "--model", "gpt-6.1-sol", "--openai-auth", "key",
+                        "--no-project-instructions", "--mcp", "local"]
+    s = Session(binary, workspace, script_path, scenario.get("size", (24, 80)), extra_env, scenario.get("retry", False), scenario.get("agents", False), scenario.get("context_gc", False), scenario.get("chatgpt", False), scenario.get("login", False), scenario.get("default_model", False), scenario.get("run_prompt"), scenario.get("anthropic", False), scenario.get("fast", False), startup_argv=startup_argv, recap=scenario.get("recap", True), web_search=scenario.get("web_search", False), gemini=scenario.get("gemini", False))
+    if scenario.get("mcp_consent"):
+        s.mcp_endpoint = endpoint
     try:
         for index, step in enumerate(scenario["steps"]):
             kind, args = step[0], step[1:]
@@ -3156,6 +3442,9 @@ def run(binary, name, scenario, workspace):
             elif kind == "wait":
                 if not s.wait_for(args[0], args[1]):
                     failures.append("timed out waiting for %r" % args[0])
+            elif kind == "mcp_calls":
+                if len(mcp_calls) != args[0]:
+                    failures.append(f"MCP HTTP tools/call count was {len(mcp_calls)}, expected {args[0]}")
             elif kind == "release":
                 gates[args[0]].set()
             elif kind == "release_file":

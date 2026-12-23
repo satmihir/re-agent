@@ -24,6 +24,13 @@ Run cancellation flags. The model loop remains in `run_loop.rs`.
   and never saved, so `resume_session` restores none. `SessionSnapshot.approved_workspaces`
   lists the opening's approved roots other than `workspace`, which stays the active
   root. It is empty when no grant was given.
+- `SessionOptions.mcp_servers` selects named MCP endpoints for discovery in the
+  opening's writable root Runs outside plan mode. Hosts can show
+  `SessionSnapshot.mcp_notice` before inference; remote metadata may enter model
+  context and history. Invocation requires a registered human and approval for
+  each exact call. Selections are not saved:
+  `resume_session` enables none, and `resume_session_with_mcp(id, names)` explicitly
+  reselects for the new opening. Reset retains the selection but clears live catalogs.
 - `SessionOptions.tool_free` opens a conversation with no tools and no workspace: no tool
   declarations, no `AGENTS.md`, agents or `git_do`, and each message carries only the local
   date and time zone instead of workspace state. A response that calls tools ends the Run
@@ -698,6 +705,25 @@ neither human registration, pending approvals/answers nor additional live consen
 grants. Its ordinary launch/restored-active workspace bindings and checkpoint
 recovery behavior are unchanged: in-flight tools become explicit unknown-effect
 observations, never replayed approvals or restarted actions.
+
+## Implemented MCP consent ownership
+
+`register_mcp_consent()` returns a cloneable human guard, independent of
+workspace consent. On the Unix socket, `register_mcp_consent` with `{}` keeps
+that guard on the registering connection and returns `{}`. Only the owner can
+call `get_pending_mcp_call` (`{}`) or `resolve_mcp_call` (`{request_id, approval,
+decision}`). The decisions are `allow_once` and `deny`. Snapshots and events
+report only pending status; the endpoint and arguments are visible only to
+the owner. Identical resolution retries return the same receipt, not a second
+permit or proof of execution. Receipt IDs belong to the guard's opening and
+MCP consent role. At most 256 receipts are retained for one owner.
+
+Only the exact active Run can consume the approval. Expiry (two minutes),
+cancellation, disconnect, or retirement before the claim withdraws it, even
+if an allow receipt was returned. Reset requires a fresh registration.
+A pending `mcp_call` sends no request until approval is claimed. If the call
+may have been sent but no valid result arrives, the Run reports unknown
+effects and does not retry.
 
 ## Implemented bounded structured observations
 

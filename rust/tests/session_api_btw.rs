@@ -375,6 +375,15 @@ fn isolated_with_auth(name: &str, replies: Vec<Reply>, chatgpt: bool) -> Option<
         std::fs::write(&path, json!({"host_id":"local-host","client_id":"oaiapp_local","sub":"local-subject","access_token":"offline-access","refresh_token":"offline-refresh","id_token":"offline-identity","scope":"chatgpt.tokens.use.direct","expires_at":chrono::Utc::now().timestamp()+3600}).to_string()).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
+    // Debug-build staging of these multi-megabyte prefixes is not a latency assertion: a slow
+    // CI Mac can take over 3 s to build a reply before its headers.
+    let (seconds, response_timeout) = if name
+        == "oversized_native_and_visible_latest_sources_reject_without_fallback_or_model_work"
+    {
+        (600, "60")
+    } else {
+        (45, "3")
+    };
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .args(["--exact", name, "--nocapture"])
@@ -384,8 +393,8 @@ fn isolated_with_auth(name: &str, replies: Vec<Reply>, chatgpt: bool) -> Option<
         .env("XDG_CACHE_HOME", root.path().join("cache"))
         .env("OPENAI_API_KEY", "offline-btw-fixture")
         .env("REAGENT_OPENAI_BASE_URL", &endpoint)
-        .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "3")
-        .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "3")
+        .env("REAGENT_RESPONSE_HEADER_TIMEOUT", response_timeout)
+        .env("REAGENT_RESPONSE_IDLE_TIMEOUT", response_timeout)
         .env(ROOT, root.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -400,14 +409,6 @@ fn isolated_with_auth(name: &str, replies: Vec<Reply>, chatgpt: bool) -> Option<
             .env("API_PROXY_PROVIDER", "openai");
     }
     let mut child = command.spawn().unwrap();
-    // Debug-build staging of these multi-megabyte prefixes is not a latency assertion.
-    let seconds = if name
-        == "oversized_native_and_visible_latest_sources_reject_without_fallback_or_model_work"
-    {
-        600
-    } else {
-        45
-    };
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let timed_out = loop {
         if child.try_wait().unwrap().is_some() {

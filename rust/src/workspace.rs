@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 #[cfg(test)]
 use std::process::Command;
@@ -155,11 +155,11 @@ impl Workspace {
             }
         }
         let resolved = fs::canonicalize(probe).map_err(os_outcome)?;
-        if !resolved.starts_with(&self.root)
-            || resolved
+        if resolved.strip_prefix(&self.root).map_or(true, |relative| {
+            relative
                 .components()
                 .any(|p| withheld(&p.as_os_str().to_string_lossy()))
-        {
+        }) {
             return Err(fail(
                 "invalid_path",
                 "resolved path must be inside the workspace and not withheld",
@@ -314,10 +314,14 @@ pub fn publish(path: &Path, content: &[u8], mode: u32, create: bool) -> Result<(
         let mut file = fs::OpenOptions::new()
             .create_new(true)
             .write(true)
+            .mode(if create { mode } else { 0o600 })
             .open(&temporary)?;
         file.write_all(content)?;
+        // A new file keeps what the umask left of `mode`; an overwrite restores the original's.
+        if !create {
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
         drop(file);
-        fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
         if create {
             fs::hard_link(&temporary, path)
         } else {

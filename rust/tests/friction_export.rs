@@ -51,7 +51,8 @@ test "$owner" = "$(id -u)"
 cp "$body" "$call/body"
 printf '%s\n' 'aws-output-must-not-escape-fixture-secret'
 printf '%s\n' 'aws-output-must-not-escape-fixture-secret' >&2
-printf '%s\n' "$$" > "$call/ready"
+printf '%s\n' "$$" > "$call/ready.tmp"
+/bin/mv "$call/ready.tmp" "$call/ready"
 if test -f "$FAKE_AWS_ROOT/hang"; then exec sleep 30; fi
 if test -f "$FAKE_AWS_ROOT/fail"; then exit 23; fi
 "#,

@@ -12,3 +12,23 @@ pub struct Session {
     /// api publishes observations without sharing the mutable Session with callers.
     pub(crate) api: Option<crate::session_api::RunObserver>,
 }
+
+impl Session {
+    /// Returns the root's dispatch declarations with the effective planning restriction.
+    pub(crate) fn tool_specs(&self) -> Value {
+        self.tool_specs_for(&self.config)
+    }
+
+    /// Describes a request under staged configuration without transferring live authority.
+    pub(crate) fn tool_specs_for(&self, config: &Value) -> Value {
+        if let Some(mcp) = &self.tools.mcp {
+            return crate::tools::specs_with_mcp(
+                config,
+                &mcp.labels(),
+                self.state["plan"] == true,
+                self.tools.mcp_invocation,
+            );
+        }
+        crate::tools::specs(config)
+    }
+}

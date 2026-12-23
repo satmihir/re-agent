@@ -411,6 +411,11 @@ pub enum EventKind {
         /// state describes pending or terminal human-decision availability.
         state: WorkspaceConsentState,
     },
+    /// McpConsentChanged publishes only whether an MCP request awaits its human owner.
+    McpConsentChanged {
+        /// True when the human can read and answer the request.
+        pending: bool,
+    },
     /// CommandChanged invites the caller to read the retained command receipt.
     CommandChanged {
         /// request_id identifies the changed receipt.

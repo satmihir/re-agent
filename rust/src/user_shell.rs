@@ -338,7 +338,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = calls.clone();
         let worker = std::thread::spawn(move || {
-            let command = b"printf '%s' $$ > root.pid; /usr/bin/python3 -c 'import os,time\nif os.fork(): os._exit(0)\nos.setsid()\ntime.sleep(2)\nopen(\"detached.finished\",\"w\").write(\"done\")\nos._exit(0)'";
+            let command = b"printf '%s' $$ > root.tmp; /bin/mv root.tmp root.pid; /usr/bin/python3 -c 'import os,time\nif os.fork(): os._exit(0)\nos.setsid()\ntime.sleep(2)\nopen(\"detached.finished\",\"w\").write(\"done\")\nos._exit(0)'";
             run_with_termination(
                 &directory,
                 command,

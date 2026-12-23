@@ -22,9 +22,14 @@ impl Decoder {
         self.pending.extend(bytes);
     }
 
+    /// In paste distinguishes bracketed paste from fresh picker keystrokes.
+    pub(super) fn in_paste(&self) -> bool {
+        self.paste
+    }
+
     /// Escape resolves only a lone ESC after the caller's idle timeout.
     pub(super) fn escape(&mut self) -> Option<Key> {
-        if self.pending.len() == 1 && self.pending.front() == Some(&27) {
+        if !self.paste && self.pending.len() == 1 && self.pending.front() == Some(&27) {
             self.pending.pop_front();
             self.last_cr = false;
             return Some(Key::Name("escape"));
@@ -36,6 +41,22 @@ impl Decoder {
     pub(super) fn next(&mut self) -> Option<Key> {
         loop {
             let first = *self.pending.front()?;
+            if first == 27 && self.paste {
+                let end = b"\x1b[201~";
+                let pending = self.pending.make_contiguous();
+                if end.starts_with(pending) && pending.len() < end.len() {
+                    return None;
+                }
+                if pending.starts_with(end) {
+                    self.pending.drain(..end.len());
+                    self.paste = false;
+                    self.last_cr = false;
+                    return Some(Key::Name("paste-end"));
+                }
+                self.pending.pop_front();
+                self.last_cr = false;
+                return Some(Key::Text('\x1b'));
+            }
             if first == 27 {
                 let second = *self.pending.get(1)?;
                 let (count, name) = if matches!(second, b'[' | b'O') {
@@ -102,7 +123,7 @@ impl Decoder {
             if skip_lf {
                 continue;
             }
-            if c == '\n' || self.paste && matches!(c, '\r' | '\t') {
+            if c == '\n' || self.paste {
                 return Some(Key::Text(if c == '\r' { '\n' } else { c }));
             }
             let name = match c {

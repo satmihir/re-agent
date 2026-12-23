@@ -45,6 +45,66 @@ Context GC is **on by default** for new run/chat sessions. Use
 `--context-gc=false` to disable it. Resume preserves the saved setting, including
 off in older sessions. GC's age/consolidation experiments remain off by default.
 
+## External MCP configuration
+
+`reagent mcp list` validates and lists named servers from `reagent/mcp.json`
+under the user configuration directory: `~/Library/Application Support` on
+macOS, or `$XDG_CONFIG_HOME` (default `~/.config`) on Linux. For example:
+
+```json
+{"servers":{"notes":{"url":"http://localhost:7331/mcp"},"issues":{"url":"https://issues.example.com/mcp","bearer_env":"ISSUES_MCP_TOKEN"}}}
+```
+
+HTTP is allowed only for `localhost`, canonical `127.0.0.0/8` addresses, or
+`[::1]`. LAN and internet servers require HTTPS. An HTTPS entry can include an
+absolute `ca_file` path or a `bearer_env` variable name (not a token value).
+`list` shows each server's endpoint, TLS mode, and auth mode, in alias order.
+A missing file yields an empty list. Listing never connects or loads tokens or
+CA files.
+
+Add `"description": "Meeting notes, read and append"` to a server's object to
+tell the model in your own words what the server is for. It is one line of at
+most 200 bytes, shown next to the alias in the `mcp_list` declaration of every
+Session that selects the server. Unlike anything the server sends, it is
+trusted as your instruction, so do not paste server-supplied text into it.
+
+`reagent mcp inspect notes` connects only to the named endpoint over MCP
+2025-11-25 Streamable HTTP and lists its tools. It never invokes them. HTTPS
+verifies the server's certificate name and uses system trust unless a `ca_file`
+is set, in which case only that file's certificates are trusted. Set any
+configured bearer variable before inspecting. Inspection does not follow
+redirects or use proxy settings.
+
+Select servers with repeatable `--mcp NAME` on `chat`, `run`, or `serve`, for
+example `reagent chat --mcp notes --mcp issues`. Interactive chat shows the exact
+endpoint, tool, and arguments before each invocation that needs review. The default is **Deny**;
+**Allow once** permits just that call. A served Session needs a registered human
+connection to approve calls. `run` and noninteractive chat only list and
+describe tools. A described tool can be called again later in the same Session
+without describing it again, unless the server has changed its description or
+input schema. MCP tools are unavailable in plan mode, child agents, and BTW
+questions. `--mcp` cannot be combined with read-only, scripted, or preview
+execution. Repeat the selection when resuming; settings and credentials are
+loaded anew rather than restored from history.
+
+To authorize repeated reads without a prompt, add `"read_only_tools": ["list_cameras", "get_snapshot"]` to that server's object in `mcp.json` and reopen the Session. Only register tools you trust to be read-only for **all arguments**. This is a standing grant, not a sandbox: the server receives the arguments and can change behavior. Names match exactly, including case. New tools and tools with only a server-provided `readOnlyHint` still need approval. Remove names and reopen to revoke access without review. A consent owner is still required.
+
+An image-enabled host can privately cache previews and send them to the model provider, including in later turns. Leave `get_snapshot` out if you want to review each capture.
+
+A host that embeds re:agent can define servers itself with
+`SessionOptions.mcp_host_servers` (or `resume_session_with_host_mcp`), without
+`mcp.json`. `tools` limits what the model can discover and call. `token` is a
+function that returns a current bearer token, for credentials that expire: it is
+called before each discovery and each call, and is told when the server refused
+the last token with HTTP 401. If it returns an error, the model sees that text
+and nothing is sent. re:agent never signs in or stores a token itself.
+
+An MCP call can send conversation or workspace data and change external state.
+Review the full arguments before approving. Server results are untrusted and may
+be sent to the model provider or retained in history and traces. If the Run
+reports unknown effects, check the external system before trying again;
+re:agent does not retry or replay the call.
+
 ## In chat
 
 | | |

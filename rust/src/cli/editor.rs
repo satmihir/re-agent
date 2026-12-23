@@ -99,6 +99,11 @@ pub(crate) fn compose() -> Result<Vec<u8>, String> {
         }
         fs::read(&path).map_err(|e| format!("read editor file: {}", errors::stable_io(&e)))
     })();
+    if let Err(error) = &result {
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Err(format!("{error}; draft retained at {path:?}"));
+        }
+    }
     if fs::remove_file(&path).is_err() {
         let _ = fs::remove_dir(&path);
     }

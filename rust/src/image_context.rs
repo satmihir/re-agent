@@ -14,21 +14,31 @@ fn successful(outcome: &Value) -> bool {
     outcome["ok"] == true && s(outcome, "code") == "ok"
 }
 
-/// Return previews admitted by an image ToolResult or one authorized recall wrapper.
+/// Return previews admitted by an image ToolResult or successful recall outcome envelopes.
 pub fn tool_references(result: &Value) -> Vec<Value> {
     let outcome = &result["outcome"];
     if !successful(outcome) {
         return Vec::new();
     }
     // A restored checkpoint holds data as opaque bytes; read it the same as a live result.
-    let Ok(data) = crate::raw::parse(&outcome["data"]) else {
+    let Ok(mut data) = crate::raw::parse(&outcome["data"]) else {
         return Vec::new();
     };
-    let data = match s(result, "name") {
-        "view_image" | "generate_image" => &data,
-        "recall" if successful(&data) => &data["data"],
+    match s(result, "name") {
+        "view_image" | "generate_image" | "mcp_call" => {}
+        "recall" if successful(&data) => {
+            while successful(&data) {
+                let Ok(inner) = crate::raw::parse(&data["data"]) else {
+                    return Vec::new();
+                };
+                data = inner;
+            }
+            if data.get("ok").is_some() || data.get("code").is_some() {
+                return Vec::new();
+            }
+        }
         _ => return Vec::new(),
-    };
+    }
     data.get("preview")
         .filter(|preview| preview.is_object())
         .cloned()
@@ -75,25 +85,27 @@ fn image_urls() -> &'static regex::Regex {
     })
 }
 
+fn image_omission(mime: &str, payload: &str) -> String {
+    let mime: String = mime.chars().take(80).collect();
+    format!(
+        "[image payload omitted: mime_type={}; base64_bytes={}; payload_sha256={:x}]",
+        mime,
+        payload.len(),
+        Sha256::digest(payload.as_bytes())
+    )
+}
+
+fn base64_image(value: &Value) -> bool {
+    s(value, "type") == "image" && s(&value["source"], "type") == "base64"
+}
+
 /// Replace image data URLs in text with bounded, content-identifying omission markers.
 pub(crate) fn redact_text(text: &str) -> String {
     image_urls()
         .replace_all(text, |capture: &regex::Captures<'_>| {
             let url = &capture[0];
             let (header, payload) = url.split_once(',').unwrap();
-            let mime: String = header[5..]
-                .split(';')
-                .next()
-                .unwrap_or("image")
-                .chars()
-                .take(80)
-                .collect();
-            format!(
-                "[image payload omitted: mime_type={}; base64_bytes={}; payload_sha256={:x}]",
-                mime,
-                payload.len(),
-                Sha256::digest(payload.as_bytes())
-            )
+            image_omission(header[5..].split(';').next().unwrap_or("image"), payload)
         })
         .into_owned()
 }
@@ -119,12 +131,21 @@ pub fn redact(value: &Value) -> Value {
     }
     match value {
         Value::Array(values) => Value::Array(values.iter().map(redact).collect()),
-        Value::Object(values) => Value::Object(
-            values
-                .iter()
-                .map(|(key, value)| (key.clone(), redact(value)))
-                .collect(),
-        ),
+        Value::Object(values) => {
+            let mut projected = Value::Object(
+                values
+                    .iter()
+                    .map(|(key, value)| (key.clone(), redact(value)))
+                    .collect(),
+            );
+            if base64_image(value) {
+                if let Some(payload) = value["source"]["data"].as_str() {
+                    projected["source"]["data"] =
+                        json!(image_omission(s(&value["source"], "media_type"), payload));
+                }
+            }
+            projected
+        }
         _ => value.clone(),
     }
 }
@@ -150,7 +171,7 @@ fn accounting_projection(value: &Value, images: &mut usize) -> Value {
                 projected["image_url"] = json!("");
                 return projected;
             }
-            if s(value, "type") == "image" && s(&value["source"], "type") == "base64" {
+            if base64_image(value) {
                 *images = images.saturating_add(1);
                 let mut projected = value.clone();
                 projected["source"]["data"] = json!("");
@@ -207,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn references_require_trusted_structure_and_one_successful_recall_level() {
+    fn references_require_trusted_structure_and_successful_recall_envelopes() {
         let image = image_result("view_image");
         let preview = image["outcome"]["data"]["preview"].clone();
         let recall =
@@ -219,7 +240,10 @@ mod tests {
         }
         let nested =
             json!({"name":"recall","outcome":{"ok":true,"code":"ok","data":recall["outcome"]}});
-        assert!(tool_references(&nested).is_empty());
+        assert_eq!(tool_references(&nested), vec![preview.clone()]);
+        let mut bad_nested = nested.clone();
+        bad_nested["outcome"]["data"]["data"]["ok"] = json!(false);
+        assert!(tool_references(&bad_nested).is_empty());
         for code in ["context_gc", "not_found"] {
             let mut dropped = image.clone();
             dropped["outcome"]["code"] = json!(code);

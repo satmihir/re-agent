@@ -40,14 +40,14 @@ pub fn history(accepted: &[Value], dropped: &Value) -> Vec<Value> {
 /// Image_metadata removes an admitted preview while preserving provenance and generation effects.
 pub(crate) fn image_metadata(result: &Value, message: &str) -> Value {
     let mut data = crate::raw::parse(&result["outcome"]["data"]).unwrap_or(Value::Null);
+    let mut payload = &mut data;
     if result["name"] == "recall" {
-        let mut original = crate::raw::parse(&data["data"]).unwrap_or(Value::Null);
-        if let Some(fields) = original.as_object_mut() {
-            fields.shift_remove("preview");
-            fields.insert("pixels".into(), json!(message));
+        while payload["ok"] == true && payload["code"] == "ok" {
+            payload["data"] = crate::raw::parse(&payload["data"]).unwrap_or(Value::Null);
+            payload = &mut payload["data"];
         }
-        data["data"] = original;
-    } else if let Some(fields) = data.as_object_mut() {
+    }
+    if let Some(fields) = payload.as_object_mut() {
         fields.shift_remove("preview");
         fields.insert("pixels".into(), json!(message));
     }
@@ -576,7 +576,7 @@ pub(crate) fn collect(session: &mut Session) -> bool {
         &session.config,
         scope("", "", 0),
         &session.request_history(),
-        tools::specs(&session.config),
+        session.tool_specs(),
     );
     let Ok(old_bytes) = admission_bytes(&session.config, &before) else {
         return false;
@@ -597,7 +597,7 @@ pub(crate) fn collect(session: &mut Session) -> bool {
         &session.config,
         scope("", "", 0),
         &view,
-        tools::specs(&session.config),
+        session.tool_specs(),
     );
     let Ok(new_bytes) = admission_bytes(&session.config, &after) else {
         return false;
@@ -800,7 +800,7 @@ mod tests {
                 &session.config,
                 scope("", "", 0),
                 &session.request_history(),
-                tools::specs(&session.config),
+                session.tool_specs(),
             );
             assert!(crate::provider::encode_request(&session.config, &request)
                 .unwrap_err()
@@ -837,7 +837,7 @@ mod tests {
                 &session.config,
                 scope("", "", 0),
                 &view,
-                tools::specs(&session.config),
+                session.tool_specs(),
             );
             crate::provider::encode_request(&session.config, &next).unwrap();
             assert!(!collect(&mut session));
@@ -913,7 +913,7 @@ mod tests {
                 &session.config,
                 scope("", "", 0),
                 &session.request_history(),
-                tools::specs(&session.config),
+                session.tool_specs(),
             );
             let wire = admission_bytes(&session.config, &request).unwrap();
             assert!(admission_tokens(&session.config, &request, 0.5).unwrap() < wire / 4);
@@ -1138,7 +1138,7 @@ mod tests {
                             &session.config,
                             scope("", "", 0),
                             &session.request_history(),
-                            tools::specs(&session.config),
+                            session.tool_specs(),
                         ),
                     )
                     .unwrap()

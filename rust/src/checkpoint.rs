@@ -80,7 +80,7 @@ fn private(path: &std::path::Path, create: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn open(id: &str, create: bool, opening: Opening) -> Result<PathBuf, String> {
+fn open(id: &str, create: bool, opening: Opening) -> Result<(PathBuf, bool), String> {
     let dir = directory(id)?;
     let mut locks = LOCKS
         .get_or_init(|| Mutex::new(Leases::default()))
@@ -96,7 +96,7 @@ fn open(id: &str, create: bool, opening: Opening) -> Result<PathBuf, String> {
         _ => {}
     }
     if locks.files.contains_key(id) {
-        return Ok(dir);
+        return Ok((dir, false));
     }
     private(dir.parent().unwrap(), create).map_err(|e| format!("open session store: {e}"))?;
     if create {
@@ -124,7 +124,7 @@ fn open(id: &str, create: bool, opening: Opening) -> Result<PathBuf, String> {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     locks.files.insert(id.into(), lock);
-    Ok(dir)
+    Ok((dir, true))
 }
 
 /// Owned reports whether a live process, this one included, holds the Session's checkpoint lease.
@@ -688,7 +688,7 @@ pub fn save(
     }
     let cp = state(session, phase, in_flight);
     let id = cp["id"].as_str().ok_or("session ID is missing")?;
-    let dir = open(id, !directory(id)?.exists(), Opening::Save)?;
+    let (dir, _) = open(id, !directory(id)?.exists(), Opening::Save)?;
     let body = envelope(&cp)?;
     let staged = dir.join(format!(".checkpoint-{}", crate::types::new_id()));
     let result = (|| {
@@ -1015,19 +1015,25 @@ pub(crate) fn load_api(id: &str) -> Result<Value, String> {
 }
 
 fn load_with(id: &str, opening: Opening) -> Result<Value, String> {
-    let dir = open(id, false, opening)?;
-    let path = dir.join("checkpoint.json");
-    let info = fs::symlink_metadata(&path)
-        .map_err(|e| format!("session {id} checkpoint: {}", crate::errors::stable_io(&e)))?;
-    if !info.is_file() || info.permissions().mode() & 0o777 != 0o600 {
-        return Err(format!(
-            "session {id} checkpoint is not a private regular file"
-        ));
+    let (dir, acquired) = open(id, false, opening)?;
+    let result = (|| {
+        let path = dir.join("checkpoint.json");
+        let info = fs::symlink_metadata(&path)
+            .map_err(|e| format!("session {id} checkpoint: {}", crate::errors::stable_io(&e)))?;
+        if !info.is_file() || info.permissions().mode() & 0o777 != 0o600 {
+            return Err(format!(
+                "session {id} checkpoint is not a private regular file"
+            ));
+        }
+        let bytes = fs::read(path)
+            .map_err(|e| format!("read session {id}: {}", crate::errors::stable_io(&e)))?;
+        let cp = parse(id, &bytes)?;
+        Ok(restored(id, cp))
+    })();
+    if result.is_err() && acquired && matches!(opening, Opening::Resume) {
+        close(id);
     }
-    let bytes = fs::read(path)
-        .map_err(|e| format!("read session {id}: {}", crate::errors::stable_io(&e)))?;
-    let cp = parse(id, &bytes)?;
-    Ok(restored(id, cp))
+    result
 }
 
 fn restored(id: &str, cp: Value) -> Value {

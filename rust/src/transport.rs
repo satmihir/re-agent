@@ -868,7 +868,11 @@ mod tests {
         for streamed in [false, true] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let endpoint = format!("http://{}/responses", listener.local_addr().unwrap());
-            let body = json!({"model":"test","input":[{"type":"input_image","image_url":"data:image/png;base64,REQUESTPIXELS==","detail":"high"}]});
+            let body = json!({"model":"test",
+                "input":[{"type":"input_image","image_url":"data:image/png;base64,REQUESTPIXELS==","detail":"high"}],
+                "messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"snapshot",
+                    "content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"ANTHROPICPIXELS=="}}]}]}]
+            });
             let expected = crate::types::json_bytes(&body);
             let response = if streamed {
                 b"data: {\"image_url\":\"data:image/png;base64,RESPONSEPIXELS==\"}\n\n".to_vec()
@@ -917,6 +921,7 @@ mod tests {
             assert_eq!(actual, response);
             let events = json_string(&json!(transport.events));
             assert!(!events.contains("REQUESTPIXELS"));
+            assert!(!events.contains("ANTHROPICPIXELS"));
             assert!(!events.contains("RESPONSEPIXELS"));
             assert!(events.contains("image payload omitted"));
             assert!(events.contains("payload_sha256"));
@@ -1146,13 +1151,28 @@ mod tests {
     }
 
     #[test]
-    fn fable_requests_carry_the_beta_header_their_thinking_setting_needs() {
+    fn adaptive_drop_block_requests_carry_the_required_beta_header() {
         use std::io::Write;
-        for (fast, betas) in [
-            (false, "thinking-binding-controls-2026-08-01"),
+        for (model, fast, betas) in [
             (
+                "claude-fable-5-2",
+                false,
+                "thinking-binding-controls-2026-08-01",
+            ),
+            (
+                "claude-fable-5-2",
                 true,
                 "thinking-binding-controls-2026-08-01,fast-mode-2026-02-01",
+            ),
+            (
+                "claude-opus-5-6",
+                false,
+                "thinking-binding-controls-2026-08-01",
+            ),
+            (
+                "claude-sonnet-5-6",
+                false,
+                "thinking-binding-controls-2026-08-01",
             ),
         ] {
             let (endpoint, server) = http::tests::server(move |mut stream| {
@@ -1167,7 +1187,7 @@ mod tests {
                     )
                     .unwrap();
             });
-            let config = json!({"provider":"anthropic","model":"claude-fable-5-2","fast":fast});
+            let config = json!({"provider":"anthropic","model":model,"fast":fast});
             let request = crate::context::build_context(&config, json!({}), &[], json!([]));
             let body = crate::provider::encode_request(&config, &request).unwrap();
             assert_eq!(body.get("speed"), fast.then_some(&json!("fast")));
