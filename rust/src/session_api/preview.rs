@@ -281,10 +281,13 @@ impl SessionApi {
                     if let Some(page) = preview.page(cursor)? {
                         return Ok(page);
                     }
-                    if slice.is_zero() {
-                        return Ok(idle(cursor));
-                    }
                     let text = preview.text.lock().unwrap();
+                    if slice.is_zero() {
+                        return Ok(PreviewPage {
+                            incomplete: text.incomplete,
+                            ..idle(cursor)
+                        });
+                    }
                     drop(preview.changed.wait_timeout(text, slice).unwrap());
                 }
                 // A queued Run has no preview yet.

@@ -7,6 +7,7 @@ pub type HostToolHandler = dyn Fn(&HostToolCall) -> HostToolOutcome + Send + Syn
 impl SessionApi {
     /// Set_host_tools makes `handler` answer this opening's host tool calls, replacing any earlier
     /// handler. Until it is set, and after this opening ends, a host tool call fails at once.
+    /// An unwinding handler panic stops the Run with unknown effects; the host's panic hook still runs.
     pub fn set_host_tools(
         &self,
         handler: impl Fn(&HostToolCall) -> HostToolOutcome + Send + Sync + 'static,
@@ -72,7 +73,19 @@ pub(super) fn bind(session: &mut Session, shared: &Arc<Shared>) {
             arguments,
             cancelled: crate::cancellation::token(config),
         };
-        let answer = handler(&call);
+        let answer = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(&call)))
+        {
+            Ok(answer) => answer,
+            Err(_) => {
+                return outcome(
+                    false,
+                    "host_tool_panicked",
+                    "host tool callback panicked; its effects are unknown",
+                    Value::Null,
+                    "unknown",
+                )
+            }
+        };
         if !answer.ok {
             return outcome(
                 false,
