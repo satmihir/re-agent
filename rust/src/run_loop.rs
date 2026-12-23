@@ -1193,12 +1193,6 @@ impl Session {
             types::usage_add(&mut cost, &self.state["run_usage"]);
             result["tree_cost"] = cost;
         }
-        let mut result = ordered_run_result(result);
-        self.trace.write(
-            "run.finished",
-            number(&self.state["steps"]) as usize,
-            result.clone(),
-        );
         if !matches!(status, "completed" | "refused") && !flag(&self.state["resumable"]) {
             self.state["blocked"] = json!(status);
         }
@@ -1218,9 +1212,15 @@ impl Session {
             result.as_object_mut().unwrap().remove("resumable");
             self.state["blocked"] = json!("persistence_error");
         }
+        result = ordered_run_result(result);
+        self.trace.write(
+            "run.finished",
+            number(&self.state["steps"]) as usize,
+            result.clone(),
+        );
         self.agent_notices();
         self.trace.close();
-        ordered_run_result(result)
+        result
     }
 }
 
@@ -2729,29 +2729,11 @@ mod boundary_tests {
             if persistence_error {
                 assert_eq!(result["status"], "persistence_error");
                 assert_eq!(result["reason"], "checkpoint failed");
-                assert_eq!(
-                    event["data"]
-                        .as_object()
-                        .unwrap()
-                        .keys()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                    [
-                        "status",
-                        "reply",
-                        "steps",
-                        "tool_calls",
-                        "usage",
-                        "trace_path",
-                        "resumable"
-                    ]
-                );
-            } else {
-                assert_eq!(
-                    types::json_bytes(&event["data"]),
-                    types::json_bytes(&result)
-                );
             }
+            assert_eq!(
+                types::json_bytes(&event["data"]),
+                types::json_bytes(&result)
+            );
         }
         let dir = tempfile::tempdir().unwrap();
         let mut blocked = scripted(
