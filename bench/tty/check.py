@@ -1433,6 +1433,18 @@ SCENARIOS = {
             ("expect", "status_row_last"),
         ],
     },
+    "paste-no-argument-command": {
+        "script": [reply("First turn kept."), reply("Pasted path accepted.")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("type", "remember previous work"), ("key", "enter"),
+            ("wait", "First turn kept.", 5),
+            ("paste", "/reset documentation\nPlease inspect src/naïve file.txt"),
+            ("key", "enter"), ("wait", "Pasted path accepted.", 5),
+            ("wait_check", "dispatched_prompts", ["remember previous work", "/reset documentation\nPlease inspect src/naïve file.txt"]),
+            ("show", "A pasted path after /reset is a message, not a reset"),
+        ],
+    },
     "tool-turn": {
         "script": [dict(tool("Checking.", "c1", "echo", {"text": "ping"}),
                         usage={"known": True, "input_tokens": 12, "cached_input_tokens": 4, "output_tokens": 3}),

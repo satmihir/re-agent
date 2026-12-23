@@ -793,6 +793,22 @@ impl Chat {
     }
 
     fn command(&mut self, raw: &[u8]) -> Result<Option<Vec<u8>>, ApiError> {
+        let end = raw
+            .iter()
+            .position(u8::is_ascii_whitespace)
+            .unwrap_or(raw.len());
+        let name = std::str::from_utf8(&raw[..end]).unwrap_or("");
+        let no_arguments = name == "/exit"
+            || COMMANDS
+                .iter()
+                .any(|(command, arguments, _)| *command == name && arguments.is_empty());
+        if no_arguments && end < raw.len() {
+            if raw.contains(&b'\n') {
+                return Ok(Some(raw.to_vec()));
+            }
+            self.say(&format!("usage: {name}"));
+            return Ok(None);
+        }
         let semantic = String::from_utf8_lossy(raw);
         let (command, arg) = semantic
             .split_once(' ')
@@ -1155,7 +1171,7 @@ pub(crate) fn run_with_mcp(mut cfg: Value, mcp: Option<crate::mcp::Discovery>) -
         interrupted = None;
         let mut turn = if let Some(bytes) = bytes {
             let raw = crate::cli::trim_bytes(&bytes);
-            if raw == b"/exit" || raw.starts_with(b"/exit ") {
+            if raw == b"/exit" {
                 break 0;
             }
             match chat.command(raw) {
