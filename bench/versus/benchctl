@@ -13,12 +13,14 @@
                                   as bench has them; resume starts in the background
   benchctl build-reagent REF      only send and build that re:agent
   benchctl fetch-codex VERSION    only fetch that Codex
-  benchctl pull NAME              copy a round's report and totals into rounds/NAME here
+  benchctl pull NAME              copy a round's report and totals into rounds/NAME here, and
+                                  list it in rounds/README.md
 
 BENCH_HOST names the machine, as ssh takes it (user@host). BENCH_DIR is the bench's folder there,
-from the home folder (default versus-bench).
+from the home folder (default versus-bench). BENCH_SSH_OPTS adds options to every ssh and rsync.
 """
 
+import json
 import os
 import re
 import shlex
@@ -28,7 +30,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 HOST = os.environ.get("BENCH_HOST")
-SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30"]
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
+       *shlex.split(os.environ.get("BENCH_SSH_OPTS", ""))]
 REMOTE = os.environ.get("BENCH_DIR", "versus-bench")
 
 
@@ -49,7 +52,7 @@ def bench(args, check=False):
 
 
 def rsync(source, target, *options):
-    done = subprocess.run(["rsync", "-ac", "--timeout=60", "-e", " ".join(SSH), *options, source, target],
+    done = subprocess.run(["rsync", "-ac", "--timeout=60", "-e", shlex.join(SSH), *options, source, target],
                           stdin=subprocess.DEVNULL)
     if done.returncode != 0:
         fail(f"rsync of {source} failed")
@@ -103,6 +106,37 @@ def send_source(commit):
         fail(f"could not send the source of {short}")
 
 
+def write_index():
+    """rounds/README.md: one row per round recorded here, newest first."""
+    top = os.path.join(HERE, "rounds")
+    rows = []
+    for name in os.listdir(top):
+        try:
+            with open(os.path.join(top, name, "summary.json"), encoding="utf-8") as f:
+                s = json.load(f)
+        except (OSError, ValueError):
+            continue
+        ours, theirs = s["sides"]["reagent"], s["sides"]["codex"]
+        if not ours or not theirs:
+            continue
+
+        def pair(key, form):
+            return " / ".join("-" if side.get(key) is None else form.format(side[key]) for side in (ours, theirs))
+
+        solved = f"{ours['solved']} of {ours['runs']} / {theirs['solved']} of {theirs['runs']}"
+        rows.append((s.get("created") or "", f"| {(s.get('created') or '')[:10]} | `{s['model']}` {s['effort']} "
+                     f"| {s['builds']['reagent']} | {s['builds']['codex']} | {solved} "
+                     f"| {pair('usd_per_solve', '${:.4f}')} | {pair('wall_mean', '{:.0f} s')} "
+                     f"| [report]({name}/report.md) |"))
+    lines = ["# Rounds", "", "Each folder is one round: `report.md` to read, `summary.json` with the same figures.",
+             "Where two figures stand in a cell, re:agent's is first and Codex's second. Written by `benchctl pull`.", "",
+             "| Started | Model | re:agent | Codex | Solved | Cost per solve | Time per run | |",
+             "|---|---|---|---|---|---|---|---|"]
+    lines += [row for _, row in sorted(rows, reverse=True)]
+    with open(os.path.join(top, "README.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def option(args, name):
     for i, a in enumerate(args):
         if a == name and i + 1 < len(args):
@@ -152,6 +186,7 @@ def main(argv):
         os.makedirs(target, exist_ok=True)
         for name in ("summary.json", "report.md"):
             rsync(f"{HOST}:{REMOTE}/rounds/{args[0]}/{name}", target + "/")
+        write_index()
         print(f"rounds/{args[0]}/report.md")
         return 0
     fail(f"no command {command}; see benchctl --help")

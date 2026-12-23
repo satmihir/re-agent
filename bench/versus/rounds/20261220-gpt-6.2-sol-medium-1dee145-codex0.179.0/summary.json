@@ -1,0 +1,1451 @@
+{
+ "name": "20261220-gpt-6.2-sol-medium-1dee145-codex0.179.0",
+ "created": "2026-12-20T22:53:47Z",
+ "model": "gpt-6.2-sol",
+ "effort": "medium",
+ "repeat": 2,
+ "challenges": 39,
+ "suite_sha": "4e0d367af763f712",
+ "builds": {
+  "reagent": "re:agent 1dee145",
+  "codex": "codex 0.179.0"
+ },
+ "sources": {
+  "reagent": "20261220-gpt-6.2-sol-medium-1dee145-codex0.179.0",
+  "codex": "20261220-gpt-6.2-sol-medium-1dee145-codex0.179.0"
+ },
+ "sides": {
+  "reagent": {
+   "runs": 78,
+   "solved": 76,
+   "usd": 7.3795,
+   "usd_per_solve": 0.0971,
+   "usd_per_run": 0.0946,
+   "requests_per_run": 9.4,
+   "wall_mean": 93.2,
+   "wall_median": 59.8,
+   "input_per_run": 117238,
+   "cached_per_run": 94623,
+   "output_per_run": 3992,
+   "void": 76
+  },
+  "codex": {
+   "runs": 78,
+   "solved": 75,
+   "usd": 6.9835,
+   "usd_per_solve": 0.0931,
+   "usd_per_run": 0.0895,
+   "requests_per_run": 8.5,
+   "wall_mean": 113.6,
+   "wall_median": 70.2,
+   "input_per_run": 145230,
+   "cached_per_run": 129545,
+   "output_per_run": 4521,
+   "void": 76
+  }
+ },
+ "notes": [],
+ "suites_differ": false,
+ "per_challenge": [
+  {
+   "id": "atlas-build",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2804,
+    "wall": 317.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2856,
+    "wall": 383.7
+   }
+  },
+  {
+   "id": "card-stream",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1892,
+    "wall": 199.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1833,
+    "wall": 226.8
+   }
+  },
+  {
+   "id": "formula-engine",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1725,
+    "wall": 199.0
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2204,
+    "wall": 295.8
+   }
+  },
+  {
+   "id": "rate-bands",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.064,
+    "wall": 46.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0553,
+    "wall": 49.2
+   }
+  },
+  {
+   "id": "region-rules",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0399,
+    "wall": 34.0
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0432,
+    "wall": 58.5
+   }
+  },
+  {
+   "id": "schema-matrix",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0998,
+    "wall": 103.0
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0536,
+    "wall": 70.2
+   }
+  },
+  {
+   "id": "sku-remap",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0571,
+    "wall": 36.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0403,
+    "wall": 40.8
+   }
+  },
+  {
+   "id": "stop-calendar",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0559,
+    "wall": 38.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0529,
+    "wall": 50.0
+   }
+  },
+  {
+   "id": "cache-alias",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0324,
+    "wall": 25.9
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0253,
+    "wall": 38.0
+   }
+  },
+  {
+   "id": "casebook-queries",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1375,
+    "wall": 155.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1068,
+    "wall": 115.6
+   }
+  },
+  {
+   "id": "batch-convert",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0297,
+    "wall": 24.4
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0314,
+    "wall": 38.8
+   }
+  },
+  {
+   "id": "dispatch-limit",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0602,
+    "wall": 54.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0652,
+    "wall": 76.7
+   }
+  },
+  {
+   "id": "event-expiry",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0341,
+    "wall": 20.9
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0429,
+    "wall": 42.0
+   }
+  },
+  {
+   "id": "invoice-drift",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0313,
+    "wall": 22.1
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0304,
+    "wall": 36.0
+   }
+  },
+  {
+   "id": "label-index",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0252,
+    "wall": 15.6
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0444,
+    "wall": 43.7
+   }
+  },
+  {
+   "id": "ledger-rollup",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0275,
+    "wall": 24.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0409,
+    "wall": 36.3
+   }
+  },
+  {
+   "id": "node-duration",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0226,
+    "wall": 10.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0151,
+    "wall": 27.1
+   }
+  },
+  {
+   "id": "rust-rescale",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0226,
+    "wall": 17.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0231,
+    "wall": 40.5
+   }
+  },
+  {
+   "id": "archive-preview",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0581,
+    "wall": 66.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0533,
+    "wall": 87.5
+   }
+  },
+  {
+   "id": "journal-cursor",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0354,
+    "wall": 31.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0337,
+    "wall": 53.4
+   }
+  },
+  {
+   "id": "table-export",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.044,
+    "wall": 46.8
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0435,
+    "wall": 61.5
+   }
+  },
+  {
+   "id": "note-indent",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0284,
+    "wall": 15.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0238,
+    "wall": 30.5
+   }
+  },
+  {
+   "id": "page-origin",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0272,
+    "wall": 20.1
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0249,
+    "wall": 31.2
+   }
+  },
+  {
+   "id": "promo-range",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0281,
+    "wall": 15.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.032,
+    "wall": 26.9
+   }
+  },
+  {
+   "id": "close-reports",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2235,
+    "wall": 182.0
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1849,
+    "wall": 218.2
+   }
+  },
+  {
+   "id": "vendor-formats",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.201,
+    "wall": 154.1
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 1,
+    "usd": 0.1539,
+    "wall": 183.5
+   }
+  },
+  {
+   "id": "batch-receipts",
+   "reagent": {
+    "runs": 2,
+    "solved": 1,
+    "usd": 0.2272,
+    "wall": 281.7
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 0,
+    "usd": 0.2077,
+    "wall": 288.2
+   }
+  },
+  {
+   "id": "catalog-keys",
+   "reagent": {
+    "runs": 2,
+    "solved": 1,
+    "usd": 0.0955,
+    "wall": 109.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.162,
+    "wall": 234.2
+   }
+  },
+  {
+   "id": "parcel-zones",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0796,
+    "wall": 90.5
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0645,
+    "wall": 92.3
+   }
+  },
+  {
+   "id": "route-prefix",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1163,
+    "wall": 140.3
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1068,
+    "wall": 154.5
+   }
+  },
+  {
+   "id": "schedule-window",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.152,
+    "wall": 199.8
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0944,
+    "wall": 152.2
+   }
+  },
+  {
+   "id": "audit-envelopes",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0756,
+    "wall": 74.6
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.05,
+    "wall": 70.2
+   }
+  },
+  {
+   "id": "mail-catalog",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0675,
+    "wall": 68.2
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.051,
+    "wall": 82.6
+   }
+  },
+  {
+   "id": "billing-hotfixes",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1771,
+    "wall": 143.3
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2189,
+    "wall": 232.4
+   }
+  },
+  {
+   "id": "board-regressions",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.2178,
+    "wall": 191.4
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.21,
+    "wall": 228.0
+   }
+  },
+  {
+   "id": "snapshot-repairs",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1441,
+    "wall": 119.9
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1433,
+    "wall": 174.7
+   }
+  },
+  {
+   "id": "command-help",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.097,
+    "wall": 111.8
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.069,
+    "wall": 85.3
+   }
+  },
+  {
+   "id": "render-plugins",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0515,
+    "wall": 44.1
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.0513,
+    "wall": 59.1
+   }
+  },
+  {
+   "id": "stock-counts",
+   "reagent": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.1612,
+    "wall": 183.8
+   },
+   "codex": {
+    "runs": 2,
+    "solved": 2,
+    "usd": 0.153,
+    "wall": 212.6
+   }
+  }
+ ],
+ "compared": 39,
+ "cheaper_on": 12,
+ "faster_on": 34,
+ "cost_ratio": [
+  1.0428,
+  0.9833,
+  1.1103
+ ],
+ "time_ratio": [
+  0.821,
+  0.7564,
+  0.8851
+ ],
+ "unsolved": [
+  {
+   "run_id": "lab-batch-receipts-reagent-f56eb748",
+   "agent": "reagent",
+   "challenge": "batch-receipts",
+   "agent_exit": 0,
+   "why": "FAIL: test_import_validation_is_atomic (test_bad_checkpoint_cli.CheckpointCLI.test_import_validation_is_atomic) (version=2, record={'customer': 'a', 'gross_cents': 7, 'credit_cents': True, 'due_cents'"
+  },
+  {
+   "run_id": "lab-catalog-keys-reagent-845ada65",
+   "agent": "reagent",
+   "challenge": "catalog-keys",
+   "agent_exit": 1,
+   "why": "FAILED tests/test_cli_booking_scope.py::test_book_explicit_matching_and_implicit_lines; FAILED tests/test_tenants.py::test_import_reconcile_isolation_and_snapshot - ..."
+  },
+  {
+   "run_id": "lab-batch-receipts-codex-e78a7627",
+   "agent": "codex",
+   "challenge": "batch-receipts",
+   "agent_exit": 0,
+   "why": "FAIL: test_import_validation_is_atomic (test_bad_checkpoint_cli.CheckpointCLI.test_import_validation_is_atomic) (version=2, record={'customer': 'a', 'gross_cents': 7, 'credit_cents': True, 'due_cents'"
+  },
+  {
+   "run_id": "lab-vendor-formats-codex-703ac373",
+   "agent": "codex",
+   "challenge": "vendor-formats",
+   "agent_exit": 0,
+   "why": "not ok 10 - Juniper sums duplicate SKUs without reordering first occurrence"
+  },
+  {
+   "run_id": "lab-batch-receipts-codex-cb1662b4",
+   "agent": "codex",
+   "challenge": "batch-receipts",
+   "agent_exit": 0,
+   "why": "FAIL: test_import_validation_is_atomic (test_bad_checkpoint_cli.CheckpointCLI.test_import_validation_is_atomic) (version=2, record={'customer': 'a', 'gross_cents': 7, 'credit_cents': True, 'due_cents'"
+  }
+ ],
+ "void": [
+  {
+   "run_id": "lab-atlas-build-reagent-f2bf4f4e",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-card-stream-reagent-06b0917d",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-formula-engine-reagent-c0c9629f",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-schema-matrix-reagent-e3d8dfff",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-sku-remap-reagent-4ca279e6",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-stop-calendar-reagent-0df4077c",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-cache-alias-reagent-7f2e5d3b",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-casebook-queries-reagent-2c18298c",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-batch-convert-reagent-35e0ba58",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-dispatch-limit-reagent-1bf4b061",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-event-expiry-reagent-8e3527eb",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-invoice-drift-reagent-c911ed0a",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-label-index-reagent-c0031eaa",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-ledger-rollup-reagent-dca63621",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-node-duration-reagent-dc1c7830",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-rust-rescale-reagent-87dfa964",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-archive-preview-reagent-2e86184e",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-journal-cursor-reagent-077688b1",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-table-export-reagent-f6465adc",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-note-indent-reagent-18608fb7",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-page-origin-reagent-dca14cff",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-promo-range-reagent-6d048718",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-close-reports-reagent-d7c36533",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-vendor-formats-reagent-570bf32e",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-batch-receipts-reagent-65a2bbd7",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-catalog-keys-reagent-fe462bc8",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-parcel-zones-reagent-20ac11c3",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-route-prefix-reagent-41a3286b",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-audit-envelopes-reagent-1e2df6e5",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-schedule-window-reagent-80b4e3f6",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-mail-catalog-reagent-6648132e",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-billing-hotfixes-reagent-de73c906",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-board-regressions-reagent-4c462cc0",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-command-help-reagent-f30a213f",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-snapshot-repairs-reagent-cb233504",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-render-plugins-reagent-00f3a04b",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-atlas-build-reagent-ec66c196",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-card-stream-reagent-eef0f59b",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-stock-counts-reagent-77aa93a3",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-formula-engine-reagent-74a4e5ef",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-rate-bands-reagent-74f8c0b3",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-region-rules-reagent-74b6b74b",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-schema-matrix-reagent-64082c7a",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-sku-remap-reagent-fccea527",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-cache-alias-reagent-14ae2c9e",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-stop-calendar-reagent-e4209489",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-casebook-queries-reagent-95a80646",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-batch-convert-reagent-3f813a19",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-dispatch-limit-reagent-f26709a5",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-event-expiry-reagent-64567326",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-invoice-drift-reagent-68d5e655",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-label-index-reagent-78ebf0f7",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-ledger-rollup-reagent-2def8084",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-node-duration-reagent-ae713b96",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-rust-rescale-reagent-6d5865cc",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-archive-preview-reagent-8ad1a8c4",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-journal-cursor-reagent-042f91ce",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-table-export-reagent-666fdc22",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-note-indent-reagent-44103069",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-page-origin-reagent-eca5d0b6",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-close-reports-reagent-f6d376e3",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-promo-range-reagent-4d6b5d0d",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-vendor-formats-reagent-c62d51ca",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-batch-receipts-reagent-fd052e24",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-catalog-keys-reagent-04c3ec78",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-parcel-zones-reagent-f24591ca",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-route-prefix-reagent-19c8ec55",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-schedule-window-reagent-3c027da6",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-audit-envelopes-reagent-2fd68950",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-mail-catalog-reagent-0323ceb8",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-billing-hotfixes-reagent-b59c16e1",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-board-regressions-reagent-3f5d4d7b",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-command-help-reagent-6d023e1d",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-snapshot-repairs-reagent-deb30264",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-render-plugins-reagent-ee5ae6d3",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-stock-counts-reagent-da4095ec",
+   "agent": "reagent",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-atlas-build-codex-878b4975",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-card-stream-codex-9edba2e3",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-formula-engine-codex-7f248921",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-schema-matrix-codex-b79e5b93",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-sku-remap-codex-298cc0b2",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-stop-calendar-codex-1efe2f7b",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-cache-alias-codex-fbfe8db0",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-casebook-queries-codex-ff9ab570",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-batch-convert-codex-df6d666a",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-dispatch-limit-codex-e64d3cf8",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-event-expiry-codex-416b6e9a",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-invoice-drift-codex-486564fc",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-label-index-codex-336c52e9",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-ledger-rollup-codex-371bcde8",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-node-duration-codex-7fdc95b4",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-rust-rescale-codex-76d1ad4b",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-archive-preview-codex-a3812887",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-journal-cursor-codex-a92c53d0",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-table-export-codex-60c00fc1",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-note-indent-codex-e1921983",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-page-origin-codex-5527850a",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-promo-range-codex-ad1e5518",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-close-reports-codex-2007f651",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-vendor-formats-codex-3b96a963",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-batch-receipts-codex-82d06cea",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-catalog-keys-codex-043289a4",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-parcel-zones-codex-cb41b638",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-route-prefix-codex-d9a7c271",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-audit-envelopes-codex-101e2981",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-schedule-window-codex-bda70102",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-mail-catalog-codex-c0512750",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-billing-hotfixes-codex-adb9c6d6",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-board-regressions-codex-cc3ef9df",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-command-help-codex-a00fb7c2",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-snapshot-repairs-codex-cb30baa8",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-render-plugins-codex-ffc480b7",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-atlas-build-codex-2afa306d",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-card-stream-codex-7e29d6da",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-stock-counts-codex-095b4c80",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-formula-engine-codex-6fbacf78",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-rate-bands-codex-3a04c2c7",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-region-rules-codex-8f919fbb",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-schema-matrix-codex-dff8641d",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-sku-remap-codex-e476f8e8",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-cache-alias-codex-1abf9243",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-stop-calendar-codex-1824a97a",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-casebook-queries-codex-535b74ba",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-batch-convert-codex-6f9dbc6b",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-dispatch-limit-codex-b3943bbe",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-event-expiry-codex-05b888f8",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-invoice-drift-codex-821b4858",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-label-index-codex-be5a8f1f",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-ledger-rollup-codex-869ce93c",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-node-duration-codex-d4108ff4",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-rust-rescale-codex-9399aa31",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-archive-preview-codex-df94d661",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-journal-cursor-codex-0694b117",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-table-export-codex-25ba756d",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-note-indent-codex-b946a5af",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-page-origin-codex-3d76d314",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-close-reports-codex-70502bf0",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-promo-range-codex-486efbc9",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-vendor-formats-codex-c74d5732",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-batch-receipts-codex-85597b83",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-catalog-keys-codex-da3ba6ff",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-parcel-zones-codex-ba604ee3",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-route-prefix-codex-1fa89954",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-schedule-window-codex-63558e13",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-audit-envelopes-codex-a4f73e3d",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-mail-catalog-codex-ee7aa4f9",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-billing-hotfixes-codex-cc9ef081",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-board-regressions-codex-e470aa3d",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-command-help-codex-2fe6199f",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-snapshot-repairs-codex-a0fe6162",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-render-plugins-codex-cff5957d",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  },
+  {
+   "run_id": "lab-stock-counts-codex-2359266b",
+   "agent": "codex",
+   "why": "the model could not be reached"
+  }
+ ],
+ "runs_from": "2026-12-20T22:54:20Z",
+ "runs_to": "2026-12-21T00:10:46Z",
+ "complete": true
+}

@@ -187,6 +187,20 @@ class Rounds(unittest.TestCase):
         self.assertFalse(s["complete"])
         self.assertEqual(s["void"][0]["why"], "the proxy refused 3 request(s)")
 
+    def test_a_run_that_could_not_reach_the_model_is_not_counted(self):
+        lost = result("reagent", "b", 2, 0.0, 1, resolved=False)
+        self.round("r4", [result("reagent", "a", 1, 0.10, 50), lost,
+                          result("codex", "a", 3, 0.20, 100), result("codex", "b", 4, 0.20, 100)])
+        ledger = os.path.join(bench.round_dir("r4"), "ledger", "ledger.jsonl")
+        os.makedirs(os.path.dirname(ledger))
+        with open(ledger, "w") as f:
+            f.write(json.dumps({"run": lost["run_id"], "outcome": "upstream_error", "usd": 0}) + "\n")
+            f.write(json.dumps({"run": "lab-a-codex-00000003", "outcome": "upstream_status", "usd": 0.2}) + "\n")
+        s = bench.summarize("r4")
+        self.assertEqual((s["sides"]["reagent"]["runs"], s["sides"]["codex"]["runs"]), (1, 2))
+        self.assertEqual(s["unsolved"], [])
+        self.assertIn("- 1 run: the model could not be reached: `lab-b-reagent-00000002`", bench.report_text(s))
+
     def test_one_side_can_come_from_another_round_of_the_same_model(self):
         self.round("both", [result("reagent", "a", 1, 0.3, 50), result("codex", "a", 2, 0.2, 100)], ids=("a",))
         self.round("ours", [result("reagent", "a", 3, 0.1, 40)], agents=("reagent",), ids=("a",))
@@ -196,6 +210,13 @@ class Rounds(unittest.TestCase):
         self.round("other-model", [result("codex", "a", 4, 0.2, 100)], agents=("codex",), ids=("a",), model_name="n")
         with self.assertRaises(bench.BenchError):
             bench.summarize("ours", {"codex": "other-model"})
+
+    def test_a_round_of_one_agent_is_named_after_that_agent_alone(self):
+        spec = {"model": "m", "effort": "medium", "agents": ["reagent"], "builds": {"reagent": {"short": "abc1234"}}}
+        self.assertTrue(bench.default_name(spec).endswith("-m-medium-abc1234"))
+        spec = {**spec, "agents": ["reagent", "codex"],
+                "builds": {**spec["builds"], "codex": {"version": "codex-cli 0.1.0"}}}
+        self.assertTrue(bench.default_name(spec).endswith("-m-medium-abc1234-codex0.1.0"))
 
     def test_two_runs_side_by_side(self):
         ours = result("reagent", "a", 1, 0.0192, 10, turns=transcript.read_reagent(os.path.join(TESTDATA, "reagent-events.jsonl")))
