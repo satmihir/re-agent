@@ -984,8 +984,6 @@ fn run(
         }
         let text = c.render();
         encoding |= std::str::from_utf8(&c.head).is_err() || std::str::from_utf8(&c.tail).is_err();
-        c.head = utf8(&c.head).into_bytes();
-        c.tail = utf8(&c.tail).into_bytes();
         data[*prefix] = json!(text);
         data[format!("{prefix}_bytes_seen")] = json!(c.seen);
         data[format!("{prefix}_truncated")] = json!(truncated);
@@ -1045,7 +1043,8 @@ fn run(
         };
         let p = if i == 0 { "stdout" } else { "stderr" };
         let before = data[p].as_str().unwrap().len();
-        let text = captures[i].trim(before / 2);
+        let raw_bytes = captures[i].head.len() + captures[i].tail.len();
+        let text = captures[i].trim((before / 2).min(raw_bytes / 2));
         data[p] = json!(if text.len() >= before {
             String::new()
         } else {
