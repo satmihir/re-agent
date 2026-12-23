@@ -24,8 +24,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        # Hosted ARM64 capacity shortages cancel jobs before any tests run.
-        os: [ubuntu-latest, macos-26-intel]
+        # Apple silicon: timed tests fail at random on the slower macos-26-intel. Go back to it
+        # only if hosted ARM64 shortages cancel jobs again.
+        os: [ubuntu-latest, macos-26]
     defaults:
       run:
         working-directory: rust
