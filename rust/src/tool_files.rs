@@ -146,11 +146,7 @@ fn read_files(
         }
         complete &= shown == total;
         files.push(entry(shown));
-    }
-    for (abs, snap) in &found {
-        if !omitted.contains(&ws.relative(abs)) {
-            ws.remember(abs, &snap.sha256);
-        }
+        ws.remember(abs, &snap.sha256);
     }
     let data = json!({"files":files,"errors":errors,"omitted":omitted});
     let mut out = workspace_outcome(ws, data, "none");
