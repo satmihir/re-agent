@@ -1376,6 +1376,17 @@ SCENARIOS = {
             ("show", "A second workspace with the same HOME has independent input history"),
         ],
     },
+    "paste-controls-are-text": {
+        "script": [reply("paste accepted")],
+        "steps": [
+            ("wait_status", "scripted / low", 5),
+            ("paste", "caféX\x7fZ\n\x1b[31mred\x1b[0m\x03end"),
+            ("wait_check", "input_rows", ["❯ caféX\\x7fZ", "  \\x1b[31mred\\x1b[0m\\x03end"]),
+            ("show", "Pasted control characters are shown safely rather than editing the draft"),
+            ("key", "enter"), ("wait", "paste accepted", 5),
+            ("wait_check", "dispatched_prompts", ["caféX\x7fZ\n\x1b[31mred\x1b[0m\x03end"]),
+        ],
+    },
     "paste-and-submit": {
         "script": [reply("got it")],
         "steps": [
