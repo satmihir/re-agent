@@ -202,6 +202,7 @@ fn list_files(ws: &Workspace, args: &Value) -> Result<Value, Value> {
 
 struct Scan {
     matches: Vec<Value>,
+    match_bytes: usize,
     evidence: Vec<Option<(PathBuf, String)>>,
     preview_start: Option<usize>,
     files: usize,
@@ -214,7 +215,7 @@ struct Scan {
 }
 impl Scan {
     fn full(&self) -> bool {
-        self.matches.len() >= self.limit
+        self.matches.len() >= self.limit || self.reason.as_deref() == Some("result_bytes")
     }
     fn skip(&mut self) {
         self.skipped += 1;
@@ -264,9 +265,14 @@ impl Scan {
                     result["match_end_byte"] = json!(match_end);
                     result["edit_ready"] = json!(edit_ready);
                 }
+                self.match_bytes += crate::types::json_string(&result).len() + 1;
                 self.matches.push(result);
                 self.evidence
                     .push(edit_ready.then(|| (p.to_path_buf(), snap.sha256.clone())));
+                if self.match_bytes > MAX_RESULT_BYTES {
+                    self.stop("result_bytes");
+                    return;
+                }
             }
         }
         if self.full() {
@@ -427,6 +433,7 @@ fn search_text(ws: &mut Workspace, args: &Value) -> Result<Value, Value> {
     }
     let mut scan = Scan {
         matches: vec![],
+        match_bytes: 0,
         evidence: vec![],
         preview_start,
         files: 0,
