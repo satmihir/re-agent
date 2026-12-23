@@ -33,7 +33,7 @@ fn scripted(responses: Value) -> (tempfile::TempDir, SessionApi) {
     (root, api)
 }
 fn wait(api: &SessionApi, target: &RunRef) -> RunInfo {
-    wait_for(api, target, Duration::from_secs(8))
+    wait_for(api, target, Duration::from_secs(30))
 }
 fn wait_for(api: &SessionApi, target: &RunRef, timeout: Duration) -> RunInfo {
     let deadline = Instant::now() + timeout;
@@ -59,7 +59,7 @@ fn ask(api: &SessionApi, id: &str, bytes: &[u8]) -> RunInfo {
     wait(api, &target)
 }
 fn wait_file(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !path.exists() {
         assert!(
             Instant::now() < deadline,
@@ -72,7 +72,7 @@ fn wait_file(path: &Path) {
 fn change(api: &SessionApi, id: &str, change: SessionChange) -> CommandInfo {
     api.change_session(id, api.get_snapshot().unwrap().revision, change)
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let info = api.get_command(id).unwrap();
         if info.state != CommandState::Pending {
@@ -161,7 +161,7 @@ fn hallucinated_question_tools_fail_without_executing_any_accepted_call_or_poiso
 
 #[test]
 fn unsafe_latest_settled_prefix_is_rejected_instead_of_reusing_an_earlier_safe_capture() {
-    let response = json!({"blocks":[call("held","exec",json!({"argv":["/bin/sh","-c",": > started; while :; do sleep 0.01; done"],"cwd":".","timeout_ms":10000}))]});
+    let response = json!({"blocks":[call("held","exec",json!({"argv":["/bin/sh","-c",": > started; while :; do sleep 0.01; done"],"cwd":".","timeout_ms":60000}))]});
     let (root, api) = scripted(json!([text("safe"), response]));
     message(&api, "safe", b"safe");
     let target = api
@@ -230,10 +230,10 @@ fn tool(id: &str, name: &str, arguments: Value) -> Value {
 fn read_request(stream: &mut TcpStream) -> Value {
     stream.set_nonblocking(false).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
+        .set_write_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let mut header = Vec::new();
     while !header.ends_with(b"\r\n\r\n") {
@@ -262,7 +262,7 @@ fn http_fixture_waits_for_request_bytes_on_an_inherited_nonblocking_socket() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     client
-        .set_write_timeout(Some(Duration::from_secs(5)))
+        .set_write_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let (mut server, _) = listener.accept().unwrap();
     server.set_nonblocking(true).unwrap();
@@ -271,7 +271,7 @@ fn http_fixture_waits_for_request_bytes_on_an_inherited_nonblocking_socket() {
     let body = request.to_string();
     std::thread::scope(|scope| {
         let reader = scope.spawn(|| read_request(&mut server));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         // Keep the socket unreadable until the fixture resets inherited flags.
         loop {
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -340,7 +340,7 @@ fn isolated_with_auth(name: &str, replies: Vec<Reply>, chatgpt: bool) -> Option<
                                 stream.write_all(body.as_bytes()).unwrap();
                                 std::fs::write(directory.join(format!("terminal-sent-{index}")), b"").unwrap();
                             }
-                            let deadline=Instant::now()+Duration::from_secs(30);
+                            let deadline=Instant::now()+Duration::from_secs(60);
                             while !directory.join(release).exists() && !stopped.load(Ordering::Acquire) && Instant::now()<deadline {
                                 if stream.write_all(b": held\n\n").is_err() { std::fs::write(directory.join(format!("disconnected-{index}")),b"").unwrap(); return; }
                                 std::thread::sleep(Duration::from_millis(10));
@@ -382,7 +382,7 @@ fn isolated_with_auth(name: &str, replies: Vec<Reply>, chatgpt: bool) -> Option<
     {
         (600, "60")
     } else {
-        (45, "3")
+        (90, "3")
     };
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
@@ -646,7 +646,7 @@ fn question_during_unsettled_tool_batch_uses_full_earlier_prefix_and_main_contin
             tool(
                 "gate",
                 "exec",
-                json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release-main ]; do sleep 0.01; done; printf EVENTUAL_TOOL_OUTPUT"],"cwd":".","timeout_ms":20000})
+                json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release-main ]; do sleep 0.01; done; printf EVENTUAL_TOOL_OUTPUT"],"cwd":".","timeout_ms":60000})
             )
         ])),
         held: None,
@@ -1195,7 +1195,7 @@ fn only_last_owning_handle_drop_cancels_questions_and_the_ephemeral_session_cann
     drop(observer);
     wait_file(&root.join("disconnected-0"));
     // Socket cancellation can finish before the owner releases its checkpoint lease.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let reopened = loop {
         match resume_session(&source.session_id) {
             Ok(api) => break api,

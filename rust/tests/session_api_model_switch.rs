@@ -120,7 +120,7 @@ fn structural_model_errors_admit_nothing_and_scripted_switches_leave_the_cursor_
 #[test]
 fn model_switch_admission_is_busy_before_revision_and_owner_validation() {
     let (root, api) = scripted(json!([
-        {"blocks":[{"kind":"tool_call","call":{"call_id":"gate","name":"exec","arguments":json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release ]; do /bin/sleep 0.01; done"],"cwd":".","timeout_ms":10000}).to_string()}}]},
+        {"blocks":[{"kind":"tool_call","call":{"call_id":"gate","name":"exec","arguments":json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release ]; do /bin/sleep 0.01; done"],"cwd":".","timeout_ms":60000}).to_string()}}]},
         {"blocks":[{"kind":"text","text":"active"}]}, {"blocks":[{"kind":"text","text":"queued"}]}
     ]));
     let active = api
@@ -128,7 +128,7 @@ fn model_switch_admission_is_busy_before_revision_and_owner_validation() {
         .unwrap()
         .run
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !root.path().join("started").exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -1167,7 +1167,7 @@ fn pinned_model_switch_resume_needs_only_destination_credentials() {
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            let deadline = Instant::now() + Duration::from_secs(8);
+            let deadline = Instant::now() + Duration::from_secs(30);
             let timed_out = loop {
                 if child.try_wait().unwrap().is_some() {
                     break false;

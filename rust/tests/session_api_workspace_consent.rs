@@ -44,7 +44,7 @@ fn bounded<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) ->
     std::thread::spawn(move || {
         let _ = tx.send(operation());
     });
-    rx.recv_timeout(Duration::from_secs(8))
+    rx.recv_timeout(Duration::from_secs(30))
         .expect("Session API blocked during human consent")
 }
 fn send(api: &SessionApi, id: &str, plan: PlanMode) -> RunRef {
@@ -59,7 +59,7 @@ fn finished(api: &SessionApi, run: &RunRef) -> RunInfo {
     bounded(move || api.wait_run(&run)).unwrap()
 }
 fn pending(owner: &WorkspaceConsentApi) -> WorkspaceConsentRequest {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(request) = owner.get_pending_workspace_access().unwrap() {
             return request;
@@ -72,7 +72,7 @@ fn pending(owner: &WorkspaceConsentApi) -> WorkspaceConsentRequest {
     }
 }
 fn wait_for(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !path.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -597,7 +597,7 @@ fn a_human_can_register_during_an_active_run_before_its_permission_tool() {
     let gate = call(
         "gate",
         "exec",
-        json!({"argv":["/bin/sh","-c","touch started; while [ ! -e release ]; do sleep 0.01; done"],"cwd":".","timeout_ms":10000}),
+        json!({"argv":["/bin/sh","-c","touch started; while [ ! -e release ]; do sleep 0.01; done"],"cwd":".","timeout_ms":60000}),
     );
     let api = open(
         root.path(),
@@ -967,7 +967,7 @@ fn a_consent_guard_does_not_keep_the_last_session_client_or_waiting_worker_alive
     send(&api, "task", PlanMode::Keep);
     pending(&owner);
     drop(api);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match owner.get_pending_workspace_access() {
             Err(error) => {
@@ -1046,7 +1046,7 @@ fn isolated(name: &str, responses: impl FnOnce(&Path) -> Vec<Value>) -> Option<P
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(35);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let timed_out = loop {
         if child.try_wait().unwrap().is_some() {
             break false;

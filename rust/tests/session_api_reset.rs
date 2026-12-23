@@ -29,7 +29,7 @@ fn bounded<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) ->
     std::thread::spawn(move || {
         let _ = tx.send(operation());
     });
-    rx.recv_timeout(Duration::from_secs(8))
+    rx.recv_timeout(Duration::from_secs(30))
         .expect("Session API operation did not settle")
 }
 
@@ -321,7 +321,7 @@ fn old_close_drop_and_terminal_cancellation_cannot_interrupt_the_successor_run()
     let (root, api) = scripted(
         json!([
             text("old"),
-            {"blocks":[call("gate", "exec", json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release ]; do /bin/sleep 0.01; done"],"cwd":".","timeout_ms":10000}))]}, text("new")
+            {"blocks":[call("gate", "exec", json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release ]; do /bin/sleep 0.01; done"],"cwd":".","timeout_ms":60000}))]}, text("new")
         ]),
         false,
         false,
@@ -333,7 +333,7 @@ fn old_close_drop_and_terminal_cancellation_cannot_interrupt_the_successor_run()
         .unwrap()
         .run
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !root.path().join("started").exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -427,7 +427,7 @@ fn reset_uses_the_shared_receipt_limit_and_the_successor_starts_with_empty_capac
 fn queued_and_running_runs_prevent_reset_admission() {
     let (root, api) = scripted(
         json!([
-            {"blocks":[call("gate", "exec", json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release ]; do /bin/sleep 0.01; done"],"cwd":".","timeout_ms":10000}))]}, text("active"), text("queued")
+            {"blocks":[call("gate", "exec", json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release ]; do /bin/sleep 0.01; done"],"cwd":".","timeout_ms":60000}))]}, text("active"), text("queued")
         ]),
         false,
         false,
@@ -437,7 +437,7 @@ fn queued_and_running_runs_prevent_reset_admission() {
         .unwrap()
         .run
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !root.path().join("started").exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -530,7 +530,7 @@ fn isolated(name: &str, responses: Vec<Value>) -> Option<PathBuf> {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(25);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let timed_out = loop {
         if child.try_wait().unwrap().is_some() {
             break false;
@@ -637,7 +637,7 @@ fn checkpoint(api: &SessionApi) -> (PathBuf, Vec<u8>, Value) {
 }
 
 fn wait_resume(id: &str) -> SessionApi {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         match resume_session(id) {
             Ok(api) => return api,

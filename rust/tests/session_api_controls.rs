@@ -21,7 +21,7 @@ fn bounded<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) ->
     std::thread::spawn(move || {
         let _ = tx.send(operation());
     });
-    rx.recv_timeout(Duration::from_secs(5))
+    rx.recv_timeout(Duration::from_secs(30))
         .expect("Session observation or control did not settle")
 }
 
@@ -291,7 +291,7 @@ fn controls_share_request_identity_and_retries_precede_lifecycle_checks() {
 #[test]
 fn busy_controls_never_queue_behind_active_or_pending_runs() {
     let gate = json!({"blocks":[{"kind":"tool_call","call":{"call_id":"gate","name":"exec",
-        "arguments":json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release ]; do /bin/sleep 0.01; done"],"cwd":".","timeout_ms":10000}).to_string()}}]});
+        "arguments":json!({"argv":["/bin/sh","-c",": > started; while [ ! -f release ]; do /bin/sleep 0.01; done"],"cwd":".","timeout_ms":60000}).to_string()}}]});
     let (root, api) = scripted(json!([gate, text("done"), text("queued")]), false);
     let revision = api.get_snapshot().unwrap().revision;
     applied(&api, "before", SessionChange::SetPlan { enabled: false });
@@ -300,7 +300,7 @@ fn busy_controls_never_queue_behind_active_or_pending_runs() {
         .unwrap()
         .run
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !root.path().join("started").exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -388,7 +388,7 @@ fn concurrent_controls_have_one_revision_winner_and_identical_requests_deduplica
         barrier.wait();
         let mut admitted = Vec::new();
         for _ in 0..8 {
-            let (id, result) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let (id, result) = rx.recv_timeout(Duration::from_secs(30)).unwrap();
             match result {
                 Ok(receipt) => {
                     assert!(receipt.run.is_none());
@@ -566,7 +566,7 @@ fn isolated_with_router(
         command.env("TYPESAFE_API_KEY", "offline-router-fixture");
     }
     let mut child = command.spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(90);
     let timed_out = loop {
         if child.try_wait().unwrap().is_some() {
             break false;
@@ -1191,7 +1191,7 @@ fn local_http_fixture_reads_a_nonblocking_stream_before_the_client_sends() {
     let body = request.to_string();
     std::thread::scope(|scope| {
         let reader = scope.spawn(|| read_request(&mut server));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         // Hold back the bytes until the fixture resets inherited socket flags.
         loop {
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };

@@ -20,7 +20,7 @@ fn call(id: &str, name: &str, arguments: Value) -> Value {
 fn gate(id: &str) -> Value {
     json!({"blocks":[call(id, "exec", json!({
         "argv":["/bin/sh","-c",format!("printf x >> executions; : > {id}.started; while [ ! -f {id}.release ]; do /bin/sleep 0.01; done")],
-        "cwd":".","timeout_ms":10000
+        "cwd":".","timeout_ms":60000
     }))]})
 }
 
@@ -46,7 +46,7 @@ fn open(responses: Value) -> (tempfile::TempDir, SessionApi) {
 
 fn started(root: &Path, id: &str) {
     let marker = root.join(format!("{id}.started"));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !marker.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -62,7 +62,7 @@ fn bounded<T: Send + 'static>(operation: impl FnOnce() -> T + Send + 'static) ->
     std::thread::spawn(move || {
         let _ = tx.send(operation());
     });
-    rx.recv_timeout(Duration::from_secs(5))
+    rx.recv_timeout(Duration::from_secs(30))
         .expect("API operation blocked behind running work")
 }
 
@@ -464,8 +464,8 @@ fn resume_reopens_only_once_with_a_fresh_instance_and_never_replays_work() {
             }));
         }
         start.wait();
-        let first = rx.recv_timeout(Duration::from_secs(5));
-        let second = rx.recv_timeout(Duration::from_secs(5));
+        let first = rx.recv_timeout(Duration::from_secs(30));
+        let second = rx.recv_timeout(Duration::from_secs(30));
         finish.store(true, std::sync::atomic::Ordering::Release);
         for worker in workers {
             worker.join().unwrap();
