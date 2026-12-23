@@ -40,14 +40,14 @@ pub fn history(accepted: &[Value], dropped: &Value) -> Vec<Value> {
 /// Image_metadata removes an admitted preview while preserving provenance and generation effects.
 pub(crate) fn image_metadata(result: &Value, message: &str) -> Value {
     let mut data = crate::raw::parse(&result["outcome"]["data"]).unwrap_or(Value::Null);
+    let mut payload = &mut data;
     if result["name"] == "recall" {
-        let mut original = crate::raw::parse(&data["data"]).unwrap_or(Value::Null);
-        if let Some(fields) = original.as_object_mut() {
-            fields.shift_remove("preview");
-            fields.insert("pixels".into(), json!(message));
+        while payload["ok"] == true && payload["code"] == "ok" {
+            payload["data"] = crate::raw::parse(&payload["data"]).unwrap_or(Value::Null);
+            payload = &mut payload["data"];
         }
-        data["data"] = original;
-    } else if let Some(fields) = data.as_object_mut() {
+    }
+    if let Some(fields) = payload.as_object_mut() {
         fields.shift_remove("preview");
         fields.insert("pixels".into(), json!(message));
     }

@@ -364,13 +364,16 @@ impl Provider {
             let raw = std::fs::read(path)
                 .map_err(|e| format!("read script {}: {}", path, crate::errors::stable_io(&e)))?;
             let mut dec = serde_json::Deserializer::from_slice(&raw);
-            let value = <Value as serde::Deserialize>::deserialize(&mut dec).map_err(|e| {
+            let parse_error = |e| {
                 format!(
                     "parse script {}: {}",
                     path,
                     crate::errors::json_error(&String::from_utf8_lossy(&raw), &e)
                 )
-            })?;
+            };
+            let value =
+                <Value as serde::Deserialize>::deserialize(&mut dec).map_err(parse_error)?;
+            dec.end().map_err(parse_error)?;
             if !value.is_array() && !value.is_null() {
                 return Err(format!(
                     "parse script {}: {}",

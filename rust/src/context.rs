@@ -234,7 +234,7 @@ fn render_instructions(config: &Value) -> String {
         other => other,
     };
     text.push_str(&format!(
-        "\n# Runtime\n\nProvider: {}\nModel: {}\nReasoning effort: {}\nPlatform: {}\nWorkspace: {}\nMode: {}\nBudget: {} model requests and {} tool calls per run\n",
+        "\n# Runtime\n\nProvider: {}\nModel: {}\nReasoning effort at prompt pin: {} (may change during the Session)\nPlatform: {}\nWorkspace: {}\nMode: {}\nBudget: {} model requests and {} tool calls per run\n",
         string(config,"provider"), string(config,"model"), effort, platform,
         string(config,"workspace"), mode, format_limit(config["max_steps"].as_i64().unwrap_or(0)),
         format_limit(config["max_tool_calls"].as_i64().unwrap_or(0))
@@ -541,7 +541,7 @@ mod tests {
         } else {
             std::env::consts::OS
         };
-        assert_eq!(runtime, format!("\n\nProvider: anthropic\nModel: claude-haiku-4-5\nReasoning effort: low\nPlatform: {}\nWorkspace: /tmp/example\nMode: read, write, and execute\nBudget: 20 model requests and 40 tool calls per run\nA successful switch_workspace result names the new active workspace and carries its AGENTS.md, which then replaces the workspace and project instructions given here.\n", platform));
+        assert_eq!(runtime, format!("\n\nProvider: anthropic\nModel: claude-haiku-4-5\nReasoning effort at prompt pin: low (may change during the Session)\nPlatform: {}\nWorkspace: /tmp/example\nMode: read, write, and execute\nBudget: 20 model requests and 40 tool calls per run\nA successful switch_workspace result names the new active workspace and carries its AGENTS.md, which then replaces the workspace and project instructions given here.\n", platform));
         let mut extra = config.clone();
         extra["report_friction"] = true.into();
         extra["project_instructions"] = "".into();

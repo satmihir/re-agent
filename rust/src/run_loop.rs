@@ -1995,7 +1995,8 @@ mod boundary_tests {
             responses,
             json!({"reasoning_effort":"high","project_instructions":"new project"}),
         );
-        assert!(string(&fresh.config["prompt"]["text"]).contains("Reasoning effort: high\n"));
+        assert!(string(&fresh.config["prompt"]["text"])
+            .contains("Reasoning effort at prompt pin: high (may change during the Session)\n"));
         assert_eq!(fresh.config["prompt"]["project"], "new project");
     }
 

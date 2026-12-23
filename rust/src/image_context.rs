@@ -14,21 +14,31 @@ fn successful(outcome: &Value) -> bool {
     outcome["ok"] == true && s(outcome, "code") == "ok"
 }
 
-/// Return previews admitted by an image ToolResult or one authorized recall wrapper.
+/// Return previews admitted by an image ToolResult or successful recall outcome envelopes.
 pub fn tool_references(result: &Value) -> Vec<Value> {
     let outcome = &result["outcome"];
     if !successful(outcome) {
         return Vec::new();
     }
     // A restored checkpoint holds data as opaque bytes; read it the same as a live result.
-    let Ok(data) = crate::raw::parse(&outcome["data"]) else {
+    let Ok(mut data) = crate::raw::parse(&outcome["data"]) else {
         return Vec::new();
     };
-    let data = match s(result, "name") {
-        "view_image" | "generate_image" | "mcp_call" => &data,
-        "recall" if successful(&data) => &data["data"],
+    match s(result, "name") {
+        "view_image" | "generate_image" | "mcp_call" => {}
+        "recall" if successful(&data) => {
+            while successful(&data) {
+                let Ok(inner) = crate::raw::parse(&data["data"]) else {
+                    return Vec::new();
+                };
+                data = inner;
+            }
+            if data.get("ok").is_some() || data.get("code").is_some() {
+                return Vec::new();
+            }
+        }
         _ => return Vec::new(),
-    };
+    }
     data.get("preview")
         .filter(|preview| preview.is_object())
         .cloned()
@@ -218,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn references_require_trusted_structure_and_one_successful_recall_level() {
+    fn references_require_trusted_structure_and_successful_recall_envelopes() {
         let image = image_result("view_image");
         let preview = image["outcome"]["data"]["preview"].clone();
         let recall =
@@ -230,7 +240,10 @@ mod tests {
         }
         let nested =
             json!({"name":"recall","outcome":{"ok":true,"code":"ok","data":recall["outcome"]}});
-        assert!(tool_references(&nested).is_empty());
+        assert_eq!(tool_references(&nested), vec![preview.clone()]);
+        let mut bad_nested = nested.clone();
+        bad_nested["outcome"]["data"]["data"]["ok"] = json!(false);
+        assert!(tool_references(&bad_nested).is_empty());
         for code in ["context_gc", "not_found"] {
             let mut dropped = image.clone();
             dropped["outcome"]["code"] = json!(code);
