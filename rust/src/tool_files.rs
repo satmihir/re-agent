@@ -125,6 +125,16 @@ fn read_files(
     }
     let mut files = vec![];
     let mut omitted = vec![];
+    let all_paths: Vec<String> = found.iter().map(|(abs, _)| ws.relative(abs)).collect();
+    if !fits(
+        ws,
+        &json!({"files":files,"errors":errors,"omitted":all_paths}),
+    ) {
+        return Err(fail(
+            "result_too_large",
+            "file paths and errors do not fit in one result",
+        ));
+    }
     let mut complete = true;
     for (i, (abs, snap)) in found.iter().enumerate() {
         let total = snap.lines.len();
@@ -135,11 +145,12 @@ fn read_files(
         // Reserving every later path as omitted keeps the final result within the bound.
         let later = found[i + 1..].iter().map(|(abs, _)| ws.relative(abs));
         let bound: Vec<String> = omitted.iter().cloned().chain(later).collect();
-        let shown = fit_elements(ws, total.min(limit), |n| {
+        let build = |n| {
             let shown = [files.as_slice(), &[entry(n)]].concat();
             json!({"files":shown,"errors":errors,"omitted":bound})
-        });
-        if shown == 0 && total > 0 {
+        };
+        let shown = fit_elements(ws, total.min(limit), build);
+        if shown == 0 && (total > 0 || !fits(ws, &build(0))) {
             omitted.push(ws.relative(abs));
             complete = false;
             continue;
