@@ -166,6 +166,8 @@ fn rejects_bad_config_without_echoing_invalid_fields_or_partial_output() {
         r#"{"servers":{}} {}"#,
         r#"{"servers":{"A":{"url":"https://localhost"}}}"#,
         r#"{"servers":{"a":{"url":"https://localhost","DO-NOT-PRINT":"secret"}}}"#,
+        r#"{"servers":{"a":{"url":"https://localhost","tools":["DO-NOT-PRINT"]}}}"#,
+        r#"{"servers":{"a":{"url":"https://localhost","token":"DO-NOT-PRINT"}}}"#,
         r#"{"servers":{"a":{"url":"https://localhost"},"z":{"url":"https://user:DO-NOT-PRINT@example.com"}}}"#,
         r#"{"servers":{"a":{"url":"https://localhost","ca_file":"DO-NOT-PRINT"}}}"#,
         r#"{"servers":{"a":{"url":"https://localhost","bearer_env":"DO-NOT-PRINT"}}}"#,
