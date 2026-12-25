@@ -1419,10 +1419,10 @@ fn a_revision_survives_a_catalog_change_only_while_its_tool_is_unchanged() {
 }
 
 #[test]
-fn approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in() {
-    const TEST: &str = "approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in";
+fn approved_mcp_images_reach_the_model_and_trace_in_source_order() {
+    const TEST: &str = "approved_mcp_images_reach_the_model_and_trace_in_source_order";
     if let Some(home) = env::var_os(CHILD_HOME).map(PathBuf::from) {
-        for enabled in [false, true] {
+        for expected in 0..=2 {
             let api = open_session(SessionOptions {
                 workspace: home.clone(),
                 model: Some(OPENAI.into()),
@@ -1430,16 +1430,18 @@ fn approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in() {
                 exec: false,
                 checkpoint: false,
                 mcp_servers: vec!["alpha".into()],
-                mcp_image_results: enabled,
+                mcp_image_results: expected != 0,
                 ..Default::default()
             })
             .unwrap();
             let owner = api.register_mcp_consent().unwrap();
             let run = submit(&api, "snapshot", PlanMode::Keep);
             let pending = review(&owner, &run, "snapshot");
-            fs::write(home.join(format!("reviewed-{enabled}")), "").unwrap();
+            fs::write(home.join(format!("reviewed-{expected}")), "").unwrap();
             await_value("snapshot approval", || {
-                home.join(format!("allow-{enabled}")).exists().then_some(())
+                home.join(format!("allow-{expected}"))
+                    .exists()
+                    .then_some(())
             });
             owner
                 .resolve_mcp_call(
@@ -1450,7 +1452,7 @@ fn approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in() {
                 .unwrap();
             let completed = api.wait_run(&run).unwrap();
             assert_eq!(completed.result.unwrap().reply, b"done");
-            let trace = home.join(format!("trace-{enabled}"));
+            let trace = home.join(format!("trace-{expected}"));
             let pending = trace.with_extension("tmp");
             fs::copy(completed.trace_path.unwrap(), &pending).unwrap();
             fs::rename(pending, trace).unwrap();
@@ -1459,13 +1461,18 @@ fn approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in() {
         return;
     }
 
-    let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
-        .encode(&[180; 18], 2, 3, image::ExtendedColorType::Rgb8)
-        .unwrap();
-    let encoded = STANDARD.encode(&jpeg);
+    let sizes = [(3, 2), (1, 4)];
+    let encoded = sizes.map(|(width, height)| {
+        let pixels = vec![(width * 50) as u8; (width * height * 3) as usize];
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(&pixels, width, height, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        STANDARD.encode(&jpeg)
+    });
+    let invalid = "test invalid payload";
     let mut wire = Wire::start(TEST);
-    for enabled in [false, true] {
+    for expected in 0..=2 {
         let (stream, _) = wire.post("/v1/responses");
         describe_store(stream);
         wire.catalog("alpha", &[store_catalog()]);
@@ -1481,59 +1488,130 @@ fn approved_mcp_jpeg_reaches_the_model_only_with_the_hosts_image_opt_in() {
         await_value("review before dispatch", || {
             wire.home
                 .path()
-                .join(format!("reviewed-{enabled}"))
+                .join(format!("reviewed-{expected}"))
                 .exists()
                 .then_some(())
         });
         wire.assert_no_request();
-        fs::write(wire.home.path().join(format!("allow-{enabled}")), "").unwrap();
+        fs::write(wire.home.path().join(format!("allow-{expected}")), "").unwrap();
         let (stream, request) = expect_store(&mut wire, "snapshot", None);
+        let jpeg =
+            |index: usize| json!({"type":"image","mimeType":"image/jpeg","data":encoded[index]});
+        let mut content = vec![json!({"type":"text","text":"fresh snapshot"}), jpeg(0)];
+        if expected == 2 {
+            content.splice(
+                1..1,
+                [
+                    json!({"type":"image","mimeType":"image/png","data":invalid}),
+                    json!({"type":"image","mimeType":"image/jpeg","data":42}),
+                ],
+            );
+            content.extend([
+                json!({"type":"image","mimeType":"image/gif","data":encoded[1]}),
+                json!({"type":"image","mimeType":"image/png","data":encoded[1]}),
+                json!({"type":"audio","mimeType":"audio/wav","data":"ignored audio"}),
+                json!({"type":"text","text":"second angle"}),
+                jpeg(1),
+            ]);
+        }
         rpc(
             stream,
             &request,
-            json!({"content":[{"type":"text","text":"fresh snapshot"},
-            {"type":"image","mimeType":"image/jpeg","data":encoded}],
-            "structuredContent":{"camera":"offline fixture","preview":{"sha256":"not a local preview"}}}),
+            json!({"content":content,
+            "structuredContent":{"camera":"offline fixture","previews":[{"sha256":"not a local preview"}]}}),
         );
 
         let (stream, next) = wire.post("/v1/responses");
         let outcome = call_outcome(&next, "snapshot");
         assert_eq!(outcome["code"], "ok");
         assert_eq!(outcome["effect"], "applied");
-        assert_eq!(outcome["data"]["text"], json!(["fresh snapshot"]));
+        assert_eq!(
+            outcome["data"]["text"],
+            if expected == 2 {
+                json!(["fresh snapshot", "second angle"])
+            } else {
+                json!(["fresh snapshot"])
+            }
+        );
         assert_eq!(
             outcome["data"]["structured_content"]["camera"],
             "offline fixture"
         );
-        assert!(!next.to_string().contains(&encoded));
+        let omissions = match expected {
+            0 => json!(["image"]),
+            1 => json!([]),
+            _ => json!(["audio", "image"]),
+        };
+        assert_eq!(outcome["data"]["omitted"], omissions);
+        assert_eq!(
+            outcome["truncated"].as_bool().unwrap_or(false),
+            expected != 1
+        );
         let output = &next["input"]
             .as_array()
             .unwrap()
             .iter()
             .find(|item| item["type"] == "function_call_output" && item["call_id"] == "snapshot")
             .unwrap()["output"];
-        let png = if enabled {
-            assert_eq!(outcome["data"]["omitted"], json!([]));
-            assert_eq!(output.as_array().unwrap().len(), 2);
-            assert_eq!(output[1]["type"], "input_image");
-            let url = output[1]["image_url"].as_str().unwrap();
-            let png = url.strip_prefix("data:image/png;base64,").unwrap();
-            let pixels = image::load_from_memory(&STANDARD.decode(png).unwrap()).unwrap();
-            assert_eq!((pixels.width(), pixels.height()), (2, 3));
-            Some(png)
-        } else {
-            assert_eq!(outcome["data"]["omitted"], json!(["image"]));
-            assert!(outcome["data"].get("preview").is_none());
+        let data = &outcome["data"];
+        let mut normalized = Vec::new();
+        if expected == 0 {
             assert!(output.is_string());
-            None
-        };
+            assert!(data.get("previews").is_none());
+        } else {
+            assert_eq!(output.as_array().unwrap().len(), expected + 1);
+            assert_eq!(data["previews"].as_array().unwrap().len(), expected);
+            for (index, (part, &(width, height))) in output.as_array().unwrap()[1..]
+                .iter()
+                .zip(&sizes)
+                .enumerate()
+            {
+                assert_eq!(part["type"], "input_image");
+                let url = part["image_url"].as_str().unwrap();
+                let png = url.strip_prefix("data:image/png;base64,").unwrap();
+                let bytes = STANDARD.decode(png).unwrap();
+                let pixels = image::load_from_memory(&bytes).unwrap();
+                assert_eq!((pixels.width(), pixels.height()), (width, height));
+                assert_eq!(
+                    data["previews"][index],
+                    json!({
+                        "sha256":reagent::workspace::digest(&bytes), "mime_type":"image/png",
+                        "width":width, "height":height, "size_bytes":bytes.len(),
+                    })
+                );
+                normalized.push(png);
+            }
+        }
+        if expected == 1 {
+            assert_eq!(data["preview"], data["previews"][0]);
+        } else {
+            assert!(data.get("preview").is_none());
+        }
         done(stream);
-        let trace = wire.home.path().join(format!("trace-{enabled}"));
+        let trace = wire.home.path().join(format!("trace-{expected}"));
         let trace = await_value("finished trace", || {
-            fs::read_to_string(&trace).ok().filter(|s| !s.is_empty())
+            let text = fs::read_to_string(&trace).ok()?;
+            let last: Value = serde_json::from_str(text.lines().last()?).ok()?;
+            (last["type"] == "run.finished").then_some(text)
         });
-        assert!(!trace.contains(&encoded));
-        if let Some(png) = png {
+        let traced = trace
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|event| {
+                event["type"] == "tool.finished" && event["data"]["call_id"] == "snapshot"
+            })
+            .unwrap();
+        assert_eq!(traced["data"]["outcome"]["data"], *data);
+        let wire_request = next.to_string();
+        for payload in encoded
+            .iter()
+            .map(String::as_str)
+            .chain([invalid, "ignored audio"])
+        {
+            assert!(!wire_request.contains(payload));
+            assert!(!trace.contains(payload));
+        }
+        for png in normalized {
             assert!(!trace.contains(png));
         }
     }

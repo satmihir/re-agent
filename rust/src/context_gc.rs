@@ -49,6 +49,7 @@ pub(crate) fn image_metadata(result: &Value, message: &str) -> Value {
     }
     if let Some(fields) = payload.as_object_mut() {
         fields.shift_remove("preview");
+        fields.shift_remove("previews");
         fields.insert("pixels".into(), json!(message));
     }
     data
@@ -216,7 +217,7 @@ fn results(accepted: &[Value], paths: &Value) -> (Vec<ResultRecord>, i64, bool) 
                     &json!({"Workspace":result["outcome"]["workspace"],"Argv":args["argv"],"Then":args["then"],"Cwd":args["cwd"]}),
                 );
             }
-            "view_image" | "generate_image" | "recall"
+            "view_image" | "generate_image" | "mcp_call" | "recall"
                 if !crate::image_context::tool_references(result).is_empty() => {}
             "edit_file" | "write_file" | "delete_file" => {
                 if record.path.is_empty() || string(&result["outcome"]["effect"]) != "applied" {
@@ -842,6 +843,47 @@ mod tests {
             crate::provider::encode_request(&session.config, &next).unwrap();
             assert!(!collect(&mut session));
         }
+    }
+
+    #[test]
+    fn mcp_preview_overflow_retires_the_ordered_list_but_recall_preserves_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut session = Session::new(json!({"workspace":root.path(),"provider":"openai","model":"gpt-6.1-sol","context_gc":true})).unwrap();
+        let descriptor = |n| json!({"sha256":format!("{n:064x}"),"mime_type":"image/png","width":1,"height":1,"size_bytes":64});
+        let originals = vec![descriptor(2), descriptor(1)];
+        let newest: Vec<_> = (3..10).map(descriptor).collect();
+        for (id, previews) in [("older", &originals), ("newer", &newest)] {
+            let call = json!({"call_id":id,"name":"mcp_call","arguments":"{}"});
+            session.history.push(json!({"kind":"assistant","assistant":{"blocks":[{"kind":"tool_call","call":call}]}}));
+            let data = json!({"previews":previews,"text":["camera notes"]});
+            let outcome = tools::outcome(
+                true,
+                "ok",
+                "",
+                crate::raw::new(&types::json_bytes(&data)),
+                "applied",
+            );
+            session.history.push(
+                json!({"kind":"tool","tool":{"call_id":id,"name":"mcp_call","outcome":outcome}}),
+            );
+            for _ in 0..3 {
+                session
+                    .history
+                    .push(json!({"kind":"assistant","assistant":{"blocks":[]}}));
+            }
+        }
+        assert_eq!(preview_count(&session.request_history()), 9);
+        assert!(collect(&mut session));
+        let view = session.request_history();
+        assert_eq!(preview_count(&view), 7);
+        let data = &view[1]["tool"]["outcome"]["data"];
+        assert!(data.get("previews").is_none());
+        assert_eq!(data["text"], json!(["camera notes"]));
+        let recalled = recall(&session, r#"{"id":"older"}"#);
+        assert_eq!(
+            crate::image_context::tool_references(&json!({"name":"recall","outcome":recalled})),
+            originals
+        );
     }
 
     #[test]

@@ -16,7 +16,8 @@ use uuid::Uuid;
 const MAX_ARGUMENTS: usize = 16 * 1024;
 const MAX_DATA: usize = 32 * 1024;
 const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-// Room for the cache-generated descriptor and its key, never the image payload.
+const MAX_TOTAL_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+// Room for a cache-generated descriptor including its share of JSON field/array overhead.
 const PREVIEW_FIELD_BYTES: usize = 256;
 const PAGE_SIZE: usize = 25;
 const SUMMARY_BYTES: usize = 512;
@@ -840,12 +841,18 @@ fn call_outcome(
         }),
         "applied",
     );
-    let admit_image = image_results && !is_error && blocks.iter().any(|b| b["type"] == "image");
+    let image_blocks = || blocks.iter().filter(|b| b["type"] == "image");
+    let admit_images = image_results && !is_error;
     let mut left = MAX_DATA - encoded_len(&result);
-    if admit_image {
-        left -= PREVIEW_FIELD_BYTES;
+    if admit_images {
+        let slots = image_blocks()
+            .take(crate::image_context::MAX_PREVIEWS)
+            .count();
+        if slots != 0 {
+            // A singleton is also published under the legacy `preview` field.
+            left -= PREVIEW_FIELD_BYTES * slots.max(2);
+        }
     }
-    let mut image = None;
     let mut omitted = BTreeSet::new();
     if !structured.is_null() {
         let mut redacted = false;
@@ -868,13 +875,11 @@ fn call_outcome(
             .as_str()
             .filter(|kind| !kind.is_empty())
             .ok_or("MCP CallToolResult content blocks require a type")?;
+        if kind == "image" {
+            continue;
+        }
         if kind != "text" {
-            let kind = omitted_kind(kind, block)?;
-            if kind == "image" && admit_image && image.is_none() {
-                image = Some(block);
-            } else {
-                omitted.insert(kind);
-            }
+            omitted.insert(omitted_kind(kind, block)?);
             continue;
         }
         let source = block["text"]
@@ -895,13 +900,29 @@ fn call_outcome(
         text.push(Value::String(prefix.to_owned()));
         left -= bytes + separator;
     }
-    // Publish only after validating the whole result, and never publish remote image bytes.
-    if let Some(block) = image {
-        if let Some(preview) = image_preview(block) {
-            result["data"]["preview"] = preview;
-        } else {
+    // Publish only after validating the rest of the result, and never publish remote image bytes.
+    let mut previews = Vec::new();
+    let mut image_bytes_left = MAX_TOTAL_IMAGE_BYTES;
+    for block in image_blocks() {
+        if !admit_images || previews.len() == crate::image_context::MAX_PREVIEWS {
             omitted.insert("image");
+            break;
         }
+        match image_preview(block, image_bytes_left) {
+            Some((preview, size)) => {
+                previews.push(preview);
+                image_bytes_left -= size;
+            }
+            None => {
+                omitted.insert("image");
+            }
+        }
+    }
+    if let [preview] = previews.as_slice() {
+        result["data"]["preview"] = preview.clone();
+    }
+    if !previews.is_empty() {
+        result["data"]["previews"] = Value::Array(previews);
     }
     result["data"]["text"] = Value::Array(text);
     result["data"]["omitted"] = json!(omitted);
@@ -909,7 +930,7 @@ fn call_outcome(
     Ok(result)
 }
 
-fn image_preview(block: &Value) -> Option<Value> {
+fn image_preview(block: &Value, total_left: usize) -> Option<(Value, usize)> {
     let declared = match block["mimeType"].as_str()? {
         "image/jpeg" => image::ImageFormat::Jpeg,
         "image/png" => image::ImageFormat::Png,
@@ -917,21 +938,21 @@ fn image_preview(block: &Value) -> Option<Value> {
         _ => return None,
     };
     let encoded = block["data"].as_str()?;
-    if encoded.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+    let max_bytes = MAX_IMAGE_BYTES.min(total_left);
+    if encoded.len() > max_bytes.div_ceil(3) * 4 {
         return None;
     }
     let bytes = STANDARD.decode(encoded).ok()?;
-    if bytes.len() > MAX_IMAGE_BYTES || image::guess_format(&bytes).ok()? != declared {
+    if bytes.len() > max_bytes || image::guess_format(&bytes).ok()? != declared {
         return None;
     }
     let prepared = crate::images::prepare(&bytes).ok()?;
-    crate::images::store(&prepared).ok()
+    Some((crate::images::store(&prepared).ok()?, bytes.len()))
 }
 
 fn omitted_kind(kind: &str, block: &Value) -> Result<&'static str, Error> {
     let valid_media = || block["data"].is_string() && block["mimeType"].is_string();
     match kind {
-        "image" if valid_media() => Ok("image"),
         "audio" if valid_media() => Ok("audio"),
         "resource_link" if block["uri"].is_string() && block["name"].is_string() => {
             Ok("resource_link")
@@ -943,9 +964,7 @@ fn omitted_kind(kind: &str, block: &Value) -> Result<&'static str, Error> {
         {
             Ok("resource")
         }
-        "image" | "audio" | "resource_link" | "resource" => {
-            Err("MCP content block is malformed".into())
-        }
+        "audio" | "resource_link" | "resource" => Err("MCP content block is malformed".into()),
         _ => Ok("unsupported"),
     }
 }
@@ -1181,7 +1200,93 @@ mod tests {
             assert_eq!(result["data"]["omitted"], json!(["image"]));
             assert_eq!(result["data"]["structured_content"]["camera"], "fixture");
             assert!(result["data"].get("preview").is_none());
+            assert!(result["data"].get("previews").is_none());
         }
+    }
+
+    #[test]
+    fn image_limits_keep_fitting_items_in_source_order() {
+        const CHILD: &str = "REAGENT_TEST_MCP_IMAGE_LIMITS";
+        if std::env::var_os(CHILD).is_none() {
+            let root = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "mcp::discovery::tests::image_limits_keep_fitting_items_in_source_order",
+                ])
+                .env(CHILD, "1")
+                .env("HOME", root.path())
+                .env("XDG_CACHE_HOME", root.path().join("cache"))
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let jpeg = |width, large| {
+            let mut bytes = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+                .encode(
+                    &vec![42; width as usize * 3],
+                    width,
+                    1,
+                    image::ExtendedColorType::Rgb8,
+                )
+                .unwrap();
+            if large {
+                // Pad with JPEG comment segments to test original-byte limits without large pixels.
+                let mut padded = bytes[..2].to_vec();
+                while padded.len() <= MAX_TOTAL_IMAGE_BYTES / 2 {
+                    padded.extend_from_slice(&[0xff, 0xfe, 0xff, 0xff]);
+                    padded.resize(padded.len() + 65_533, b'x');
+                }
+                padded.extend_from_slice(&bytes[2..]);
+                bytes = padded;
+                assert!(bytes.len() <= MAX_IMAGE_BYTES);
+            }
+            json!({"type":"image","mimeType":"image/jpeg","data":STANDARD.encode(bytes)})
+        };
+        let project = |mut content: Vec<Value>| {
+            content.push(json!({"type":"text","text":"note".repeat(MAX_DATA)}));
+            let result = call_outcome(
+                "local",
+                "snapshot",
+                json!({"content":content}),
+                Secrets {
+                    token: None,
+                    session_id: None,
+                },
+                true,
+            )
+            .unwrap();
+            assert_eq!(result["code"], "ok");
+            assert!(encoded_len(&result) <= MAX_DATA);
+            assert_eq!(result["data"]["omitted"], json!(["image", "text"]));
+            result["data"]["previews"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|preview| preview["width"].as_u64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let cap = crate::image_context::MAX_PREVIEWS;
+        assert_eq!(
+            project(
+                (1..=cap + 1)
+                    .map(|width| jpeg(width as u32, false))
+                    .collect()
+            ),
+            (1..=cap as u64).collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            project(vec![jpeg(2, true), jpeg(3, true), jpeg(1, false)]),
+            vec![2, 1]
+        );
     }
 
     #[test]
