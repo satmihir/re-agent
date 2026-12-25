@@ -58,7 +58,7 @@ are. Do not turn a capability on because a sibling model has it.
   adapter; it does not prove what a given model accepts. Leave the paid
   `generate_image` defaults in `defaults_to_image_generation` alone unless asked.
 - **Leave the defaults alone** unless asked: the startup models in
-  `provider::configure` and Auto's routes in `auto.rs`.
+  `provider::configure`.
 - **Retiring a model** renumbers every row after it. Ask before removing a row.
 
 ## 3. Tests
@@ -81,7 +81,7 @@ end, and use the quick commands below while editing.
 - **Changed facts of a listed model** also break tests that use it as an example
   of those facts. Expect `rust/tests/cli_flags.rs`,
   `rust/tests/session_api_controls.rs`, `rust/tests/session_api_model_switch.rs`,
-  `rust/tests/provider_auth_selection.rs` and the tests in `rust/src/jev.rs`.
+  and `rust/tests/provider_auth_selection.rs`.
   Only for this case, list every failure in one run, since `make check` stops at
   the first failing file:
 

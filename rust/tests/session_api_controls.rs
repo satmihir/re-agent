@@ -3,7 +3,6 @@ use reagent::session_api::{
     SessionApi, SessionChange, SessionLifecycle, SessionOptions,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -176,8 +175,6 @@ fn owner_rejections_are_retained_without_changing_scripted_settings_or_usage() {
         SessionChange::SetEffort {
             effort: ReasoningEffort::Named("high".into()),
         },
-        SessionChange::SetAuto { enabled: true },
-        SessionChange::SetAuto { enabled: false },
     ]
     .into_iter()
     .enumerate()
@@ -192,10 +189,6 @@ fn owner_rejections_are_retained_without_changing_scripted_settings_or_usage() {
         assert_eq!(after.plan, before.plan);
         assert_eq!(after.reasoning_effort, before.reasoning_effort);
         assert_eq!(after.usage, before.usage);
-        assert_eq!(
-            serde_json::to_value(after.auto).unwrap(),
-            serde_json::to_value(before.auto).unwrap()
-        );
         assert_eq!(
             api.change_session(&id, before.revision, operation)
                 .unwrap()
@@ -218,7 +211,12 @@ fn controls_share_request_identity_and_retries_precede_lifecycle_checks() {
     for (expected_revision, payload) in [
         (revision + 1, operation.clone()),
         (revision, SessionChange::SetPlan { enabled: false }),
-        (revision, SessionChange::SetAuto { enabled: true }),
+        (
+            revision,
+            SessionChange::SetEffort {
+                effort: ReasoningEffort::ProviderDefault,
+            },
+        ),
     ] {
         assert_eq!(
             api.change_session("control", expected_revision, payload)
@@ -316,7 +314,6 @@ fn busy_controls_never_queue_behind_active_or_pending_runs() {
         SessionChange::SetEffort {
             effort: ReasoningEffort::Named("high".into()),
         },
-        SessionChange::SetAuto { enabled: true },
     ]
     .into_iter()
     .enumerate()
@@ -481,14 +478,6 @@ fn controls_share_receipt_capacity_without_consuming_live_run_capacity() {
 const CHILD_ROOT: &str = "REAGENT_CONTROLS_TEST_ROOT";
 
 fn isolated(name: &str, responses: Vec<Value>) -> Option<PathBuf> {
-    isolated_with_router(name, responses, None)
-}
-
-fn isolated_with_router(
-    name: &str,
-    responses: Vec<Value>,
-    router_usage: Option<Vec<Option<(u64, u64)>>>,
-) -> Option<PathBuf> {
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
         return Some(root.into());
     }
@@ -500,40 +489,22 @@ fn isolated_with_router(
     let stopped = stop.clone();
     let directory = root.path().to_path_buf();
     let expected = responses.len();
-    let expected_routes = router_usage.as_ref().map_or(0, Vec::len);
-    let routing = router_usage.is_some();
     let server = std::thread::spawn(move || {
         let mut count = 0;
-        let mut router_count = 0;
         while !stopped.load(Ordering::Acquire) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let request = read_request(&mut stream);
-                    let response = if request["questions"].is_object() {
-                        std::fs::write(
-                            directory.join(format!("router-{router_count}.json")),
-                            request.to_string(),
-                        )
-                        .unwrap();
-                        let usage = router_usage
-                            .as_ref()
-                            .and_then(|usage| usage.get(router_count))
-                            .expect("unexpected router request");
-                        router_count += 1;
-                        router_reply(&request, *usage)
-                    } else {
-                        std::fs::write(
-                            directory.join(format!("request-{count}.json")),
-                            request.to_string(),
-                        )
-                        .unwrap();
-                        let response = responses
-                            .get(count)
-                            .cloned()
-                            .unwrap_or_else(|| json!({"error":"unexpected inference"}));
-                        count += 1;
-                        response
-                    };
+                    std::fs::write(
+                        directory.join(format!("request-{count}.json")),
+                        request.to_string(),
+                    )
+                    .unwrap();
+                    let response = responses
+                        .get(count)
+                        .cloned()
+                        .unwrap_or_else(|| json!({"error":"unexpected inference"}));
+                    count += 1;
                     let body = response.to_string();
                     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
                 }
@@ -543,7 +514,7 @@ fn isolated_with_router(
                 Err(error) => panic!("local provider accept failed: {error}"),
             }
         }
-        (count, router_count)
+        count
     });
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
@@ -556,15 +527,11 @@ fn isolated_with_router(
         .env("ANTHROPIC_API_KEY", "offline-fixture")
         .env("REAGENT_OPENAI_BASE_URL", &endpoint)
         .env("REAGENT_ANTHROPIC_BASE_URL", &endpoint)
-        .env("REAGENT_JEV_BASE_URL", &endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "3")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "3")
         .env(CHILD_ROOT, root.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if routing {
-        command.env("TYPESAFE_API_KEY", "offline-router-fixture");
-    }
     let mut child = command.spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(90);
     let timed_out = loop {
@@ -579,7 +546,7 @@ fn isolated_with_router(
     };
     let output = child.wait_with_output().unwrap();
     stop.store(true, Ordering::Release);
-    let (requests, routes) = server.join().unwrap();
+    let requests = server.join().unwrap();
     assert!(
         !timed_out && output.status.success(),
         "{}{}",
@@ -587,34 +554,7 @@ fn isolated_with_router(
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(requests, expected, "settings must not start inference");
-    assert_eq!(routes, expected_routes, "settings must not start routing");
     None
-}
-
-fn router_reply(request: &Value, usage: Option<(u64, u64)>) -> Value {
-    let criteria = request["questions"]["route"]["criteria"]
-        .as_object()
-        .unwrap();
-    let selected = criteria
-        .iter()
-        .find_map(|(id, description)| {
-            description
-                .as_str()
-                .unwrap()
-                .starts_with("Model: gpt-6-luna; reasoning effort: \"medium\".")
-                .then_some(id)
-        })
-        .expect("router candidates must offer luna/medium");
-    let probabilities: serde_json::Map<String, Value> = criteria
-        .keys()
-        .map(|id| (id.clone(), json!(if id == selected { 1.0 } else { 0.0 })))
-        .collect();
-    let mut response = json!({"model":request["model"],"answers":{"route":{
-        "type":"choice","choice":selected,"confidence":1.0,"probabilities":probabilities}}});
-    if let Some((input, output)) = usage {
-        response["usage"] = json!({"input_tokens":input,"output_tokens":output});
-    }
-    response
 }
 
 fn read_request(stream: &mut TcpStream) -> Value {
@@ -693,13 +633,7 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
         return;
     };
     let api = live(&root, "gpt-6.1-sol", Some("high"));
-    let initial = api.get_snapshot().unwrap();
-    assert!(!initial.auto.enabled);
-    assert!(initial.auto.fallback.is_none());
-    assert!(initial.auto.allowed_routes.is_empty());
-    assert!(initial.auto.usage.known);
-    assert_eq!(initial.auto.usage.input_tokens, 0);
-    assert_eq!(initial.auto.attempts, 0);
+    let initial_usage = api.get_snapshot().unwrap().usage;
     applied(
         &api,
         "medium",
@@ -707,21 +641,8 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
             effort: ReasoningEffort::Named("medium".into()),
         },
     );
-    applied(&api, "auto", SessionChange::SetAuto { enabled: true });
-    let enabled = api.get_snapshot().unwrap().auto;
-    assert!(enabled.enabled);
-    assert_eq!(enabled.fallback.as_ref().unwrap().model, "gpt-6.1-sol");
-    assert_eq!(
-        enabled.fallback.as_ref().unwrap().effort,
-        ReasoningEffort::Named("medium".into())
-    );
-    assert!(!enabled.allowed_routes.is_empty());
-    assert!(enabled
-        .data_sharing_notice
-        .contains("https://api.typesafe.ai/v1/systemone"));
     applied(&api, "plan", SessionChange::SetPlan { enabled: true });
-    assert!(api.get_snapshot().unwrap().auto.enabled);
-    assert_eq!(api.get_snapshot().unwrap().usage, initial.usage);
+    assert_eq!(api.get_snapshot().unwrap().usage, initial_usage);
     let (_, saved) = checkpoint(&api);
     assert!(saved["state"]["history"]
         .as_array()
@@ -743,25 +664,8 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
     let (_, after) = checkpoint(&api);
     assert_eq!(after["state"]["history"], before["state"]["history"]);
     assert_eq!(after["state"]["prompt"], before["state"]["prompt"]);
-    let auto = serde_json::to_value(api.get_snapshot().unwrap().auto).unwrap();
-    applied(&api, "auto-off", SessionChange::SetAuto { enabled: false });
-    let mut disabled = serde_json::to_value(api.get_snapshot().unwrap().auto).unwrap();
-    disabled["enabled"] = json!(true);
-    assert_eq!(disabled, auto);
     assert_eq!(api.get_snapshot().unwrap().reasoning_effort, "medium");
-    applied(
-        &api,
-        "auto-on-again",
-        SessionChange::SetAuto { enabled: true },
-    );
-    assert_eq!(
-        serde_json::to_value(api.get_snapshot().unwrap().auto).unwrap(),
-        auto
-    );
-    for (index, effort) in ["1", "MEDIUM", "auto", "none", " medium"]
-        .into_iter()
-        .enumerate()
-    {
+    for (index, effort) in ["1", "MEDIUM", "none", " medium"].into_iter().enumerate() {
         let receipt = change(
             &api,
             &format!("invalid-{index}"),
@@ -770,11 +674,9 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
             },
         );
         assert_eq!(receipt.state, CommandState::NotApplied);
-        assert_eq!(api.get_snapshot().unwrap().reasoning_effort, "medium");
-        assert_eq!(
-            serde_json::to_value(api.get_snapshot().unwrap().auto).unwrap(),
-            auto
-        );
+        let rejected = api.get_snapshot().unwrap();
+        assert_eq!(rejected.reasoning_effort, "medium");
+        assert_eq!(rejected.usage, usage);
     }
     applied(
         &api,
@@ -783,12 +685,9 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
             effort: ReasoningEffort::Named("medium".into()),
         },
     );
-    let pinned = api.get_snapshot().unwrap();
-    assert!(!pinned.auto.enabled);
-    assert_eq!(pinned.usage, usage);
-    let mut pinned_auto = serde_json::to_value(pinned.auto).unwrap();
-    pinned_auto["enabled"] = json!(true);
-    assert_eq!(pinned_auto, auto);
+    let unchanged = api.get_snapshot().unwrap();
+    assert_eq!(unchanged.reasoning_effort, "medium");
+    assert_eq!(unchanged.usage, usage);
     applied(
         &api,
         "default",
@@ -796,19 +695,9 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
             effort: ReasoningEffort::ProviderDefault,
         },
     );
-    let before = api.get_snapshot().unwrap();
-    assert!(before.reasoning_effort.is_empty());
-    let failed = change(
-        &api,
-        "invalid-auto",
-        SessionChange::SetAuto { enabled: true },
-    );
-    assert_eq!(failed.state, CommandState::NotApplied);
-    assert_eq!(
-        serde_json::to_value(api.get_snapshot().unwrap().auto).unwrap(),
-        serde_json::to_value(before.auto).unwrap()
-    );
-    assert_eq!(api.get_snapshot().unwrap().usage, usage);
+    let defaulted = api.get_snapshot().unwrap();
+    assert!(defaulted.reasoning_effort.is_empty());
+    assert_eq!(defaulted.usage, usage);
     assert!(!root.join("request-2.json").exists());
     let second = run(&api, "continue with provider default");
     let next = request(&root, 2);
@@ -829,32 +718,18 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
             effort: ReasoningEffort::Named("low".into()),
         },
     );
-    applied(&api, "rebase", SessionChange::SetAuto { enabled: true });
-    applied(
-        &api,
-        "already-enabled",
-        SessionChange::SetAuto { enabled: true },
-    );
     let before = api.get_snapshot().unwrap();
-    assert_eq!(
-        before.auto.fallback.as_ref().unwrap().effort,
-        ReasoningEffort::Named("low".into())
-    );
-    assert_eq!(before.auto.attempts, 0);
+    assert_eq!(before.reasoning_effort, "low");
     let (_, saved) = checkpoint(&api);
     api.close().unwrap();
     let resumed = resume_session(&before.session.session_id).unwrap();
     let after = resumed.get_snapshot().unwrap();
     assert_eq!(after.reasoning_effort, "low");
     assert!(!after.plan);
-    assert_eq!(
-        serde_json::to_value(after.auto).unwrap(),
-        serde_json::to_value(before.auto).unwrap()
-    );
     assert_eq!(after.usage, before.usage);
     assert!(after.live_runs.is_empty());
     assert!(after.pending_request_ids.is_empty());
-    assert_eq!(resumed.get_command("rebase").unwrap_err().code, "not_found");
+    assert_eq!(resumed.get_command("low").unwrap_err().code, "not_found");
     assert_eq!(
         checkpoint(&resumed).1["state"]["history"],
         saved["state"]["history"]
@@ -863,76 +738,46 @@ fn live_controls_affect_next_request_preserve_accounting_and_resume_without_repl
 }
 
 #[test]
-fn effort_and_auto_validate_the_current_model_without_silently_defaulting() {
+fn effort_validates_the_current_model_without_silently_defaulting() {
     let Some(root) = isolated(
-        "effort_and_auto_validate_the_current_model_without_silently_defaulting",
+        "effort_validates_the_current_model_without_silently_defaulting",
         vec![],
     ) else {
         return;
     };
-    for (model, initial_effort, named_supported, auto_supported) in [
-        ("unlisted-model", Some("high"), false, false),
-        ("gpt-6.1-terra", None, true, true),
-        ("claude-haiku-5-5", None, true, true),
-        ("gpt-6.1-sol", Some("unsupported"), true, false),
+    for (model, initial_effort, supported) in [
+        ("unlisted-model", Some("high"), false),
+        ("gpt-6.1-terra", None, true),
+        ("claude-haiku-5-5", None, true),
+        ("gpt-6.1-sol", Some("unsupported"), true),
     ] {
         let api = live(&root, model, initial_effort);
         let before = api.get_snapshot().unwrap();
-        let receipt = change(&api, "auto", SessionChange::SetAuto { enabled: true });
-        assert_eq!(
-            receipt.state,
-            if auto_supported {
-                CommandState::Applied
-            } else {
-                CommandState::NotApplied
-            },
-            "{model}: {receipt:?}"
-        );
-        if !auto_supported {
+        for (id, effort, expected) in [
+            ("named", ReasoningEffort::Named("high".into()), "high"),
+            ("default", ReasoningEffort::ProviderDefault, ""),
+        ] {
+            let receipt = change(&api, id, SessionChange::SetEffort { effort });
             assert_eq!(
-                serde_json::to_value(api.get_snapshot().unwrap().auto).unwrap(),
-                serde_json::to_value(before.auto).unwrap()
+                receipt.state,
+                if supported {
+                    CommandState::Applied
+                } else {
+                    CommandState::NotApplied
+                },
+                "{model}: {receipt:?}"
             );
+            let expected = if supported {
+                expected
+            } else {
+                before.reasoning_effort.as_str()
+            };
             assert_eq!(
                 api.get_snapshot().unwrap().reasoning_effort,
-                before.reasoning_effort
-            );
-        } else {
-            assert_eq!(
-                api.get_snapshot().unwrap().auto.fallback.unwrap().effort,
-                ReasoningEffort::Named("medium".into())
+                expected,
+                "{model}: {id}"
             );
         }
-        let receipt = change(
-            &api,
-            "named",
-            SessionChange::SetEffort {
-                effort: ReasoningEffort::Named("high".into()),
-            },
-        );
-        assert_eq!(
-            receipt.state,
-            if named_supported {
-                CommandState::Applied
-            } else {
-                CommandState::NotApplied
-            }
-        );
-        let receipt = change(
-            &api,
-            "default",
-            SessionChange::SetEffort {
-                effort: ReasoningEffort::ProviderDefault,
-            },
-        );
-        assert_eq!(
-            receipt.state,
-            if model == "unlisted-model" {
-                CommandState::NotApplied
-            } else {
-                CommandState::Applied
-            }
-        );
         api.close().unwrap();
     }
 }
@@ -997,183 +842,6 @@ fn failed_control_persistence_rolls_back_blocks_mutation_and_still_allows_close(
         assert_eq!(resumed.get_command("failed").unwrap_err().code, "not_found");
         resumed.close().unwrap();
     }
-}
-
-#[test]
-fn routed_fallback_saved_without_effort_resumes_at_the_catalog_default_with_its_billing() {
-    let Some(root) = isolated_with_router(
-        "routed_fallback_saved_without_effort_resumes_at_the_catalog_default_with_its_billing",
-        vec![provider_text(); 4],
-        Some(vec![Some((7, 2)); 4]),
-    ) else {
-        return;
-    };
-    for (index, (model, pinned)) in [
-        ("gpt-6.1-terra", false),
-        ("gpt-6.1-terra", true),
-        ("claude-haiku-5-5", false),
-        ("claude-haiku-5-5", true),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let api = live(&root, model, None);
-        applied(&api, "enable", SessionChange::SetAuto { enabled: true });
-        let initial = api.get_snapshot().unwrap();
-        assert_eq!(initial.auto.fallback.as_ref().unwrap().model, model);
-        assert_eq!(
-            initial.auto.fallback.as_ref().unwrap().effort,
-            ReasoningEffort::Named("medium".into())
-        );
-        assert!(initial.auto.usage.known);
-        assert_eq!(initial.auto.attempts, 0);
-        assert!(!root.join(format!("router-{index}.json")).exists());
-        run(&api, "route through the local fixture");
-        let wire = request(&root, index);
-        assert_eq!(wire["model"], "gpt-6-luna");
-        assert_eq!(wire["reasoning"]["effort"], "medium");
-        let routed = api.get_snapshot().unwrap();
-        assert_eq!(routed.model, "gpt-6-luna");
-        assert_eq!(routed.reasoning_effort, "medium");
-        assert_eq!(routed.auto.fallback.as_ref().unwrap().model, model);
-        assert!(routed.auto.usage.known);
-        assert_eq!(routed.auto.usage.input_tokens, 7);
-        assert_eq!(routed.auto.usage.output_tokens, 2);
-        assert_eq!(routed.auto.attempts, 1);
-        if pinned {
-            applied(&api, "pin", SessionChange::SetAuto { enabled: false });
-            let after = api.get_snapshot().unwrap();
-            assert_eq!(after.auto.usage, routed.auto.usage);
-            assert_eq!(after.auto.attempts, routed.auto.attempts);
-        }
-        let before = api.get_snapshot().unwrap();
-        let (path, mut saved) = checkpoint(&api);
-        api.close().unwrap();
-        // Checkpoints from before these models listed efforts saved no fallback effort.
-        let state = saved["state"].as_object_mut().unwrap();
-        assert_eq!(state.remove("auto_fallback_effort"), Some(json!("medium")));
-        let payload = saved["state"].to_string();
-        saved["sha256"] = json!(format!("{:x}", Sha256::digest(payload.as_bytes())));
-        let permissions = std::fs::metadata(&path).unwrap().permissions();
-        std::fs::write(&path, saved.to_string()).unwrap();
-        std::fs::set_permissions(&path, permissions).unwrap();
-        let resumed = resume_session(&before.session.session_id).unwrap();
-        let after = resumed.get_snapshot().unwrap();
-        assert_eq!(after.model, before.model);
-        assert_eq!(after.reasoning_effort, before.reasoning_effort);
-        assert_eq!(after.auto.enabled, !pinned);
-        assert_eq!(
-            serde_json::to_value(after.auto).unwrap(),
-            serde_json::to_value(before.auto).unwrap()
-        );
-        assert_eq!(after.usage, before.usage);
-        assert!(after.live_runs.is_empty());
-        assert!(after.pending_request_ids.is_empty());
-        assert_eq!(resumed.get_command("enable").unwrap_err().code, "not_found");
-        resumed.close().unwrap();
-    }
-}
-
-#[test]
-fn resume_before_first_auto_enable_retains_known_zero_router_usage() {
-    let Some(root) = isolated(
-        "resume_before_first_auto_enable_retains_known_zero_router_usage",
-        vec![],
-    ) else {
-        return;
-    };
-    for explicit_zero in [false, true] {
-        let api = live(&root, "gpt-6.1-sol", Some("high"));
-        let before = api.get_snapshot().unwrap();
-        assert!(before.auto.usage.known);
-        assert_eq!(before.auto.usage.input_tokens, 0);
-        assert_eq!(before.auto.usage.output_tokens, 0);
-        assert_eq!(before.auto.attempts, 0);
-        let (path, _) = checkpoint(&api);
-        api.close().unwrap();
-        if explicit_zero {
-            // Legacy decoding retains this optional zero; native saves omit it.
-            let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            saved["state"]["auto_usage"]["unreported_attempts"] = json!(0);
-            let payload = saved["state"].to_string();
-            saved["sha256"] = json!(format!("{:x}", Sha256::digest(payload.as_bytes())));
-            let permissions = std::fs::metadata(&path).unwrap().permissions();
-            std::fs::write(&path, saved.to_string()).unwrap();
-            std::fs::set_permissions(&path, permissions).unwrap();
-            let loaded = reagent::checkpoint::load(&before.session.session_id).unwrap();
-            assert_eq!(loaded["state"]["auto_usage"]["unreported_attempts"], 0);
-            reagent::checkpoint::close(&before.session.session_id);
-        }
-        let resumed = resume_session(&before.session.session_id).unwrap();
-        let after = resumed.get_snapshot().unwrap();
-        assert!(
-            after.auto.usage.known,
-            "explicit optional zero: {explicit_zero}"
-        );
-        assert_eq!(after.auto.usage, before.auto.usage);
-        assert!(after.auto.fallback.is_none());
-        applied(
-            &resumed,
-            "first-enable",
-            SessionChange::SetAuto { enabled: true },
-        );
-        let enabled = resumed.get_snapshot().unwrap();
-        assert!(enabled.auto.enabled);
-        assert_eq!(enabled.auto.usage, before.auto.usage);
-        assert_eq!(enabled.auto.attempts, 0);
-        resumed.close().unwrap();
-        let reopened = resume_session(&before.session.session_id).unwrap();
-        assert_eq!(
-            reopened.get_snapshot().unwrap().auto.usage,
-            before.auto.usage
-        );
-        reopened.close().unwrap();
-    }
-}
-
-#[test]
-fn unreported_router_usage_stays_unknown_across_pin_enable_and_resume() {
-    let Some(root) = isolated_with_router(
-        "unreported_router_usage_stays_unknown_across_pin_enable_and_resume",
-        vec![provider_text()],
-        Some(vec![None]),
-    ) else {
-        return;
-    };
-    let api = live(&root, "gpt-6.1-sol", Some("high"));
-    applied(&api, "enable", SessionChange::SetAuto { enabled: true });
-    assert!(api.get_snapshot().unwrap().auto.usage.known);
-    run(&api, "route without reported billing");
-    let wire = request(&root, 0);
-    assert_eq!(wire["model"], "gpt-6.1-sol");
-    assert_eq!(wire["reasoning"]["effort"], "high");
-    let attempted = api.get_snapshot().unwrap();
-    assert_eq!(attempted.auto.attempts, 1);
-    assert!(!attempted.auto.usage.known);
-    applied(&api, "pin", SessionChange::SetAuto { enabled: false });
-    assert_eq!(api.get_snapshot().unwrap().auto.usage, attempted.auto.usage);
-    api.close().unwrap();
-    let resumed = resume_session(&attempted.session.session_id).unwrap();
-    let pinned = resumed.get_snapshot().unwrap();
-    assert!(!pinned.auto.enabled);
-    assert_eq!(pinned.auto.attempts, 1);
-    assert_eq!(pinned.auto.usage, attempted.auto.usage);
-    applied(
-        &resumed,
-        "reenable",
-        SessionChange::SetAuto { enabled: true },
-    );
-    assert_eq!(
-        resumed.get_snapshot().unwrap().auto.usage,
-        attempted.auto.usage
-    );
-    resumed.close().unwrap();
-    let reopened = resume_session(&attempted.session.session_id).unwrap();
-    let enabled = reopened.get_snapshot().unwrap();
-    assert!(enabled.auto.enabled);
-    assert_eq!(enabled.auto.attempts, 1);
-    assert_eq!(enabled.auto.usage, attempted.auto.usage);
-    reopened.close().unwrap();
 }
 
 #[test]

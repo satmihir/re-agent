@@ -144,8 +144,6 @@ response, run the tools it asked for, append the results, repeat.
   and signing in over SSH.
 - [Tools and trust](docs/reagent-tools-and-trust.md): what it may touch, and
   moving between workspaces.
-- [Auto routing](docs/reagent-auto-routing.md): letting a router pick the
-  model and effort for each turn.
 - [How it works](docs/reagent-overview.md): the code as it is today.
 - [Building on it](docs/reagent-session-api.md): the Session API.
 - [Development](docs/reagent-development.md): checks, and

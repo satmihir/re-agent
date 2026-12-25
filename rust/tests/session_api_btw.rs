@@ -432,7 +432,7 @@ fn isolated_with_auth(name: &str, replies: Vec<Reply>, chatgpt: bool) -> Option<
     assert_eq!(
         count.load(Ordering::Acquire),
         expected,
-        "unexpected model/router request count"
+        "unexpected model request count"
     );
     None
 }
@@ -996,9 +996,13 @@ fn shared_receipts_and_literal_input_capacity_do_not_hide_retained_questions_or_
 }
 
 #[test]
-fn changed_effort_auto_carry_and_fresh_use_the_current_source_without_native_or_old_capture_fallback(
-) {
-    let Some(root)=isolated("changed_effort_auto_carry_and_fresh_use_the_current_source_without_native_or_old_capture_fallback",vec![answer("OLD_HISTORY_SENTINEL"),answer("auto question"),answer("carry question"),answer("fresh question")]) else {return};
+fn changed_effort_carry_and_fresh_use_the_current_source_without_native_or_old_capture_fallback() {
+    let Some(root) = isolated(
+        "changed_effort_carry_and_fresh_use_the_current_source_without_native_or_old_capture_fallback",
+        vec![answer("OLD_HISTORY_SENTINEL"), answer("effort question"), answer("carry question"), answer("fresh question")],
+    ) else {
+        return;
+    };
     let api = live(&root);
     message(&api, "seed", b"seed");
     assert_eq!(
@@ -1012,22 +1016,13 @@ fn changed_effort_auto_carry_and_fresh_use_the_current_source_without_native_or_
         .state,
         CommandState::Applied
     );
-    assert_eq!(
-        change(&api, "auto-on", SessionChange::SetAuto { enabled: true }).state,
-        CommandState::Applied
-    );
     let before = api.get_snapshot().unwrap();
-    assert!(before.auto.enabled);
-    let result = ask(&api, "auto-question", b"question");
+    let result = ask(&api, "effort-question", b"question");
     assert_eq!(result.source.as_ref().unwrap().reasoning_effort, "medium");
-    assert!(result.result.unwrap().router_usage.is_none());
+    assert_eq!(result.result.unwrap().reply, b"effort question");
     assert_eq!(request(&root, 1)["reasoning"]["effort"], "medium");
     assert_eq!(request(&root, 1)["model"], before.model);
-    assert_eq!(api.get_snapshot().unwrap().auto, before.auto);
-    assert_eq!(
-        change(&api, "auto-off", SessionChange::SetAuto { enabled: false }).state,
-        CommandState::Applied
-    );
+    assert_eq!(api.get_snapshot().unwrap().usage, before.usage);
     assert_eq!(
         change(
             &api,

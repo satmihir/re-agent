@@ -260,30 +260,76 @@ fn valid_repeated_alias_and_prospective_grants_still_preview_offline() {
 }
 
 #[test]
-fn invalid_auto_fallbacks_print_usage_for_run_and_chat() {
-    for mode in ["run", "chat"] {
-        for flags in [
-            vec!["--model", "gpt-unknown"],
-            vec!["--model", "gpt-5.6-luna"],
-            vec!["--reasoning-effort", "invalid"],
-            vec!["--reasoning-effort", ""],
-        ] {
-            let root = tempfile::tempdir().unwrap();
-            let mut command = reagent(root.path());
-            command
-                .env("OPENAI_API_KEY", "test")
-                .env("REAGENT_OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
-                .env("REAGENT_JEV_BASE_URL", "http://127.0.0.1:9/v1")
-                .args([mode, "--auto"])
-                .args(&flags);
-            if mode == "run" {
-                command.arg("task");
-            }
-            let output = command.output().unwrap();
-            assert_eq!(output.status.code(), Some(2), "{mode}: {flags:?}");
+fn retired_auto_flags_point_to_manual_controls_before_startup() {
+    let root = tempfile::tempdir().unwrap();
+    for command in [Some("run"), Some("chat"), Some("serve"), None] {
+        for flag in ["--auto", "--auto=true", "--auto=false", "--auto="] {
+            let output = reagent(root.path())
+                .env("REAGENT_OPENAI_BASE_URL", "not a valid URL")
+                .args(command)
+                .arg(flag)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(2), "{command:?}: {flag}");
             assert!(output.stdout.is_empty());
-            assert_eq!(String::from_utf8(output.stderr).unwrap(), format!("error: Auto fallback needs a catalog model with a known window and supported explicit effort\nreagent help {mode} lists the flags\n"));
-            assert!(!root.path().join("cache").exists());
+            let mode = command.unwrap_or("chat");
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                format!("error: --auto was removed; use --model and --reasoning-effort to choose explicitly\nreagent help {mode} lists the flags\n"),
+                "{command:?}: {flag}"
+            );
+        }
+    }
+    assert!(!root.path().join("cache").exists());
+}
+
+#[test]
+fn retired_auto_flag_spelling_is_preserved_in_prompt_text() {
+    let root = tempfile::tempdir().unwrap();
+    for (args, prompt) in [
+        (["explain", "--auto=false"], "explain --auto=false"),
+        (["--", "--auto"], "--auto"),
+        (["--", "--auto=false"], "--auto=false"),
+    ] {
+        let output = reagent(root.path())
+            .args(["run", "--show-context"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+        assert!(String::from_utf8(output.stdout)
+            .unwrap()
+            .contains(&serde_json::to_string(prompt).unwrap()));
+    }
+}
+
+#[test]
+fn help_omits_retired_auto_controls_and_credentials() {
+    let root = tempfile::tempdir().unwrap();
+    for command in [None, Some("run"), Some("chat"), Some("serve")] {
+        let output = reagent(root.path())
+            .arg("help")
+            .args(command)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let help = String::from_utf8(output.stdout).unwrap();
+        for removed in [
+            "--auto",
+            "TypeSafe",
+            "TYPESAFE_API_KEY",
+            "REAGENT_JEV_BASE_URL",
+        ] {
+            assert!(!help.contains(removed), "{command:?}: {removed}");
+        }
+        if command.is_some() {
+            assert!(help.contains("--model NAME"));
+            assert!(help.contains("--reasoning-effort LEVEL"));
         }
     }
 }

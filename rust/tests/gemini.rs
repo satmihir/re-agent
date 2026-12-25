@@ -64,7 +64,6 @@ fn isolated(name: &str, responses: Vec<String>) -> Option<PathBuf> {
         .env("REAGENT_GEMINI_BASE_URL", &endpoint)
         .env("REAGENT_OPENAI_BASE_URL", &endpoint)
         .env("REAGENT_ANTHROPIC_BASE_URL", &endpoint)
-        .env("REAGENT_JEV_BASE_URL", &endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "3")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "3")
         .env(CHILD_ROOT, &root)
@@ -395,11 +394,6 @@ fn gemini_rejects_missing_own_credentials_and_unsupported_options_before_http() 
             Some("offline-gemini-key"),
             "web_search is unavailable for Gemini",
         ),
-        (
-            Some("--auto"),
-            Some("offline-gemini-key"),
-            "auto is unavailable for Gemini",
-        ),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
@@ -413,11 +407,9 @@ fn gemini_rejects_missing_own_credentials_and_unsupported_options_before_http() 
             .env("XDG_CACHE_HOME", root.join("cache"))
             .env("OPENAI_API_KEY", "must-not-use-openai-key")
             .env("ANTHROPIC_API_KEY", "must-not-use-anthropic-key")
-            .env("TYPESAFE_API_KEY", "must-not-route")
             .env("REAGENT_GEMINI_BASE_URL", &endpoint)
             .env("REAGENT_OPENAI_BASE_URL", &endpoint)
             .env("REAGENT_ANTHROPIC_BASE_URL", &endpoint)
-            .env("REAGENT_JEV_BASE_URL", &endpoint)
             .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "1")
             .current_dir(&root)
             .args([

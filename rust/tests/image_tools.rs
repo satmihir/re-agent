@@ -100,7 +100,6 @@ fn command(root: &Path, endpoint: &str, model: &str, key: bool) -> Command {
         .env("REAGENT_OPENAI_AUTH_ISSUER", endpoint)
         .env("REAGENT_ANTHROPIC_BASE_URL", endpoint)
         .env("REAGENT_GEMINI_BASE_URL", endpoint)
-        .env("REAGENT_JEV_BASE_URL", endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "2")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "2")
         .current_dir(root)

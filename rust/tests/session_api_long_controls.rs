@@ -1,6 +1,6 @@
 use reagent::session_api::{
     open_session, resume_session, CommandInfo, CommandState, ControlResult, HistoryMode, PlanMode,
-    RunInfo, SessionApi, SessionChange, SessionLifecycle, SessionOptions,
+    ReasoningEffort, RunInfo, SessionApi, SessionChange, SessionLifecycle, SessionOptions,
 };
 use serde_json::{json, Value};
 use std::{
@@ -488,10 +488,8 @@ fn isolated(name: &str, responses: Vec<(u16, Value, Option<&'static str>)>) -> O
         .env("XDG_CACHE_HOME", root.path().join("cache"))
         .env("OPENAI_API_KEY", "offline-long-controls-key")
         .env("ANTHROPIC_API_KEY", "offline-long-controls-key")
-        .env("TYPESAFE_API_KEY", "offline-no-routing-expected")
         .env("REAGENT_OPENAI_BASE_URL", &endpoint)
         .env("REAGENT_ANTHROPIC_BASE_URL", &endpoint)
-        .env("REAGENT_JEV_BASE_URL", &endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "10")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "3")
         .env(CHILD_ROOT, root.path())
@@ -521,7 +519,7 @@ fn isolated(name: &str, responses: Vec<(u16, Value, Option<&'static str>)>) -> O
     );
     assert_eq!(
         requests, expected,
-        "long controls must not add hidden model/router requests or replay work"
+        "long controls must not add hidden model requests or replay work"
     );
     None
 }
@@ -630,10 +628,16 @@ fn compaction_is_durable_keeps_plan_and_accounting_and_resume_never_replays_summ
     };
     let api = live(&root, false, true);
     run(&api, "source-task");
-    control(
-        &api,
-        "enable-auto",
-        SessionChange::SetAuto { enabled: true },
+    assert_eq!(
+        control(
+            &api,
+            "effort",
+            SessionChange::SetEffort {
+                effort: ReasoningEffort::Named("medium".into()),
+            },
+        )
+        .state,
+        CommandState::Applied
     );
     let before = api.get_snapshot().unwrap();
     let result = control(&api, "summary", compact(b"current work"));
@@ -652,7 +656,8 @@ fn compaction_is_durable_keeps_plan_and_accounting_and_resume_never_replays_summ
         after.usage.input_tokens,
         before.usage.input_tokens + summary.usage.input_tokens
     );
-    assert_eq!(after.auto, before.auto);
+    assert_eq!(after.model, before.model);
+    assert_eq!(after.reasoning_effort, "medium");
     assert!(!after.last_request.known);
     assert_ne!(after.last_trace, before.last_trace);
     let audit = summary_trace(&api, "completed");
@@ -690,12 +695,14 @@ fn compaction_is_durable_keeps_plan_and_accounting_and_resume_never_replays_summ
         resumed.get_command("summary").unwrap_err().code,
         "not_found"
     );
-    control(&resumed, "pin", SessionChange::SetAuto { enabled: false });
+    assert_eq!(resumed.get_snapshot().unwrap().reasoning_effort, "medium");
     assert_eq!(
         run(&resumed, "continue").result.unwrap().reply,
         b"ordinary next turn"
     );
-    let wire = request(&root, 2).to_string();
+    let next = request(&root, 2);
+    assert_eq!(next["reasoning"]["effort"], "medium");
+    let wire = next.to_string();
     assert!(wire.contains("Keep plan and constraints; work remains."));
     assert!(wire.contains("re:agent plan mode is on"));
     assert!(!wire.contains("source-task"));

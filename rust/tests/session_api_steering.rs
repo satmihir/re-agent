@@ -147,7 +147,7 @@ fn steers_are_fifo_after_the_complete_accepted_batch_and_keep_the_same_run_and_i
     assert_eq!(after.plan, before.plan);
     assert_eq!(after.read_only, before.read_only);
     assert_eq!(after.model, before.model);
-    assert_eq!(after.auto, before.auto);
+    assert_eq!(after.reasoning_effort, before.reasoning_effort);
     assert_eq!(after.ordinary_user_turns, 1);
     assert!(api.steer("late", &main, b"late").is_err());
     assert_eq!(

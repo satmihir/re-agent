@@ -1,7 +1,6 @@
 pub mod agents;
 pub mod anthropic;
 pub mod auth;
-pub(crate) mod auto;
 pub(crate) mod cache;
 pub(crate) mod cancellation;
 pub mod catalog;
@@ -24,7 +23,6 @@ pub(crate) mod image_context;
 pub(crate) mod image_generation;
 /// Bounded image previews and immutable content-addressed storage.
 pub(crate) mod images;
-pub mod jev;
 /// Session-owned background executions and their bounded observations.
 pub(crate) mod jobs;
 mod mcp;
@@ -34,7 +32,6 @@ pub(crate) mod process;
 pub mod provider;
 pub mod raw;
 pub mod render;
-pub(crate) mod routing_packet;
 pub mod run_loop;
 pub mod runtime;
 pub mod schemas;

@@ -195,7 +195,7 @@ Each worker exclusively owns a fresh ephemeral Session/Provider, counters, call 
 GC and tool state, reusing the ordinary loop. Frozen instructions/workspace observations
 are retained without new workspace reads, Git probes or instruction repinning.
 Historical images use the ordinary provider encoder and private image cache.
-The source model/effort is fixed and Auto disabled. Scripted questions clone loaded
+The source model and effort are fixed. Scripted questions clone loaded
 immutable responses at the source cursor without rereading or consuming the main
 script. Existing uncertainty, encoded-byte and estimated-window checks reject unsafe
 or oversized captures; no trimming, tool queries or main compaction occurs. Frozen
@@ -204,7 +204,7 @@ handlers, image-generation permission or agent tree. Emitted ToolCalls fail befo
 any call executes, with a second dispatch guard. This is not read-only delegation.
 
 Only the BTW Run retains its result, trace and usage; question work never mutates
-the main transcript, evidence, checkpoint, projections, model or root/router/tree
+the main transcript, evidence, checkpoint, projections, model or root/tree
 accounting. There is no persisted BTW aggregate or independent resume. Unknown
 provider totals remain unknown, including cancelled started HTTP requests; HTTP
 sends without totals are conservatively unreported attempts even if billing cannot
@@ -230,7 +230,7 @@ BTW, stale and foreign targets are rejected. Empty/all-ASCII-whitespace text is
 invalid; other bytes are literal, including invalid UTF-8 and command-shaped text.
 No commands are parsed, no Run is created, and no accepted work is preempted or
 retracted. Settings, authority, file evidence, counters and trace continuity remain
-owned by the existing Run; normal Auto policy continues unchanged.
+owned by the existing Run.
 
 The receipt's `run` identifies the **existing target**, not new execution. Steering
 shares the 256-command namespace, 10 MiB per-input and 32 MiB retained-input limits;
@@ -285,10 +285,10 @@ no CLI steering command/display binding yet.
 ## Implemented typed idle controls
 
 `change_session(request_id, expected_revision, SessionChange)` now supports
-`SetPlan { enabled }`, `SetEffort { effort }`, `SetAuto { enabled }`, `Reset`, and
+`SetPlan { enabled }`, `SetEffort { effort }`, `Reset`, and
 `SwitchModel { model, history }`. `Compact` and `RunUserShell` are implemented below
 as long-running controls. Atomic settings
-are changed by the same exclusive owner as messages, without a model/router
+are changed by the same exclusive owner as messages, without a model
 request, transcript Entry, Run, or additional usage merely to apply a setting.
 
 - A new control requires no queued/running Run or unfinished control and a current
@@ -318,31 +318,14 @@ request, transcript Entry, Run, or additional usage merely to apply a setting.
 
 `ReasoningEffort::ProviderDefault` clears the explicit effort for a known catalog
 model. `Named(value)` accepts exact catalog names, not picker numbers, case
-aliases, or an automatic-selection keyword. Effort and Auto controls reject
-scripted Sessions; effort also rejects unknown catalog models. A valid manual
-effort change pins Auto even when selecting the current effort; an invalid one
-does not. Plan controls preserve launch/read-only authority, change only the
-current planning state, and never pin Auto. Pinned launch instructions stay as
-they were; the next provider request uses the updated effort.
+aliases, or an automatic-selection keyword. Effort changes reject scripted
+Sessions and unknown catalog models. Plan controls preserve launch/read-only
+authority and change only the current planning state. Pinned launch instructions
+stay as they were; the next provider request uses the updated effort.
 
-Auto can be enabled lazily. Enable rebases the fallback to the current model and
-effort even when already enabled, validates it, and preserves accumulated router
-accounting. Disable pins the current pair without discarding fallback/routes or
-accounting. An explicitly disabled Auto restores dormant fallback/catalog-route
-metadata on resume without requiring the fallback provider's credentials; enabled
-routing rechecks availability. Checkpoints do not store the route inventory, so
-pinned resume reconstructs catalog routes without credential gating, and explicit
-enable rebuilds the usable inventory after rebasing to the current pair. An absent
-legacy enabled flag retains the old enable/validation semantics. A fallback
-saved without an effort, as checkpoints did while its model listed none, resumes at
-that model's catalog default effort, independently of the currently selected route.
-On enable, provider-default effort is not silently replaced with a catalog default
-when an Auto fallback requires an explicit effort. Failed enable
-restores the previous settings. Snapshot `auto` publishes enabled state, fallback,
-allowed routes, usage, attempts, and the existing TypeSafe data-sharing notice;
-provably never-used accounting remains known zero after resume without clearing
-genuine unknown usage. Reads do not probe credential availability or perform HTTP. Enabling is an explicit
-trusted-local host choice under that disclosure, not a new remote consent path.
+The former `set_auto` wire command is rejected, whether it requested enable or
+disable. Use `switch_model` and `set_effort` instead. Snapshots no longer expose
+Auto settings. Auto-era checkpoints resume using the last saved model and effort.
 
 ## Implemented reset and replacement
 
@@ -352,7 +335,7 @@ terminal Run, but not when the instance has a persistence error. It never starts
 inference or replays old work.
 
 A successful reset publishes a fresh Session ID and instance ID, with empty
-history, fresh command storage, zero root/router accounting, and no stale file
+history, fresh command storage, zero root accounting, and no stale file
 write authorization or GC/handoff/native context. It preserves current settings,
 effective plan mode, launch/read-only authority, launch/active workspace and
 live-opening grants. The existing Provider and ToolState are transferred rather
@@ -389,9 +372,8 @@ only exact catalog IDs: nonblank, at most 128 UTF-8 bytes, without picker number
 case aliases, or trimming. Both modes reject scripted Sessions and use the same
 idle/revision/receipt rules. Retry identity includes the model, history mode, and
 expected revision. A valid manual selection chooses the destination's catalog
-default effort and pins Auto, even when selecting the current model. Models with
-an empty effort vocabulary keep provider-default effort; callers can use
-`SetEffort` afterward. Fallback/routes and their accounting survive a carry pin.
+default effort, even when selecting the current model. Models with an empty
+effort vocabulary keep provider-default effort; callers can use `SetEffort` afterward.
 
 - **Carry** keeps the Session/instance, accepted history, cumulative usage,
   authority, workspace grants, and file-write evidence. The settled GC view is
@@ -404,7 +386,7 @@ an empty effort vocabulary keep provider-default effort; callers can use
   preserve the published report, and ordinary inference still retains the latest
   reported usage until another response reports usage. Resume exposes the same
   invalidated calibration until the next destination response.
-  No extra Entry, Run, model/router request, or usage is created just to switch.
+  No extra Entry, Run, model request, or usage is created just to switch.
 - **Fresh** selects the destination bindings and uses the existing reset
   replacement save/lease/handoff path. Context, file evidence, and accounting are
   cleared while launch/read-only authority, effective plan, workspaces and grants
@@ -474,8 +456,8 @@ receipts themselves are still scoped to the live opening, not restored on resume
 ### Compaction
 
 Compaction makes one cancellable, text-only Provider summary request with the
-existing summary prompt, projected history and admission checks. It never routes
-through Auto, executes response tools, retries a failed summary, creates a Run,
+existing summary prompt, projected history and admission checks. It never
+executes response tools, retries a failed summary, creates a Run,
 or increments ordinary Run/Step/tool counters. Summary output is capped at 32 KiB.
 Current plan, model/settings, authority and workspace grants survive; a subsequent
 plan-ended marker is retained even if human shell observations intervene. Only success
@@ -517,8 +499,8 @@ path to an incomplete attempt.
 Before applying an ordinary API message, the exclusive owner checks the legacy
 80%-of-known-window threshold. Scripted providers, unknown window/usage, empty or
 blocked history, and persisted `auto_compact_off` skip it. The same staged summary,
-accounting and save barriers as manual `Compact` apply, without another Run, Auto
-request, ordinary Step or receipt. Automatic summaries retain legacy encoded-body
+accounting and save barriers as manual `Compact` apply, without another Run,
+ordinary Step or receipt. Automatic summaries retain legacy encoded-body
 hard-limit admission rather than manual compaction's conservative 1.5× window
 estimate, which would refuse the 80% trigger itself. Neither path bypasses the
 provider's encoded request-size limit.
@@ -575,7 +557,7 @@ bytes; omission counts reflect only bounded raw capture/record trimming. A valid
 UTF-8 character crossing the internal head/tail split is not an encoding error.
 Cancellation, capture I/O errors and inherited-pipe timeouts
 never claim complete output or known no effects. A normal nonzero exit is still
-recorded, with no model/router request or model usage added merely for execution.
+recorded, with no model request or model usage added merely for execution.
 
 Sensitive `ShellOutput { request_id, offset, bytes }` events retain at most 1024
 raw bytes per chunk in the existing bounded event ring. Offsets count merged process
@@ -880,18 +862,13 @@ event stream instead of wrapping identities.
 friction composition and rendering local. It opens/resumes through the trusted host
 adapter, which transfers the CLI loader's checkpoint lease atomically, and closes
 only after work settles. Ordinary messages are literal bytes with explicit `PlanMode`;
-settings, Carry/Fresh, Auto, compaction, human shell and Reset use fresh request IDs
+settings, Carry/Fresh, compaction, human shell and Reset use fresh request IDs
 and typed controls. No slash-command transport or stdout parsing drives the API.
-Enabled `--auto` and enabled resume print the existing full data-sharing notice
-before any first model/router request; disabled/pinned openings do not, and explicit
-`/auto on` continues to disclose. The one-shot `run --auto` header caller also
-prints the typed notice before message admission. The notice does not claim packet
-secret filtering.
 
 `/status`, `/context` and `/trace` read projections without a save or model request.
 Model/effort picker cancellation changes nothing; selecting even the current model
-uses the API's default effort and pins Auto, and current-effort selection pins Auto.
-Scripted chat retains its previous unavailable model/effort/Auto/manual-compaction
+uses the destination's catalog default effort.
+Scripted chat retains its previous unavailable model/effort/manual-compaction
 policy. Plan choice Keep/Fresh uses explicit controls plus a literal implementation
 message; Fresh claims a saved replacement, and plan-off never lifts launch read-only.
 
@@ -987,7 +964,7 @@ Public projections:
 
 | Record | Contents |
 | --- | --- |
-| `SessionSnapshot` | `session`, `revision`, `observed_at`, `event_cursor`, lifecycle, `active_conversation_run`, active control request ID, complete `live_runs` inventory, pending request IDs, model/provider/effort/auth-mode labels, Auto settings, read-only/plan restrictions, launch/active workspace and approved roots, context information, usage, child summary, pending workspace requests, persistence health, last result/trace reference |
+| `SessionSnapshot` | `session`, `revision`, `observed_at`, `event_cursor`, lifecycle, `active_conversation_run`, active control request ID, complete `live_runs` inventory, pending request IDs, model/provider/effort/auth-mode labels, read-only/plan restrictions, launch/active workspace and approved roots, context information, usage, child summary, pending workspace requests, persistence health, last result/trace reference |
 | `RunInfo` | `run`, `kind` (`conversation` or `btw`), originating request ID, state (`queued`, `running`, `terminal`), `cancel_requested`, Step and tool-call counts, current activity, usage, optional terminal RunResult; BTW also carries its source snapshot reference |
 | `ContextInfo` | effective window and any override, last reported input usage, measured request-byte breakdown and its revision, whether measurement is available; bytes are not token counts |
 | `EntryView` | generation/position, kind, visible user text or summary, assistant Blocks, ToolCall/ToolOutcome, or human shell result; source/trust labels and original workspace attribution retained |
@@ -1016,12 +993,12 @@ agent notices or change accounting.
 RunResult preserves the existing statuses and fields: `completed`, `refused`,
 `cancelled`, `provider_error`, `incomplete_response`, `protocol_error`,
 `limit_exceeded`, `effect_unknown`, `tool_internal_error`, `persistence_error`;
-reason/reply, usage, router usage, tree cost, effects, and `resumable` where
+reason/reply, usage, tree cost, effects, and `resumable` where
 applicable (`rust/src/run_loop.rs:823–889`). `completed` does not mean the task
 succeeded. ToolOutcome retains `effect: none | applied | unknown` and truncation
 information; the API must not turn uncertainty into success.
 
-Usage separates conversation/root, delegated, router, and BTW consumption so
+Usage separates conversation/root, delegated, and BTW consumption so
 callers can show a total without double-counting tree cost. Preserve `known` and
 `unreported_attempts`; missing data is not zero. Unknown windows/measurements
 are absent with a reason, not a fabricated percentage.
@@ -1080,7 +1057,6 @@ Operations on a handle bound to one SessionRef:
 ```text
 set_plan(enabled: bool)
 set_effort(effort: provider_default | named(value))
-set_auto(enabled: bool)
 switch_model(model, history: carry | fresh)
 compact(focus: bytes)
 reset
@@ -1088,7 +1064,7 @@ close
 run_user_shell(command: bytes)  // local human capability only
 ```
 
-These reuse current behavior, including model-switch validation, Auto pinning,
+These reuse current behavior, including model-switch validation,
 plan restrictions, compaction admission, shell recording, and persistence. Do not
 introduce generic `set_config`, `execute_tool`, `append_entry`, or history editing.
 The shell operation owns execution and recording together; the CLI must not
@@ -1152,7 +1128,7 @@ what the main agent is doing.” Implemented first contract:
   capture time, and pending-activity label in RunInfo. A question during a tool
   can only see the earlier settled prefix, not that tool's eventual result.
 - Use a separate ephemeral Session and Run, fixed to the source's current model
-  and effort; Auto is not consulted. Supply validated visible history as labelled
+  and effort. Supply validated visible history as labelled
   context, omitting provider-native state, using the existing uncertainty and
   context-window/byte admission checks. If unsafe or too large, fail explicitly;
   do not silently drop history or compact the main Session.
@@ -1282,7 +1258,7 @@ access; consent-owner loss resolves pending requests as unavailable.
 ## CLI and later gRPC mapping
 
 The CLI calls the same handle and renders observations. `/status`, `/context`,
-and `/trace` read projections; `/plan`, `/model`, `/effort`, `/auto`, `/compact`,
+and `/trace` read projections; `/plan`, `/model`, `/effort`, `/compact`,
 `/reset`, and `/exit` translate to explicit controls. `/review` and `/friction`
 compose ordinary messages; `/edit`, `/help`, completion, and plan-choice UI stay
 local. The plan-choice UI combines explicit controls with a message rather than

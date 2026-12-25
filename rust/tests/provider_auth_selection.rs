@@ -449,56 +449,6 @@ fn cross_provider_children_select_their_own_credentials() {
     }
 }
 
-#[test]
-fn auto_starting_with_anthropic_selects_openai_auth_independently() {
-    const WORKER: &str = "REAGENT_TEST_AUTO_AUTH";
-    if let Ok(expected) = std::env::var(WORKER) {
-        let session = reagent::runtime::Session::new(json!({
-            "provider":"anthropic", "model":"claude-haiku-5-5", "auth_mode":"key",
-            "reasoning_effort":"medium", "auto":true, "workspace":std::env::var("HOME").unwrap()
-        }))
-        .unwrap();
-        assert_eq!(session.state["auto_openai_auth"], expected);
-        assert_eq!(session.config["auth_mode"], "key");
-        return;
-    }
-    for (choice, expected) in [("auto", "chatgpt"), ("key", "key")] {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().canonicalize().unwrap();
-        credentials(&root, "usable");
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command
-            .env_clear()
-            .env("HOME", &root)
-            .env("XDG_CONFIG_HOME", root.join("config"))
-            .env("XDG_CACHE_HOME", root.join("cache"))
-            .env("OPENAI_API_KEY", "openai-key")
-            .env("ANTHROPIC_API_KEY", "anthropic-key")
-            .env("REAGENT_OPENAI_AUTH", choice)
-            .env(WORKER, expected)
-            .current_dir(&root)
-            .args([
-                "--exact",
-                "auto_starting_with_anthropic_selects_openai_auth_independently",
-            ]);
-        for endpoint in [
-            "REAGENT_OPENAI_AUTH_ISSUER",
-            "REAGENT_OPENAI_BASE_URL",
-            "REAGENT_ANTHROPIC_BASE_URL",
-            "REAGENT_JEV_BASE_URL",
-        ] {
-            command.env(endpoint, "http://127.0.0.1:9");
-        }
-        let output = command.output().unwrap();
-        assert!(
-            output.status.success(),
-            "choice={choice}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
-
 fn credentials(root: &Path, login: &str) {
     if login == "absent" {
         return;
@@ -548,7 +498,6 @@ fn command(root: &Path, endpoint: &str, model: &str, trace: &Path) -> Command {
             "REAGENT_ANTHROPIC_BASE_URL",
             format!("{endpoint}/anthropic/v1"),
         )
-        .env("REAGENT_JEV_BASE_URL", endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "2")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "2")
         .env("OPENAI_API_KEY", "openai-key")

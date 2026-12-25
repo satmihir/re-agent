@@ -45,7 +45,7 @@ reagent chat --mcp issues --mcp notes  # enable discovery on just these two for 
 - Show enabled names and destinations before inference. Selection permits
   discovery and sharing tool metadata with the model, **not** invoking tools.
   Explain that arguments can include conversation or workspace data and results
-  can reach providers, Auto routing, history, traces and checkpoints. A local
+  can reach providers, history, traces and checkpoints. A local
   server can itself forward data. This is not a sandbox for shell commands.
 
 ## Which connections are legal?

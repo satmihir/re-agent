@@ -144,7 +144,6 @@ pub(crate) fn stage_summary(session: &Session, summary: &[u8]) -> (Value, Value,
     }
     state["gc_state"] = json!({"last_pass":0});
     state["handoff"] = Value::Null;
-    state["routing_entries"] = json!(1);
     state["tokens_per_byte"] = json!(0.0);
     state["last_request"] = types::usage_zero(false);
     state["blocked"] = json!("");
@@ -158,7 +157,6 @@ fn clear_evidence(session: &mut Session) {
     context::pin_instructions(&mut session.config);
     session.state["gc_state"] = json!({"last_pass":0});
     session.state["handoff"] = Value::Null;
-    session.state["routing_entries"] = json!(session.history.len());
     session.state["tokens_per_byte"] = json!(0.0);
     session.state["last_request"] = types::usage_zero(false);
 }
@@ -252,7 +250,6 @@ pub(crate) fn within_run(session: &mut Session, gc_ran: bool) -> Option<(String,
             Ok(resp) => resp,
             Err(error) => {
                 session.add_usage(&error.usage);
-                crate::auto::record_usage(session, &error.usage);
                 session.state["last_request"] = error.usage;
                 let reason = format!("within-run compaction failed: {}", error.message);
                 session
@@ -267,7 +264,6 @@ pub(crate) fn within_run(session: &mut Session, gc_ran: bool) -> Option<(String,
             }
         };
         session.add_usage(&resp["usage"]);
-        crate::auto::record_usage(session, &resp["usage"]);
         session.state["last_request"] = resp["usage"].clone();
         summary = match text(&resp) {
             Ok(text) => text,
@@ -364,20 +360,9 @@ pub(crate) fn reset_context(config: &Value, previous: &Value) -> (Value, Value) 
         "session_id":config["session_id"], "seen_calls":{}, "blocked":"",
         "gc_state":{"last_pass":0}, "gc_requests":0, "tokens_per_byte":0.0,
         "usage":types::usage_zero(true), "run_usage":types::usage_zero(true),
-        "last_request":types::usage_zero(false), "auto_usage":types::usage_zero(true),
-        "auto_attempts":0, "steps":0, "tool_calls":0, "compacted_plan":""
+        "last_request":types::usage_zero(false), "steps":0, "tool_calls":0, "compacted_plan":""
     });
-    for key in [
-        "launch",
-        "launch_instructions",
-        "plan",
-        "auto",
-        "auto_enabled",
-        "auto_fallback_model",
-        "auto_fallback_effort",
-        "auto_routes",
-        "auto_openai_auth",
-    ] {
+    for key in ["launch", "launch_instructions", "plan"] {
         if let Some(value) = previous.get(key) {
             state[key] = value.clone();
         }
@@ -515,11 +500,6 @@ impl Session {
         self.state["gc_requests"] = json!(0);
         self.state["last_trace"] = json!("");
         clear_evidence(self);
-        if flag(&self.state["auto"]) {
-            self.state["auto_usage"] = types::usage_zero(true);
-            self.state["auto_attempts"] = json!(0);
-        }
-        crate::auto::begin_run(self);
     }
 }
 
@@ -603,35 +583,6 @@ mod tests {
         assert_eq!(std::fs::read(artifact).unwrap(), b"saved artifact");
     }
 
-    #[test]
-    fn reset_clears_router_accounting_without_changing_auto_settings() {
-        let directory = tempfile::tempdir().unwrap();
-        let script = directory.path().join("script.json");
-        std::fs::write(
-            &script,
-            br#"[{"blocks":[{"kind":"text","text":"unused"}]}]"#,
-        )
-        .unwrap();
-        for enabled in [false, true] {
-            let mut session = Session::new(json!({"workspace":directory.path(),"provider":"scripted","model":"scripted","scripted":script})).unwrap();
-            session.state["auto"] = json!(true);
-            session.state["auto_enabled"] = json!(enabled);
-            session.state["auto_fallback_model"] = json!("gpt-6-sol");
-            session.state["auto_fallback_effort"] = json!("medium");
-            session.state["auto_routes"] = json!([{"id":"capable"}]);
-            session.state["auto_usage"] =
-                json!({"known":false,"input_tokens":318,"output_tokens":17});
-            session.state["auto_attempts"] = json!(3);
-            session.reset();
-            assert_eq!(session.state["auto"], true);
-            assert_eq!(session.state["auto_enabled"], enabled);
-            assert_eq!(session.state["auto_fallback_model"], "gpt-6-sol");
-            assert_eq!(session.state["auto_fallback_effort"], "medium");
-            assert_eq!(session.state["auto_routes"], json!([{"id":"capable"}]));
-            assert_eq!(session.state["auto_usage"], types::usage_zero(true));
-            assert_eq!(session.state["auto_attempts"], 0);
-        }
-    }
     #[test]
     fn reset_and_compaction_forget_observations_in_every_retained_workspace() {
         for boundary in ["reset", "manual", "within_run"] {

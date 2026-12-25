@@ -59,7 +59,6 @@ pub fn validate_environment() -> Result<(), String> {
         "REAGENT_OPENAI_AUTH_ISSUER",
         "REAGENT_ANTHROPIC_BASE_URL",
         "REAGENT_GEMINI_BASE_URL",
-        "REAGENT_JEV_BASE_URL",
     ] {
         let value = std::env::var(name).unwrap_or_default();
         if value.is_empty() {
@@ -187,8 +186,19 @@ pub(crate) fn infer_provider(model: &str) -> &'static str {
     "openai"
 }
 
+/// Rejects a legacy config that explicitly asks to enable removed model routing.
+pub(crate) fn reject_auto(config: &Value) -> Result<(), String> {
+    if config["auto"] == true {
+        return Err(
+            "Auto model routing was removed; select a model and reasoning effort manually".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Resolves the model, provider, and inference authentication for a Session.
 pub fn configure(config: &mut Value) -> Result<(), String> {
+    reject_auto(config)?;
     let scripted = !s(config, "scripted").is_empty();
     let mut model = s(config, "model").to_owned();
     if model.is_empty() {
@@ -237,7 +247,7 @@ pub fn configure(config: &mut Value) -> Result<(), String> {
     config["model"] = json!(model);
     config["reasoning_effort"] = json!(effort);
     if provider == "gemini" {
-        for option in ["web_search", "fast", "auto"] {
+        for option in ["web_search", "fast"] {
             if config[option] == true {
                 return Err(format!("{option} is unavailable for Gemini"));
             }
@@ -760,7 +770,7 @@ mod tests {
             Provider::new(&config).unwrap().name(),
             "gemini.interactions"
         );
-        for option in ["web_search", "fast", "auto"] {
+        for option in ["web_search", "fast"] {
             let mut invalid = config.clone();
             invalid[option] = json!(true);
             assert!(configure(&mut invalid).unwrap_err().contains(option));

@@ -106,7 +106,6 @@ fn structural_model_errors_admit_nothing_and_scripted_switches_leave_the_cursor_
         let after = api.get_snapshot().unwrap();
         assert_eq!(after.session, before.session);
         assert_eq!(after.usage, before.usage);
-        assert_eq!(after.auto, before.auto);
         assert_eq!(after.model, "scripted");
     }
     assert_eq!(api.get_replacement().err().unwrap().code, "not_found");
@@ -209,7 +208,6 @@ fn isolated(name: &str, responses: Vec<(u16, Value)>) -> Option<PathBuf> {
         .env("ANTHROPIC_API_KEY", "offline-switch-fixture")
         .env("REAGENT_OPENAI_BASE_URL", &endpoint)
         .env("REAGENT_ANTHROPIC_BASE_URL", &endpoint)
-        .env("REAGENT_JEV_BASE_URL", &endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "3")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "3")
         .env(CHILD_ROOT, root.path())
@@ -237,10 +235,7 @@ fn isolated(name: &str, responses: Vec<(u16, Value)>) -> Option<PathBuf> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        requests, expected,
-        "controls must not start model or router requests"
-    );
+    assert_eq!(requests, expected, "controls must not start inference");
     None
 }
 
@@ -328,9 +323,9 @@ fn rewrite_checkpoint(path: &Path, saved: &mut Value) {
 }
 
 #[test]
-fn exact_model_ids_default_efforts_and_same_model_selection_pin_auto_without_inference() {
+fn exact_model_ids_and_default_efforts_without_inference() {
     let Some(root) = isolated(
-        "exact_model_ids_default_efforts_and_same_model_selection_pin_auto_without_inference",
+        "exact_model_ids_and_default_efforts_without_inference",
         vec![],
     ) else {
         return;
@@ -368,9 +363,8 @@ fn exact_model_ids_default_efforts_and_same_model_selection_pin_auto_without_inf
             effort: ReasoningEffort::Named("low".into()),
         },
     );
-    applied(&api, "auto", SessionChange::SetAuto { enabled: true });
     let before = api.get_snapshot().unwrap();
-    assert!(before.auto.enabled);
+    assert_eq!(before.reasoning_effort, "low");
     assert_eq!(
         api.change_session(
             "stale",
@@ -384,10 +378,8 @@ fn exact_model_ids_default_efforts_and_same_model_selection_pin_auto_without_inf
     assert_eq!(api.get_command("stale").unwrap_err().code, "not_found");
     applied(&api, "same", switch("gpt-6.1-sol", HistoryMode::Carry));
     let selected = api.get_snapshot().unwrap();
-    assert!(!selected.auto.enabled);
+    assert_eq!(selected.model, before.model);
     assert_eq!(selected.reasoning_effort, "high");
-    assert_eq!(selected.auto.fallback, before.auto.fallback);
-    assert_eq!(selected.auto.allowed_routes, before.auto.allowed_routes);
     for (model, effort, provider) in [
         ("gpt-6-luna", "medium", "openai"),
         ("gpt-6.1-terra", "medium", "openai"),
@@ -536,7 +528,6 @@ fn fresh_switch_reuses_replacement_ownership_with_new_counters_and_both_checkpoi
     std::fs::write(root.join("existing"), "original").unwrap();
     let api = live(&root, false, false);
     let old = run(&api, "old-secret-task");
-    applied(&api, "auto", SessionChange::SetAuto { enabled: true });
     applied(&api, "plan", SessionChange::SetPlan { enabled: true });
     let before = api.get_snapshot().unwrap();
     let (old_path, old_bytes, _) = checkpoint(&api);
@@ -547,17 +538,8 @@ fn fresh_switch_reuses_replacement_ownership_with_new_counters_and_both_checkpoi
     assert_ne!(fresh.session.session_id, before.session.session_id);
     assert_ne!(fresh.session.instance_id, before.session.instance_id);
     assert_eq!(fresh.revision, 0);
-    assert_eq!(
-        (
-            fresh.usage.input_tokens,
-            fresh.auto.attempts,
-            fresh.auto.usage.input_tokens
-        ),
-        (0, 0, 0)
-    );
-    assert!(!fresh.auto.enabled && fresh.plan && !fresh.read_only);
-    assert_eq!(fresh.auto.fallback, before.auto.fallback);
-    assert_eq!(fresh.auto.allowed_routes, before.auto.allowed_routes);
+    assert_eq!(fresh.usage.input_tokens, 0);
+    assert!(fresh.plan && !fresh.read_only);
     assert_eq!(
         (fresh.model.as_str(), fresh.reasoning_effort.as_str()),
         ("gpt-6.1-terra", "medium")
@@ -613,7 +595,6 @@ fn fresh_switch_reuses_replacement_ownership_with_new_counters_and_both_checkpoi
         (snapshot.model.as_str(), snapshot.reasoning_effort.as_str()),
         ("gpt-6.1-terra", "medium")
     );
-    assert!(!snapshot.auto.enabled);
     resumed.close().unwrap();
 }
 
@@ -1017,19 +998,15 @@ fn concurrent_identical_switches_deduplicate_the_entire_model_history_and_revisi
 const DESTINATION_ONLY_CASE: &str = "REAGENT_DESTINATION_ONLY_CASE";
 
 #[test]
-fn pinned_model_switch_resume_needs_only_destination_credentials() {
+fn model_switch_resume_needs_only_destination_credentials() {
     if let Some(path) = std::env::var_os(DESTINATION_ONLY_CASE) {
         let case: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let source_key = case["source_key"].as_str().unwrap();
         assert!(std::env::var_os(source_key).is_none());
         assert!(std::env::var_os("API_PROXY_URL").is_none());
         let id = case["id"].as_str().unwrap();
-        let api =
-            resume_session(id).expect("pinned resume must not require dormant source credentials");
-        let snapshot = api.get_snapshot().unwrap();
-        assert_eq!(record(&snapshot.auto), case["auto"]);
-        assert_eq!(snapshot.model, case["destination"]);
-        assert!(!snapshot.auto.enabled);
+        let api = resume_session(id).expect("resume must not require source credentials");
+        assert_eq!(api.get_snapshot().unwrap().model, case["destination"]);
         assert_eq!(
             run(&api, "resumed-destination-request")
                 .result
@@ -1037,59 +1014,15 @@ fn pinned_model_switch_resume_needs_only_destination_credentials() {
                 .status,
             "completed"
         );
-        let before_enable = api.get_snapshot().unwrap().auto;
-        applied(&api, "reenable", SessionChange::SetAuto { enabled: true });
-        let enabled = api.get_snapshot().unwrap().auto;
-        assert!(enabled.enabled);
-        assert_eq!(
-            enabled.fallback.as_ref().unwrap().model,
-            case["destination"]
-        );
-        assert_eq!(
-            enabled.fallback.as_ref().unwrap().effort,
-            ReasoningEffort::Named("medium".into())
-        );
-        assert_eq!(enabled.usage, before_enable.usage);
-        assert_eq!(enabled.attempts, before_enable.attempts);
-        assert_eq!(
-            run(&api, "reenabled-destination-request")
-                .result
-                .unwrap()
-                .status,
-            "completed"
-        );
         api.close().unwrap();
-
-        let checkpoint_path = reagent::checkpoint::directory(id)
-            .unwrap()
-            .join("checkpoint.json");
-        let mut legacy = case["checkpoint"].clone();
-        legacy["state"]
-            .as_object_mut()
-            .unwrap()
-            .shift_remove("auto_enabled");
-        rewrite_checkpoint(&checkpoint_path, &mut legacy);
-        let error = resume_session(id)
-            .err()
-            .expect("absent auto_enabled must retain legacy enable/validation semantics");
-        assert!(
-            error
-                .message
-                .contains("Auto fallback provider is unavailable"),
-            "{error}"
-        );
         return;
     }
-    let name = "pinned_model_switch_resume_needs_only_destination_credentials";
+    let name = "model_switch_resume_needs_only_destination_credentials";
     let Some(root) = isolated(
         name,
         vec![
             (200, anthropic_text()),
             (200, anthropic_text()),
-            (200, anthropic_text()),
-            (200, anthropic_text()),
-            (200, openai_text()),
-            (200, openai_text()),
             (200, openai_text()),
             (200, openai_text()),
         ],
@@ -1119,11 +1052,6 @@ fn pinned_model_switch_resume_needs_only_destination_credentials() {
                 ..Default::default()
             })
             .unwrap();
-            applied(
-                &api,
-                "enable-source",
-                SessionChange::SetAuto { enabled: true },
-            );
             applied(&api, "select", switch(destination, history));
             let selected = if history == HistoryMode::Fresh {
                 api.get_replacement().unwrap()
@@ -1131,19 +1059,18 @@ fn pinned_model_switch_resume_needs_only_destination_credentials() {
                 api.clone()
             };
             let snapshot = selected.get_snapshot().unwrap();
-            let (path, _, mut saved) = checkpoint(&selected);
             selected.close().unwrap();
-            let mut expected_auto = record(&snapshot.auto);
-            if history == HistoryMode::Carry {
-                let unknown = json!({"known":false,"input_tokens":7,"cached_input_tokens":0,"output_tokens":2,"reasoning_tokens":0,"unreported_attempts":3});
-                saved["state"]["auto_usage"] = unknown.clone();
-                saved["state"]["auto_attempts"] = json!(4);
-                expected_auto["usage"] = unknown;
-                expected_auto["attempts"] = json!(4);
-                rewrite_checkpoint(&path, &mut saved);
-            }
             let case_path = root.join(format!("destination-only-{index}.json"));
-            std::fs::write(&case_path, json!({"id":snapshot.session.session_id,"destination":destination,"source_key":source_key,"auto":expected_auto,"checkpoint":saved}).to_string()).unwrap();
+            std::fs::write(
+                &case_path,
+                json!({
+                    "id": snapshot.session.session_id,
+                    "destination": destination,
+                    "source_key": source_key,
+                })
+                .to_string(),
+            )
+            .unwrap();
             let mut command = Command::new(std::env::current_exe().unwrap());
             command
                 .args(["--exact", name, "--nocapture"])
@@ -1156,7 +1083,6 @@ fn pinned_model_switch_resume_needs_only_destination_credentials() {
             for name in [
                 "REAGENT_OPENAI_BASE_URL",
                 "REAGENT_ANTHROPIC_BASE_URL",
-                "REAGENT_JEV_BASE_URL",
                 "REAGENT_RESPONSE_HEADER_TIMEOUT",
                 "REAGENT_RESPONSE_IDLE_TIMEOUT",
             ] {
@@ -1185,7 +1111,7 @@ fn pinned_model_switch_resume_needs_only_destination_credentials() {
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );
-            let wire = request(&root, index * 2);
+            let wire = request(&root, index);
             assert_eq!(wire["model"], destination);
             index += 1;
             api.close().unwrap();

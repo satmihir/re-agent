@@ -53,19 +53,15 @@ fn checkpoints(root: &Path) -> Vec<Value> {
 }
 
 #[test]
-fn settings_pin_current_selections_save_without_usage_and_replacements_preserve_launch_read_only() {
+fn manual_settings_save_without_usage_and_replacements_preserve_launch_read_only() {
     let root = tempfile::tempdir().unwrap();
     let traces = root.path().join("settings-audit");
-    let output = chat(root.path(), &["--model", "gpt-6.1-sol", "--reasoning-effort", "medium", "--auto", "--plan", "--read-only", "--trace-dir", traces.to_str().unwrap()],
-        b"/effort medium\n/status\n/auto on\n/model gpt-6.1-sol\n/trace\n/status\n/model gpt-6.1-sol fresh\n/trace\n/plan\n/reset\n/status\n/exit\n");
+    let output = chat(root.path(), &["--model", "gpt-6.1-sol", "--reasoning-effort", "medium", "--plan", "--read-only", "--trace-dir", traces.to_str().unwrap()],
+        b"/effort medium\n/status\n/model gpt-6.1-sol\n/trace\n/status\n/model gpt-6.1-sol fresh\n/trace\n/plan\n/reset\n/status\n/exit\n");
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
         stderr.contains("reasoning effort is now medium"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("auto       false · fallback gpt-6.1-sol / medium · 0 router attempts"),
         "{stderr}"
     );
     assert!(stderr.contains("switched to gpt-6.1-sol"), "{stderr}");
@@ -105,11 +101,9 @@ fn settings_pin_current_selections_save_without_usage_and_replacements_preserve_
     for checkpoint in &saved {
         assert_eq!(checkpoint["read_only"], true);
         assert_eq!(checkpoint["effort"], "high");
-        assert_eq!(checkpoint["auto_enabled"], false);
         assert!(checkpoint["history"].is_null() || checkpoint["history"] == json!([]));
         assert_eq!(checkpoint["usage"]["input_tokens"], 0);
         assert_eq!(checkpoint["usage"]["output_tokens"], 0);
-        assert_eq!(checkpoint["auto_attempts"], 0);
     }
     let final_id = stderr
         .lines()
@@ -214,47 +208,24 @@ fn receipt_exhaustion_is_visible_and_checkpointless_chat_does_not_claim_it_can_r
 }
 
 #[test]
-fn enabled_auto_startup_and_resume_disclose_sharing_without_inference_and_pinned_resume_does_not() {
+fn scripted_chat_rejects_retired_auto_without_sending_a_turn_or_advertising_it() {
     let root = tempfile::tempdir().unwrap();
-    let launch = chat(
+    let script = root.path().join("script.json");
+    std::fs::write(
+        &script,
+        br#"[{"blocks":[{"kind":"text","text":"ordinary reply"}]}]"#,
+    )
+    .unwrap();
+    let output = chat(
         root.path(),
-        &["--auto", "--model", "gpt-6.1-sol"],
-        b"/exit\n",
+        &["--scripted", script.to_str().unwrap()],
+        b"/help\n/auto\n/auto on\n/auto\toff\nExplain /auto in ordinary text\n/exit\n",
     );
-    assert!(launch.stdout.is_empty());
-    let launch = String::from_utf8(launch.stderr).unwrap();
-    assert_eq!(
-        launch
-            .matches("auto on: https://api.typesafe.ai/v1/systemone;")
-            .count(),
-        1
-    );
-    assert!(launch.contains("content may contain secrets and is not secret-filtered"));
-    let id = launch
-        .lines()
-        .find_map(|line| line.strip_prefix("session ID: "))
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap();
-    let resumed = chat(root.path(), &["--resume", id], b"/auto off\n/exit\n");
-    assert!(resumed.stdout.is_empty());
-    let resumed = String::from_utf8(resumed.stderr).unwrap();
-    assert_eq!(
-        resumed
-            .matches("auto on: https://api.typesafe.ai/v1/systemone;")
-            .count(),
-        1
-    );
-    assert!(resumed.contains("content may contain secrets and is not secret-filtered"));
-    let pinned = chat(root.path(), &["--resume", id], b"/exit\n");
-    assert!(pinned.stdout.is_empty());
-    assert!(!String::from_utf8_lossy(&pinned.stderr).contains("auto on:"));
-    for saved in checkpoints(root.path()) {
-        assert_eq!(saved["auto_attempts"], 0);
-        assert_eq!(saved["usage"]["input_tokens"], 0);
-        assert_eq!(saved["usage"]["output_tokens"], 0);
-    }
+    assert_eq!(output.stdout, b"ordinary reply\n");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let advice = "/auto was removed; use /model and /effort to choose explicitly";
+    assert_eq!(stderr.matches(advice).count(), 3, "{stderr}");
+    assert!(!stderr.replace(advice, "").contains("/auto"), "{stderr}");
 }
 
 #[test]
