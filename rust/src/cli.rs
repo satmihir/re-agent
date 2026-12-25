@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 
 mod startup;
 
-const TOP: &str = "re:agent: a small, readable agent harness\n\nusage:\n  reagent [chat flags]             start chat on a terminal\n  reagent --continue               resume this workspace's latest session\n  reagent --resume [ID]            choose a saved session, or resume by ID\n  reagent run  [flags] \"prompt\"    one task, then exit\n  reagent chat [flags]             a conversation, one turn per line\n  reagent serve [flags]            serve a Session's API on a Unix socket\n  reagent help [run|chat|serve|mcp|friction-export]  this text, or a command's flags\n  reagent mcp list                list locally configured MCP servers (no connection)\n  reagent mcp inspect NAME        connect and list a server's tools without invoking them\n  reagent friction-export [flags] export local friction reports to S3\n  reagent version                  the build's version\n  reagent login                    sign in with ChatGPT\n  reagent logout                   disconnect ChatGPT\n  reagent auth status              account, plan usage, expiry and models\n\nexamples:\n  reagent chat --workspace ./repo\n  reagent run --workspace ./repo \"Set the default timeout to 30s.\"\n  reagent run --workspace . --show-context \"Where is the budget?\" | jq .\n\nenvironment:\n  OPENAI_API_KEY, ANTHROPIC_API_KEY   credentials, read only for a live run\n  ANTHROPIC_AUTH_TOKEN                Anthropic credential sent as a bearer token,\n                                      for gateways; set it or ANTHROPIC_API_KEY, not both\n  GEMINI_API_KEY                     Gemini Interactions API credential\n  REAGENT_<VARIABLE>_COMMAND          shell command printing that credential instead, for\n                                      short-lived tokens; rerun once after a 401 (for example\n                                      REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND); not with the variable\n  REAGENT_KEY_COMMAND_TIMEOUT         credential command timeout in whole seconds, 1–3600 (default 30)\n  API_PROXY_URL, API_PROXY_PROVIDER   send that provider's requests to this full URL\n                                      instead, with no key; openai or anthropic\n  TYPESAFE_API_KEY                    router key for --auto or --git-do jev\n  REAGENT_MODEL                       default model\n  REAGENT_OPENAI_AUTH                 auto, key or chatgpt (--openai-auth overrides)\n  REAGENT_OPENAI_BASE_URL             inference API base URL (default https://api.openai.com/v1)\n  REAGENT_OPENAI_AUTH_ISSUER          OAuth issuer (default https://auth.openai.com)\n  REAGENT_ANTHROPIC_BASE_URL          Messages API base URL (default https://api.anthropic.com/v1)\n  REAGENT_OPENAI_MODEL_PREFIX,        put before catalog model ids sent to that base URL,\n  REAGENT_ANTHROPIC_MODEL_PREFIX      for gateways that rename models (e.g. openai/)\n  REAGENT_GEMINI_BASE_URL            Interactions API base URL (default https://generativelanguage.googleapis.com/v1beta)\n  REAGENT_JEV_BASE_URL                Jev API base URL (default https://api.typesafe.ai/v1)\n  REAGENT_RESPONSE_HEADER_TIMEOUT     header timeout in whole seconds, 1–3600 (default 600)\n  REAGENT_RESPONSE_IDLE_TIMEOUT       body-idle timeout in whole seconds, 1–3600 (default 300)\n  REAGENT_WORKSPACE_GIT_TIMEOUT       workspace-snapshot Git probe timeout in whole seconds, 1–3600 (default 2)\n  REAGENT_CONTEXT_WINDOW_TOKENS       positive testing window cap; saved across resume\n  REAGENT_CONTEXT_GC_AGE_STEPS        GC experiment: 0 disables, integer > 3 enables\n  REAGENT_CONTEXT_GC_CONSOLIDATE      GC experiment: true, false, 1 or 0; default false\n                                      experiments are exclusive and require --context-gc\n                                      empty is unset; validated on resume, saved settings win\n  NO_COLOR                            turn off styling\n";
+const TOP: &str = "re:agent: a small, readable agent harness\n\nusage:\n  reagent [chat flags]             start chat on a terminal\n  reagent --continue               resume this workspace's latest session\n  reagent --resume [ID]            choose a saved session, or resume by ID\n  reagent run  [flags] \"prompt\"    one task, then exit\n  reagent chat [flags]             a conversation, one turn per line\n  reagent serve [flags]            serve a Session's API on a Unix socket\n  reagent help [run|chat|serve|mcp|friction-export]  this text, or a command's flags\n  reagent mcp list                list locally configured MCP servers (no connection)\n  reagent mcp inspect NAME        connect and list a server's tools without invoking them\n  reagent friction-export [flags] export local friction reports to S3\n  reagent version                  the build's version\n  reagent login                    sign in with ChatGPT\n  reagent logout                   disconnect ChatGPT\n  reagent auth status              account, plan usage, expiry and models\n\nexamples:\n  reagent chat --workspace ./repo\n  reagent run --workspace ./repo \"Set the default timeout to 30s.\"\n  reagent run --workspace . --show-context \"Where is the budget?\" | jq .\n\nenvironment:\n  OPENAI_API_KEY, ANTHROPIC_API_KEY   credentials, read only for a live run\n  ANTHROPIC_AUTH_TOKEN                Anthropic credential sent as a bearer token,\n                                      for gateways; set it or ANTHROPIC_API_KEY, not both\n  GEMINI_API_KEY                     Gemini Interactions API credential\n  REAGENT_<VARIABLE>_COMMAND          shell command printing that credential instead, for\n                                      short-lived tokens; rerun once after a 401 (for example\n                                      REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND); not with the variable\n  REAGENT_KEY_COMMAND_TIMEOUT         credential command timeout in whole seconds, 1–3600 (default 30)\n  API_PROXY_URL, API_PROXY_PROVIDER   send that provider's requests to this full URL\n                                      instead, with no key; openai or anthropic\n  TYPESAFE_API_KEY                    router key for --auto\n  REAGENT_MODEL                       default model\n  REAGENT_OPENAI_AUTH                 auto, key or chatgpt (--openai-auth overrides)\n  REAGENT_OPENAI_BASE_URL             inference API base URL (default https://api.openai.com/v1)\n  REAGENT_OPENAI_AUTH_ISSUER          OAuth issuer (default https://auth.openai.com)\n  REAGENT_ANTHROPIC_BASE_URL          Messages API base URL (default https://api.anthropic.com/v1)\n  REAGENT_OPENAI_MODEL_PREFIX,        put before catalog model ids sent to that base URL,\n  REAGENT_ANTHROPIC_MODEL_PREFIX      for gateways that rename models (e.g. openai/)\n  REAGENT_GEMINI_BASE_URL            Interactions API base URL (default https://generativelanguage.googleapis.com/v1beta)\n  REAGENT_JEV_BASE_URL                Jev API base URL (default https://api.typesafe.ai/v1)\n  REAGENT_RESPONSE_HEADER_TIMEOUT     header timeout in whole seconds, 1–3600 (default 600)\n  REAGENT_RESPONSE_IDLE_TIMEOUT       body-idle timeout in whole seconds, 1–3600 (default 300)\n  REAGENT_WORKSPACE_GIT_TIMEOUT       workspace-snapshot Git probe timeout in whole seconds, 1–3600 (default 2)\n  REAGENT_CONTEXT_WINDOW_TOKENS       positive testing window cap; saved across resume\n  REAGENT_CONTEXT_GC_AGE_STEPS        GC experiment: 0 disables, integer > 3 enables\n  REAGENT_CONTEXT_GC_CONSOLIDATE      GC experiment: true, false, 1 or 0; default false\n                                      experiments are exclusive and require --context-gc\n                                      empty is unset; validated on resume, saved settings win\n  NO_COLOR                            turn off styling\n";
 
 const MCP_HELP: &str = "usage:\n  reagent mcp list           list local configuration without connecting\n  reagent mcp inspect NAME   connect and list tools without invoking them\n";
 
@@ -31,7 +31,7 @@ fn flags() -> Vec<(&'static str, &'static str, &'static str, Value)> {
         ("no-project-instructions", "", "do not load the workspace root's AGENTS.md", json!(false)),
         ("recap", "", "show the completed run's operation recap", json!(false)),
         ("report-friction", "", "offer a trace-only harness friction reporter; at most 10 reports per process", json!(false)),
-        ("git-do", "MODE", "git_do mode: recipe (model names it), jev (classifier picks it), or off", json!("recipe")),
+        ("git-do", "MODE", "git_do mode: recipe (model names it) or off", json!("recipe")),
         ("prompt-file", "PATH", "read the prompt from this file, or - for stdin", json!("")),
         ("trace-file", "PATH", "write the trace here instead of the default cache location", json!("")),
         ("trace-dir", "DIR", "write each turn's trace under this directory", json!("")),
@@ -273,6 +273,13 @@ fn parse(args: &[String]) -> Result<(Value, BTreeSet<String>, Vec<String>, bool)
             }
             next
         };
+        if name == "git-do" {
+            match text {
+                "" | "off" | "recipe" => {}
+                "jev" => return Err("--git-do jev was removed; use --git-do recipe".into()),
+                _ => return Err("--git-do must be recipe or off".into()),
+            }
+        }
         let value = if f.3.is_boolean() {
             match text {
                 "true" | "TRUE" | "True" | "1" => Some(json!(true)),
@@ -598,19 +605,6 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
         Err(e) => return startup(&e),
     };
     cfg["workspace"] = json!(workspace.root.to_string_lossy());
-    match text(&cfg, "git_do") {
-        "" | "off" | "recipe" => {}
-        "jev" => {
-            if std::env::var("TYPESAFE_API_KEY")
-                .unwrap_or_default()
-                .trim()
-                .is_empty()
-            {
-                return usage(command, "--git-do jev needs TYPESAFE_API_KEY");
-            }
-        }
-        _ => return usage(command, "--git-do must be recipe, jev or off"),
-    }
     let mut approved = Vec::new();
     for path in cfg["allow_workspaces"].as_array().unwrap_or(&Vec::new()) {
         match crate::tools::destination(path.as_str().unwrap_or(""), true) {

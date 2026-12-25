@@ -4,10 +4,9 @@
 #   make check    format check and the offline suite; needs no credentials
 #   make live     conformance runs against both providers; reads ./.env or main checkout .env in a worktree
 #   make tty-check  drive the Rust chat in a pseudo-terminal and check the screen; offline
-#   make git-do-eval  repeated git_do decisions; MODE=jev|recipe N=5 SET=all|tuning|held_out; Jev reads .env
 #   make probe-model MODEL=id  which reasoning efforts a model accepts; 8 small paid requests; reads .env like make live
 
-.PHONY: all build check live tty-check git-do-eval probe-model
+.PHONY: all build check live tty-check probe-model
 
 all: build
 
@@ -55,16 +54,4 @@ tty-check: build
 # Paid: one request per effort level, one without an effort and one made-up control.
 probe-model: build
 	@$(load_env); python3 bench/model_probe.py ./reagent "$(MODEL)"
-
-# Repeats each case; recipe mode uses only actual model-named outcomes and needs no key.
-# Wrong runs or <90% held-out real git-only right-and-ran fail (v0 §10.9).
-git-do-eval:
-	@$(load_env); \
-	if [ "$(MODE)" = jev ] && [ -z "$$TYPESAFE_API_KEY" ]; then echo "no TYPESAFE_API_KEY set; add it to .env"; exit 1; fi; \
-	cd rust && REAGENT_GIT_DO_EVAL=1 REAGENT_GIT_DO_EVAL_MODE=$(MODE) REAGENT_GIT_DO_EVAL_REPEATS=$(N) REAGENT_GIT_DO_EVAL_SET=$(SET) \
-	$(CARGO) test --locked --lib -- --exact tool_git::recipes::eval::git_do_eval --nocapture
-
-MODE ?= jev
-N ?= 5
-SET ?= all
 

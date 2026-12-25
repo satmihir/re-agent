@@ -19,18 +19,16 @@ fn reagent(root: &Path) -> Command {
 #[test]
 fn git_do_defaults_to_recipe_and_accepts_overrides() {
     for provider in ["openai", "anthropic"] {
-        for (flags, mode) in [
-            (vec![], "recipe"),
-            (vec!["--git-do=recipe"], "recipe"),
-            (vec!["--git-do=jev"], "jev"),
-            (vec!["--git-do=off"], ""),
-            (vec!["--git-do="], ""),
-            (vec!["--read-only"], ""),
-            (vec!["--plan"], "recipe"),
+        for (flags, enabled) in [
+            (vec![], true),
+            (vec!["--git-do=recipe"], true),
+            (vec!["--git-do=off"], false),
+            (vec!["--git-do="], false),
+            (vec!["--read-only"], false),
+            (vec!["--plan"], true),
         ] {
             let root = tempfile::tempdir().unwrap();
             let output = reagent(root.path())
-                .env("TYPESAFE_API_KEY", "preview-only")
                 .args(["run", "--provider", provider, "--show-context"])
                 .args(&flags)
                 .arg("task")
@@ -47,17 +45,24 @@ fn git_do_defaults_to_recipe_and_accepts_overrides() {
                 .unwrap()
                 .iter()
                 .find(|tool| tool["name"] == "git_do");
-            assert_eq!(spec.is_some(), !mode.is_empty(), "{provider}: {flags:?}");
+            assert_eq!(spec.is_some(), enabled, "{provider}: {flags:?}");
             if let Some(spec) = spec {
                 let schema = if provider == "openai" {
                     &spec["parameters"]
                 } else {
                     &spec["input_schema"]
                 };
-                assert_eq!(
-                    schema["required"],
-                    json!([if mode == "jev" { "intent" } else { "recipe" }])
-                );
+                assert_eq!(schema["required"], json!(["recipe"]));
+                assert!(schema["properties"].get("intent").is_none());
+                let description = spec["description"].as_str().unwrap();
+                for guidance in [
+                    "new_branch requires branch",
+                    "For revert_pr, pass an explicit ref or SHA as commit",
+                    "inspect history with git_inspect log and ask if the target is ambiguous",
+                    "Finish requested file edits before calling git_do to commit or publish",
+                ] {
+                    assert!(description.contains(guidance), "{provider}: {description}");
+                }
             }
         }
     }
@@ -69,6 +74,7 @@ fn git_do_launch_defaults_and_restrictions_apply_to_run_and_chat() {
         for (flags, code) in [
             (vec![], "invalid_arguments"),
             (vec!["--git-do=off"], "tool_unavailable"),
+            (vec!["--git-do="], "tool_unavailable"),
             (vec!["--plan"], "plan_mode"),
         ] {
             let root = tempfile::tempdir().unwrap();
@@ -133,15 +139,22 @@ fn git_do_launch_defaults_and_restrictions_apply_to_run_and_chat() {
 }
 
 #[test]
-fn git_do_validation_and_help_name_all_modes() {
-    for command in ["run", "chat"] {
+fn git_do_rejects_removed_mode_and_help_lists_only_supported_modes() {
+    for command in ["run", "chat", "serve"] {
         let root = tempfile::tempdir().unwrap();
-        for (mode, message) in [
-            ("jev", "--git-do jev needs TYPESAFE_API_KEY"),
-            ("bogus", "--git-do must be recipe, jev or off"),
+        for (flags, message) in [
+            (
+                vec!["--git-do", "jev"],
+                "--git-do jev was removed; use --git-do recipe",
+            ),
+            (
+                vec!["--git-do=jev", "--git-do=recipe"],
+                "--git-do jev was removed; use --git-do recipe",
+            ),
+            (vec!["--git-do=bogus"], "--git-do must be recipe or off"),
         ] {
             let mut cmd = reagent(root.path());
-            cmd.args([command, "--git-do", mode]);
+            cmd.arg(command).args(&flags);
             if command == "run" {
                 cmd.args(["--show-context", "task"]);
             }
@@ -155,7 +168,16 @@ fn git_do_validation_and_help_name_all_modes() {
             .unwrap();
         assert!(output.status.success());
         let help = String::from_utf8(output.stdout).unwrap();
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(help.contains("--git-do MODE"));
-        assert!(help.contains("or off (default recipe)"));
+        assert!(help.contains("recipe (model names it) or off (default recipe)"));
+        assert!(!help.contains("jev"));
     }
+    let output = reagent(tempfile::tempdir().unwrap().path())
+        .arg("help")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("router key for --auto\n"));
 }

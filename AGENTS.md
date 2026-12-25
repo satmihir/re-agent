@@ -80,8 +80,8 @@ To add a catalog model or change what one accepts, follow
 ## Tests
 
 - `cargo test --locked` (in `rust/`) runs offline with no API key. A test that
-  reaches the public internet is a bug. Live provider and Jev checks are opt-in
-  (`make live`, `make git-do-eval`).
+  reaches the public internet is a bug. Live provider checks are opt-in
+  (`make live`).
 - Test behavior at boundaries: the loop, each tool, the encoder. Not private
   helpers.
 - Table tests for tool argument cases. A local listener on `127.0.0.1:0` for

@@ -104,20 +104,6 @@ fn probability_sum(sum: f64, choices: usize) -> bool {
     (sum - 1.0).abs() <= 0.005 * choices as f64 + 1e-9
 }
 
-fn post(body: &Value, started: Instant, decision: &mut Value) -> Result<Value, String> {
-    let wire = json_string(body);
-    decision["request_bytes"] = json!(wire.len());
-    if wire.len() > MAX_REQUEST {
-        return Err(format!("Jev request exceeds the {MAX_REQUEST} byte limit"));
-    }
-    let key = std::env::var("TYPESAFE_API_KEY").unwrap_or_default();
-    let base = std::env::var("REAGENT_JEV_BASE_URL")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "https://api.typesafe.ai/v1".into());
-    let endpoint = format!("{}/systemone", base.trim_end_matches('/'));
-    post_at(body, started, decision, &endpoint, &key, None)
-}
 fn post_at(
     body: &Value,
     started: Instant,
@@ -378,49 +364,6 @@ fn decide_at(
     })();
     decision["duration_ms"] = json!(started.elapsed().as_millis());
     (decision, result.err())
-}
-
-/// Asks several choice questions and returns answers plus the decision metadata.
-pub fn choose(state: &str, questions: &Value) -> Result<Value, String> {
-    let started = Instant::now();
-    let body = request(state, questions);
-    let mut decision = decision();
-    let decoded = post(&body, started, &mut decision)?;
-    let count = questions.as_object().map_or(0, |q| q.len());
-    if text(&decoded, "model") != MODEL
-        || decoded["answers"].as_object().map_or(0, |a| a.len()) != count
-    {
-        return Err("invalid Jev version or answers".into());
-    }
-    if let Some(questions) = questions.as_object() {
-        for (name, question) in questions {
-            let answer = &decoded["answers"][name];
-            let criteria = question["criteria"].as_object();
-            let choice = text(answer, "choice");
-            let allowed = criteria
-                .and_then(|c| c.get(choice))
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.is_empty());
-            if text(answer, "type") != "choice"
-                || !allowed
-                || answer["probabilities"].as_object().map(|p| p.len()) != criteria.map(|c| c.len())
-            {
-                return Err(format!("invalid Jev answer to {name}"));
-            }
-            let mut sum = 0.0;
-            if let Some(criteria) = criteria {
-                for id in criteria.keys() {
-                    sum += probability(&answer["probabilities"][id])
-                        .ok_or_else(|| format!("invalid Jev probabilities for {name}"))?;
-                }
-                if !probability_sum(sum, criteria.len()) {
-                    return Err(format!("Jev probabilities for {name} do not sum to one"));
-                }
-            }
-        }
-    }
-    decision["duration_ms"] = json!(started.elapsed().as_millis());
-    Ok(json!({"answers":decoded["answers"],"decision":decision}))
 }
 
 #[cfg(test)]

@@ -21,7 +21,6 @@ const RAW_SCHEMAS: &[(&str, &str)] = &[
     ("exec_job", include_str!("schemas/exec_job.json")),
     ("git_inspect", include_str!("schemas/git_inspect.json")),
     ("git_do", include_str!("schemas/git_do_recipe.json")),
-    ("git_do", include_str!("schemas/git_do_jev.json")),
     ("mcp_list", include_str!("schemas/mcp_list.json")),
     ("mcp_describe", include_str!("schemas/mcp_describe.json")),
     ("mcp_call", include_str!("schemas/mcp_call.json")),
@@ -108,7 +107,7 @@ mod tests {
         for config in [
             json!({}),
             json!({"background_exec": true, "git_do": "recipe"}),
-            json!({"git_do": "jev", "report_friction": true}),
+            json!({"report_friction": true}),
             json!({"read_only": true, "agents": true}),
         ] {
             for spec in crate::tools::specs(&config).as_array().unwrap() {
@@ -147,15 +146,8 @@ mod tests {
             let name = spec["name"].as_str().unwrap();
             assert!(raw_schema(name, &spec["input_schema"]).is_some(), "{name}");
         }
-        for mode in ["recipe", "jev"] {
-            let spec = crate::tool_git::git_do_spec(&json!({"git_do": mode}));
-            let raw = raw_schema("git_do", &spec["input_schema"]).unwrap();
-            let asset = if mode == "jev" {
-                include_str!("schemas/git_do_jev.json")
-            } else {
-                include_str!("schemas/git_do_recipe.json")
-            };
-            assert_eq!(raw, asset);
-        }
+        let spec = crate::tool_git::git_do_spec();
+        let raw = raw_schema("git_do", &spec["input_schema"]).unwrap();
+        assert_eq!(raw, include_str!("schemas/git_do_recipe.json"));
     }
 }
