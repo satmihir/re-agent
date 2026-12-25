@@ -29,10 +29,9 @@ batches, animation, or an attachment framework.
 The user approved this policy and the `image` crate (PNG, JPEG, WebP):
 
 - Prefer a usable ChatGPT login for OpenAI inference in automatic auth mode,
-  including child Sessions, summaries, BTW, model switches, and Auto destinations.
+  including child Sessions, summaries, BTW, and model switches.
   Explicit auth choices and configured proxies retain their existing behavior.
-  Anthropic and TypeSafe retain their own credentials; ChatGPT login does not
-  authenticate either service.
+  Anthropic retains its own credentials.
 - Use `OPENAI_API_KEY` only for the separate Images API generation/editing call
   when ordinary inference is using ChatGPT. Do not change Session inference auth
   or resend a failed plan request with the API key. Image generation has separate
@@ -278,10 +277,6 @@ context, following existing recall inheritance. Neither a child nor the model
 gets a general blob-store lookup tool. Child replies can report artifact paths
 and effects; the parent can explicitly view a resulting workspace file.
 
-Auto routing must not imply that a text-only routing packet contains visual
-evidence. Keep its packet metadata-only and apply destination capability and
-handoff rules before admitting the next request.
-
 ### Compaction
 
 For the first version, follow existing history-loss semantics: compaction removes
@@ -374,7 +369,7 @@ chosen backend. This is a cross-cutting multimodal change, not just two handlers
 | `rust/src/context.rs`, `rust/src/context_gc.rs`, `rust/src/compact.rs` | Budgeting, preview retirement/recall, and explicit compaction semantics |
 | `rust/src/checkpoint.rs` | Reference validation and persistence compatibility |
 | `rust/src/cli/model_switch.rs`, `rust/src/agents/context.rs`, `rust/src/agents/specs.json` | Scoped visual handoff and accurate child authority contracts |
-| `rust/src/session_api/btw_capture.rs`, `rust/src/routing_packet.rs`, `rust/src/auto.rs` | Explicit metadata-only consumers and routing admission |
+| `rust/src/session_api/btw_capture.rs` | Isolated BTW capture |
 | `rust/src/transport.rs`, relevant trace/rendering code | No-retry HTTP integration, image-aware trace omission, and activity summaries |
 | `docs/reagent-overview.md`, `docs/reagent-trace-format.md` | Implemented behavior and trace contract, updated when implementation lands |
 | Boundary tests and `bench/tty/check.py` | End-to-end continuation and real-terminal coverage |
@@ -404,7 +399,7 @@ Use observable synchronization rather than sleeps.
 - Persistence: resume after source mutation/deletion, missing/corrupt blobs,
   checkpoint round trips, and interruption at each remote/publication boundary.
 - Context: GC → recall, compaction → continuation, same-model fork, cross-model
-  fork, selected-Entry isolation, model/provider switches, Auto, and BTW.
+  fork, selected-Entry isolation, model/provider switches, and BTW.
 - Budgets: base64 wire expansion, aggregate overflow, separate text/image token
   estimates, and no contamination of text calibration.
 - Failures: provider rejection, malformed or oversized response, delayed response,

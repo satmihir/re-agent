@@ -628,30 +628,6 @@ pub fn count(n: i64) -> String {
         format!("{:.1}M", n as f64 / 1e6)
     }
 }
-/// Router usage line keeps router accounting separate from generation tokens.
-pub(crate) fn router_usage_line(usage: &Value) -> String {
-    if !yes(usage, "known") {
-        return "router     Jev usage unknown; separate from generation".into();
-    }
-    format!(
-        "router     Jev {} tokens in · {} out; separate from generation",
-        count(number(usage, "input_tokens")),
-        count(number(usage, "output_tokens"))
-    )
-}
-
-fn router_usage_note(usage: &Value, styled: bool) -> String {
-    if usage.is_null() {
-        return String::new();
-    }
-    let line = format!("  · {}", router_usage_line(usage));
-    if styled {
-        format!("{DIM}{line}{RESET}\n")
-    } else {
-        format!("{line}\n")
-    }
-}
-
 /// Plural formats a count and its singular or plural label.
 pub fn plural(n: i64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -1084,9 +1060,6 @@ pub(crate) fn run_details(result: &Value) -> String {
     if !result["tree_cost"].is_null() {
         out.push_str(&format!("\ntree cost  {}", usage(&result["tree_cost"])));
     }
-    if !result["router_usage"].is_null() {
-        out.push_str(&format!("\n{}", router_usage_line(&result["router_usage"])));
-    }
     out
 }
 
@@ -1372,14 +1345,6 @@ pub fn result_in_region(
             }
         )
     }
-    let router = &result["router_usage"];
-    if !chat
-        || status != "completed"
-        || !yes(router, "known")
-        || number(router, "unreported_attempts") > 0
-    {
-        eprint!("{}", router_usage_note(router, styled(2)));
-    }
     if chat && text(state, "blocked").is_empty() && yes(result, "resumable") {
         let line = if status == "cancelled" {
             "  interrupted; inspect unknown effects before continuing"
@@ -1459,34 +1424,6 @@ mod tests {
         println!("7 samples, 3 renders/sample, ms/render: {samples:.3?}");
         samples.sort_by(f64::total_cmp);
         println!("median: {:.3} ms/render", samples[3]);
-    }
-    #[test]
-    fn router_notes_distinguish_missing_unknown_and_known_usage() {
-        for (usage, expected) in [
-            (serde_json::Value::Null, ""),
-            (
-                serde_json::json!({"known":false,"input_tokens":13,"output_tokens":3}),
-                "  · router     Jev usage unknown; separate from generation\n",
-            ),
-            (
-                serde_json::json!({"known":true,"input_tokens":13,"output_tokens":3}),
-                "  · router     Jev 13 tokens in · 3 out; separate from generation\n",
-            ),
-            (
-                serde_json::json!({"known":true,"input_tokens":0,"output_tokens":0}),
-                "  · router     Jev 0 tokens in · 0 out; separate from generation\n",
-            ),
-        ] {
-            assert_eq!(router_usage_note(&usage, false), expected);
-            assert_eq!(
-                router_usage_note(&usage, true),
-                if expected.is_empty() {
-                    String::new()
-                } else {
-                    format!("{DIM}{}{RESET}\n", expected.trim_end_matches('\n'))
-                }
-            );
-        }
     }
     #[test]
     fn plan_rendering_removes_only_tag_lines_not_content_whitespace() {

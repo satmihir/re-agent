@@ -98,6 +98,10 @@ fn set_phase(path: &Path, phase: &str) {
     let mut envelope: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     envelope["state"]["phase"] = json!(phase);
     envelope["state"]["history"] = json!([]);
+    write_checkpoint(path, &envelope);
+}
+
+fn write_checkpoint(path: &Path, envelope: &Value) {
     let state = serde_json::to_vec_pretty(&envelope["state"]).unwrap();
     let body = format!(
         "{{\"version\":2,\"id\":{},\"state\":{},\"sha256\":\"{:x}\"}}",
@@ -261,6 +265,71 @@ fn resume_uses_the_recipe_default_instead_of_the_launch_opt_out() {
         .find(|spec| spec["name"] == "git_do")
         .unwrap();
     assert_eq!(spec["input_schema"]["required"], json!(["recipe"]));
+}
+
+#[test]
+fn legacy_auto_resume_uses_the_last_saved_model_and_effort() {
+    for enabled in [None, Some(true), Some(false)] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = checkpoint(directory.path());
+        let mut envelope: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let saved = &mut envelope["state"];
+        let id = saved["id"].as_str().unwrap().to_owned();
+        saved["model"] = json!("gpt-6-luna");
+        saved["effort"] = json!("xhigh");
+        saved["auto"] = json!(true);
+        if let Some(enabled) = enabled {
+            saved["auto_enabled"] = json!(enabled);
+        }
+        saved["auto_fallback_model"] = json!("gpt-6.1-sol");
+        saved["auto_fallback_effort"] = json!("medium");
+        saved["auto_usage"] = json!({"known":true,"input_tokens":25,"output_tokens":4});
+        saved["auto_attempts"] = json!(1);
+        // This flag refers to automatic compaction, not routing.
+        saved["auto_compact_off"] = json!(true);
+        write_checkpoint(&path, &envelope);
+
+        let trace = directory.path().join("traces");
+        // Loopback only: the generation request is traced before the connection fails.
+        chat(
+            directory.path(),
+            &["--resume", &id, "--trace-dir", trace.to_str().unwrap()],
+            b"continue using the saved pair\n/exit\n",
+        );
+        let events = std::fs::read_dir(trace)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let events = std::fs::read_to_string(events.join("events.jsonl")).unwrap();
+        let mut requests = events
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|event| event["type"] == "model.requested");
+        let request = &requests.next().unwrap()["data"];
+        assert_eq!(request["model"], "gpt-6-luna");
+        assert_eq!(request["reasoning_effort"], "xhigh");
+        assert!(requests.next().is_none());
+        assert!(!events.contains("auto.route"));
+        assert!(!events.contains("router_usage"));
+
+        let rewritten: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let saved = &rewritten["state"];
+        assert_eq!(saved["model"], "gpt-6-luna");
+        assert_eq!(saved["effort"], "xhigh");
+        assert_eq!(saved["auto_compact_off"], true);
+        for field in [
+            "auto",
+            "auto_enabled",
+            "auto_fallback_model",
+            "auto_fallback_effort",
+            "auto_usage",
+            "auto_attempts",
+        ] {
+            assert!(saved.get(field).is_none(), "still persisted {field}");
+        }
+    }
 }
 
 #[test]

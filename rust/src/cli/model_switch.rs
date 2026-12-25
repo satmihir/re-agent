@@ -186,15 +186,6 @@ pub(crate) fn projected_user(config: &Value, handoff: &Value) -> Value {
     user
 }
 
-/// Stage validates and measures a destination handoff without changing the Session.
-pub(crate) fn stage(
-    config: &Value,
-    history: &[Value],
-    rate: f64,
-) -> Result<(Value, usize), String> {
-    stage_measured(config, history, rate).map_err(|(_, error)| error)
-}
-
 fn stage_measured(
     config: &Value,
     history: &[Value],
@@ -248,7 +239,6 @@ pub(crate) fn destination(current: &Value, info: &Value) -> Result<Value, String
     config["provider"] = info["provider"].clone();
     config["model"] = info["id"].clone();
     config["reasoning_effort"] = info["effort"].clone();
-    config["auto"] = json!(false);
     if config["fast"] == true && !crate::catalog::supports_fast(&config) {
         config["fast"] = json!(false);
     }
@@ -285,6 +275,10 @@ pub(crate) fn stage_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stage(config: &Value, history: &[Value], rate: f64) -> Result<(Value, usize), String> {
+        stage_measured(config, history, rate).map_err(|(_, error)| error)
+    }
     #[test]
     fn gemini_model_switches_keep_visible_history_without_foreign_native_steps() {
         let gemini =

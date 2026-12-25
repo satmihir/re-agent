@@ -128,8 +128,8 @@ fn reset_continues_the_script_cursor_with_empty_context_and_fresh_accounting() {
     assert_eq!(fresh.revision, 0);
     assert_eq!(fresh.lifecycle, SessionLifecycle::Idle);
     assert!(fresh.pending_request_ids.is_empty() && fresh.live_runs.is_empty());
-    assert!(fresh.usage.known && fresh.auto.usage.known);
-    assert_eq!((fresh.usage.input_tokens, fresh.auto.attempts), (0, 0));
+    assert!(fresh.usage.known);
+    assert_eq!(fresh.usage.input_tokens, 0);
     assert_eq!(
         next.get_command("old-secret-task").unwrap_err().code,
         "not_found"
@@ -481,27 +481,20 @@ fn isolated(name: &str, responses: Vec<Value>) -> Option<PathBuf> {
     let expected = responses.len();
     let server = std::thread::spawn(move || {
         let mut count = 0;
-        let mut routes = 0;
         while !stopped.load(Ordering::Acquire) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let request = read_request(&mut stream);
-                    let response = if request["questions"].is_object() {
-                        routes += 1;
-                        router_reply(&request)
-                    } else {
-                        std::fs::write(
-                            directory.join(format!("request-{count}.json")),
-                            request.to_string(),
-                        )
-                        .unwrap();
-                        let response = responses
-                            .get(count)
-                            .cloned()
-                            .unwrap_or_else(|| json!({"error":"unexpected inference"}));
-                        count += 1;
-                        response
-                    };
+                    std::fs::write(
+                        directory.join(format!("request-{count}.json")),
+                        request.to_string(),
+                    )
+                    .unwrap();
+                    let response = responses
+                        .get(count)
+                        .cloned()
+                        .unwrap_or_else(|| json!({"error":"unexpected inference"}));
+                    count += 1;
                     let body = response.to_string();
                     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
                 }
@@ -511,7 +504,7 @@ fn isolated(name: &str, responses: Vec<Value>) -> Option<PathBuf> {
                 Err(error) => panic!("local listener failed: {error}"),
             }
         }
-        (count, routes)
+        count
     });
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture"])
@@ -520,9 +513,7 @@ fn isolated(name: &str, responses: Vec<Value>) -> Option<PathBuf> {
         .env("HOME", root.path())
         .env("XDG_CACHE_HOME", root.path().join("cache"))
         .env("OPENAI_API_KEY", "offline-reset-fixture")
-        .env("TYPESAFE_API_KEY", "offline-reset-router")
         .env("REAGENT_OPENAI_BASE_URL", &endpoint)
-        .env("REAGENT_JEV_BASE_URL", &endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "3")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "3")
         .env(CHILD_ROOT, root.path())
@@ -543,7 +534,7 @@ fn isolated(name: &str, responses: Vec<Value>) -> Option<PathBuf> {
     };
     let output = child.wait_with_output().unwrap();
     stop.store(true, Ordering::Release);
-    let (requests, routes) = server.join().unwrap();
+    let requests = server.join().unwrap();
     assert!(
         !timed_out && output.status.success(),
         "{}{}",
@@ -554,11 +545,6 @@ fn isolated(name: &str, responses: Vec<Value>) -> Option<PathBuf> {
         requests, expected,
         "reset and inspection must not start inference"
     );
-    if name == "reset_preserves_auto_routes_but_clears_router_accounting" {
-        assert_eq!(routes, 1);
-    } else {
-        assert_eq!(routes, 0);
-    }
     None
 }
 
@@ -589,27 +575,6 @@ fn read_request(stream: &mut TcpStream) -> Value {
     let mut body = vec![0; size];
     stream.read_exact(&mut body).unwrap();
     serde_json::from_slice(&body).unwrap()
-}
-
-fn router_reply(request: &Value) -> Value {
-    let criteria = request["questions"]["route"]["criteria"]
-        .as_object()
-        .unwrap();
-    let selected = criteria
-        .iter()
-        .find_map(|(id, description)| {
-            description
-                .as_str()
-                .unwrap()
-                .starts_with("Model: gpt-6-luna; reasoning effort: \"medium\".")
-                .then_some(id)
-        })
-        .unwrap();
-    let probabilities: serde_json::Map<String, Value> = criteria
-        .keys()
-        .map(|id| (id.clone(), json!(if id == selected { 1.0 } else { 0.0 })))
-        .collect();
-    json!({"model":request["model"],"answers":{"route":{"type":"choice","choice":selected,"confidence":1.0,"probabilities":probabilities}},"usage":{"input_tokens":7,"output_tokens":2}})
 }
 
 fn provider_text() -> Value {
@@ -669,8 +634,6 @@ fn reset_saves_a_fresh_checkpoint_and_retains_the_original_recovery_target() {
     assert!(saved["state"]["history"].is_null());
     assert_eq!(saved["state"]["phase"], "idle");
     assert_eq!(saved["state"]["usage"]["input_tokens"], 0);
-    assert_eq!(saved["state"]["auto_usage"]["input_tokens"], 0);
-    assert_eq!(saved["state"]["auto_attempts"], 0);
     assert_eq!(
         (after.model, after.reasoning_effort),
         (before.model, before.reasoning_effort)
@@ -694,47 +657,6 @@ fn reset_saves_a_fresh_checkpoint_and_retains_the_original_recovery_target() {
         serde_json::from_slice(&std::fs::read(root.join("request-1.json")).unwrap()).unwrap();
     assert!(!request.to_string().contains("old-private-task"));
     original.close().unwrap();
-    next.close().unwrap();
-}
-
-#[test]
-fn reset_preserves_auto_routes_but_clears_router_accounting() {
-    let Some(root) = isolated(
-        "reset_preserves_auto_routes_but_clears_router_accounting",
-        vec![provider_text()],
-    ) else {
-        return;
-    };
-    let api = live(&root);
-    let revision = api.get_snapshot().unwrap().revision;
-    api.change_session("enable", revision, SessionChange::SetAuto { enabled: true })
-        .unwrap();
-    let reader = api.clone();
-    bounded(move || reader.wait_command("enable")).unwrap();
-    run(&api, "route-once");
-    let before = api.get_snapshot().unwrap();
-    assert_eq!(before.model, "gpt-6-luna");
-    assert_eq!(before.auto.attempts, 1);
-    assert_eq!(before.auto.usage.input_tokens, 7);
-    let next = reset(&api, "reset");
-    let after = next.get_snapshot().unwrap();
-    assert_eq!(
-        (after.model, after.reasoning_effort),
-        (before.model, before.reasoning_effort)
-    );
-    assert_eq!(after.auto.enabled, before.auto.enabled);
-    assert_eq!(after.auto.fallback, before.auto.fallback);
-    assert_eq!(after.auto.allowed_routes, before.auto.allowed_routes);
-    assert_eq!(after.auto.attempts, 0);
-    assert!(after.auto.usage.known);
-    assert_eq!(
-        (
-            after.auto.usage.input_tokens,
-            after.auto.usage.output_tokens
-        ),
-        (0, 0)
-    );
-    assert_eq!(api.get_snapshot().unwrap().auto, before.auto);
     next.close().unwrap();
 }
 

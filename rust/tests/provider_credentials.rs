@@ -112,7 +112,6 @@ fn refresh_redacts_secrets(unauthorized: bool) {
         .env("REAGENT_OPENAI_AUTH_ISSUER", format!("{endpoint}/issuer"))
         .env("REAGENT_OPENAI_BASE_URL", format!("{endpoint}/openai/v1"))
         .env("REAGENT_ANTHROPIC_BASE_URL", &endpoint)
-        .env("REAGENT_JEV_BASE_URL", &endpoint)
         .env("REAGENT_RESPONSE_HEADER_TIMEOUT", "1")
         .env("REAGENT_RESPONSE_IDLE_TIMEOUT", "1")
         .current_dir(directory.path())

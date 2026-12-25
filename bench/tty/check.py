@@ -4,8 +4,7 @@
 
 `make tty-check` builds the binary and runs every scenario. Most start
 `reagent chat --scripted`; startup scenarios use a local HTTP fixture and real
-checkpoints, and MCP consent uses local provider and MCP endpoints. Auto startup
-uses an offline proxy without making requests.
+checkpoints, and MCP consent uses local provider and MCP endpoints.
 Each runs in a pty of a fixed size, answers the terminal queries a
 real terminal would, and interprets the output with an
 independent emulator (vt.py). Screens marked `show` are printed so a reviewer
@@ -613,16 +612,6 @@ SCENARIOS = {
             ("wait", "Ordinary turn after split shell bytes.", 5),
             ("wait_status", "scripted / low", 5),
             ("expect", "region_after_output"), ("expect", "status_row_last"),
-        ],
-    },
-    "run-auto-sharing-disclosure": {
-        "run_prompt": "Acknowledge sharing before the first inference.",
-        "api_compact": "audit",
-        "size": (24, 110),
-        "steps": [
-            ("exit", 0, "API source reply.", 5),
-            ("expect", "all_lines", ["auto on:", "TypeSafe receives", "API source reply."]),
-            ("show", "The one-shot Auto header caller discloses sharing before its only inference"),
         ],
     },
     "run-api-completion": {
@@ -1237,14 +1226,26 @@ SCENARIOS = {
             ("expect", "status_row_last"),
         ],
     },
-    "auto-startup": {
-        "auto": True,
+    "retired-auto-and-manual-controls": {
+        "api_compact": "audit",
+        "size": (24, 110),
         "steps": [
-            ("idle", 1.0),
-            ("show", "Enabled Auto startup discloses TypeSafe sharing before requests"),
-            ("expect", "screen_has", "re:agent"),
-            ("expect", "all_lines", ["auto on:", "auto fallback:", "auto scope:", "TYPESAFE_API_KEY is not set"]),
-            ("expect", "status_row_last"),
+            ("wait_status", "gpt-6.1-sol / medium", 5),
+            ("type", "/au"),
+            ("wait_regex", "^❯ /au$", 5), ("expect", "no_suggestions"),
+            ("type", "to on"), ("key", "enter"),
+            ("wait", "/auto was removed; use /model and /effort to choose explicitly", 5),
+            ("wait_status", "gpt-6.1-sol / medium", 5),
+            ("type", "/model gpt-6.2-sol"), ("key", "enter"),
+            ("wait_status", "gpt-6.2-sol / high", 5),
+            ("type", "/effort low"), ("key", "enter"),
+            ("wait_status", "gpt-6.2-sol / low", 5),
+            ("paste", "/auto in old docs\nExplain what changed."), ("key", "enter"),
+            ("wait", "API source reply.", 5),
+            ("wait_check", "dispatched_prompts", ["/auto in old docs\nExplain what changed."]),
+            ("wait_status", "gpt-6.2-sol / low", 5),
+            ("expect", "region_after_output"), ("expect", "status_row_last"),
+            ("show", "Retired /auto stays local; manual model and effort still drive an ordinary turn"),
         ],
     },
     "fresh-prompt": {
@@ -2233,7 +2234,7 @@ class Session:
             elif web_search:
                 args += ["--web-search", "--model", "gpt-6.1-sol", "--reasoning-effort", "low", "--no-project-instructions"]
             elif script_path is None:
-                args += ["--auto", "--no-project-instructions"]
+                args += ["--model", "gpt-6.1-sol", "--reasoning-effort", "medium", "--no-project-instructions"]
             else:
                 args += ["--scripted", script_path, "--reasoning-effort", "low"]
             if run_prompt is not None:
@@ -2920,7 +2921,7 @@ def run(binary, name, scenario, workspace):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         extra_env.update(API_PROXY_PROVIDER="openai", API_PROXY_URL=f"http://127.0.0.1:{server.server_port}/v1/responses",
                          OPENAI_API_KEY="", ANTHROPIC_API_KEY="", ANTHROPIC_AUTH_TOKEN="", REAGENT_OPENAI_API_KEY_COMMAND="",
-                         REAGENT_ANTHROPIC_API_KEY_COMMAND="", REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND="", TYPESAFE_API_KEY="", REAGENT_MODEL="",
+                         REAGENT_ANTHROPIC_API_KEY_COMMAND="", REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND="", REAGENT_MODEL="",
                          REAGENT_OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                          REAGENT_ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                          REAGENT_CONTEXT_WINDOW_TOKENS="", REAGENT_CONTEXT_GC_AGE_STEPS="", REAGENT_CONTEXT_GC_CONSOLIDATE="")
@@ -3040,7 +3041,7 @@ def run(binary, name, scenario, workspace):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StreamHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        extra_env.update(API_PROXY_PROVIDER="", API_PROXY_URL="", TYPESAFE_API_KEY="", REAGENT_MODEL="",
+        extra_env.update(API_PROXY_PROVIDER="", API_PROXY_URL="", REAGENT_MODEL="",
                          OPENAI_API_KEY="offline-fixture", ANTHROPIC_API_KEY="offline-fixture", GEMINI_API_KEY="offline-fixture",
                          REAGENT_OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                          REAGENT_ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}",
@@ -3085,7 +3086,7 @@ def run(binary, name, scenario, workspace):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SearchHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        extra_env.update(API_PROXY_URL="", API_PROXY_PROVIDER="", OPENAI_API_KEY="offline-fixture", TYPESAFE_API_KEY="", REAGENT_MODEL="",
+        extra_env.update(API_PROXY_URL="", API_PROXY_PROVIDER="", OPENAI_API_KEY="offline-fixture", REAGENT_MODEL="",
                          REAGENT_OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}")
     fast_requests = []
     if scenario.get("fast"):
@@ -3114,7 +3115,7 @@ def run(binary, name, scenario, workspace):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FastHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        extra_env.update(API_PROXY_URL="", API_PROXY_PROVIDER="", OPENAI_API_KEY="offline-fixture", TYPESAFE_API_KEY="", REAGENT_MODEL="",
+        extra_env.update(API_PROXY_URL="", API_PROXY_PROVIDER="", OPENAI_API_KEY="offline-fixture", REAGENT_MODEL="",
                          ANTHROPIC_API_KEY="offline-fixture",
                          REAGENT_OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}",
                          REAGENT_ANTHROPIC_BASE_URL=f"http://127.0.0.1:{server.server_port}")
@@ -3148,7 +3149,7 @@ def run(binary, name, scenario, workspace):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CompactHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        extra_env.update(API_PROXY_URL="", API_PROXY_PROVIDER="", OPENAI_API_KEY="offline-fixture", TYPESAFE_API_KEY="", REAGENT_MODEL="",
+        extra_env.update(API_PROXY_URL="", API_PROXY_PROVIDER="", OPENAI_API_KEY="offline-fixture", REAGENT_MODEL="",
                          REAGENT_OPENAI_BASE_URL=f"http://127.0.0.1:{server.server_port}")
     if scenario.get("login"):
         class AuthHandler(http.server.BaseHTTPRequestHandler):
@@ -3403,9 +3404,6 @@ def run(binary, name, scenario, workspace):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RetryHandler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         extra_env.update(API_PROXY_PROVIDER="openai", API_PROXY_URL="http://127.0.0.1:%d/v1/responses" % server.server_port)
-    if scenario.get("auto"): 
-        extra_env.update(API_PROXY_PROVIDER="openai", API_PROXY_URL="http://127.0.0.1:1/v1/responses",
-                         TYPESAFE_API_KEY="", REAGENT_MODEL="")
     if scenario.get("missing_editor"):
         extra_env["VISUAL"] = os.path.join(workspace, "missing-editor")
     editor_path = None

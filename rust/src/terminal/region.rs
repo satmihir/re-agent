@@ -18,7 +18,6 @@ pub(super) struct Status {
     plan: bool,
     fast: bool,
     blocked: bool,
-    auto: bool,
     agents: usize,
     context: Option<f64>,
     request: Option<String>,
@@ -32,7 +31,6 @@ impl Status {
         self.plan = state["plan"].as_bool().unwrap_or(false);
         self.fast = config["fast"].as_bool().unwrap_or(false);
         self.blocked = !state["blocked"].as_str().unwrap_or("").is_empty();
-        self.auto = state["auto_enabled"].as_bool().unwrap_or(false);
         let window = crate::catalog::effective_context_window(config);
         if config["context_window_tokens"].as_i64().unwrap_or(0) > 0 {
             let window = crate::render::window_label(window);
@@ -96,9 +94,6 @@ impl Status {
         }
         if self.agents > 0 {
             parts.push(crate::render::plural(self.agents as i64, "agent", "agents"));
-        }
-        if self.auto {
-            parts.push("auto".into());
         }
         if let Some(context) = self.context {
             parts.push(format!("{context:.0}% of context"));
@@ -1376,7 +1371,6 @@ mod tests {
         let mut region = Region::new();
         region.color = false;
         region.status.model = "model".into();
-        region.status.auto = true;
         region
             .set_progress(Some("waiting on t1 worker (step 1)"))
             .unwrap();
@@ -1403,15 +1397,15 @@ mod tests {
             assert_eq!(progress.ticked, ticked);
             assert_eq!(progress.frame, 4);
             assert_eq!(progress.label, "waiting on t1 worker (step 2)");
-            assert_eq!(region.status.row(80, false), "  model · 2 agents · auto");
-            assert_eq!(region.status.row(20, false), "  model · 2 agents");
+            assert_eq!(region.status.row(80, false), "  model · 2 agents");
+            assert_eq!(region.status.row(17, false), "  model");
             assert_eq!(region.buffer.iter().collect::<String>(), "draft text");
             assert_eq!(region.caret, 3);
         }
         crate::render::agents_refreshed(Some(&handle), 1, None, &[], &[]);
         {
             let mut region = handle.lock().unwrap();
-            assert_eq!(region.status.row(80, false), "  model · 1 agent · auto");
+            assert_eq!(region.status.row(80, false), "  model · 1 agent");
             assert_eq!(
                 region.progress.as_ref().unwrap().label,
                 "waiting on t1 worker (step 2)"
@@ -1478,11 +1472,11 @@ mod tests {
         let mut status = Status::default();
         status.update(
             &serde_json::json!({"model":"model\nname", "reasoning_effort":"high\t", "context_window_tokens":100}),
-            &serde_json::json!({"plan":true,"auto_enabled":true,"last_request":{"known":true,"input_tokens":25}}),
+            &serde_json::json!({"plan":true,"last_request":{"known":true,"input_tokens":25}}),
         );
         assert_eq!(
             status.row(80, false),
-            "  plan mode · model↵name / high⇥ · window 100 override · auto · 25% of context"
+            "  plan mode · model↵name / high⇥ · window 100 override · 25% of context"
         );
         assert_eq!(status.row(12, false), "  plan mode");
         assert_eq!(status.row(5, false), "  pl…");

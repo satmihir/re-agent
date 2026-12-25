@@ -280,6 +280,7 @@ def load_frames(path, recorded=False):
     completed_requests, max_steps, compactions, compact_off = 0, 0, 0, False
     for event in trace_events(path):
         kind, data = event["type"], event["data"]
+        # Historical traces can still contain switches from retired Auto routing.
         if kind == "auto.route" and data.get("action") == "switch":
             raise ValueError("context GC evaluator does not support traces with automatic model switches")
         if kind == "run.started":

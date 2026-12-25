@@ -147,7 +147,6 @@ const SORTED_PAYLOAD_EVENTS: &[&str] = &[
     "compaction.shorten",
     "compaction.finished",
     "context.gc",
-    "auto.route",
     "model.switch.requested",
     "model.switch.failed",
     "model.switch.finished",

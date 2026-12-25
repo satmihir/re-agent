@@ -439,7 +439,6 @@ pub fn resume_session_with_host_mcp(
     owner.session.state = saved["state"].clone();
     let notice = crate::checkpoint::recover(&mut owner.session)
         .map_err(|e| error("persistence_failure", e))?;
-    crate::auto::initialize(&mut owner.session).map_err(|e| error("unavailable", e))?;
     start(owner, (!notice.is_empty()).then_some(notice))
 }
 
@@ -484,7 +483,6 @@ pub(crate) fn open_resolved(
         owner.session.state["gc"] = owner.session.state["gc_state"].clone();
         let recovered =
             crate::checkpoint::recover(&mut owner.session).map_err(|e| error("unavailable", e))?;
-        crate::auto::initialize(&mut owner.session).map_err(|e| error("unavailable", e))?;
         let notice = [workspace_notice.unwrap_or_default(), recovered]
             .into_iter()
             .filter(|s| !s.is_empty())
@@ -543,7 +541,6 @@ fn new_shared(session: &Session, notice: Option<String>) -> Arc<Shared> {
         image_generation: session.config["image_generation"] == true,
         exec: session.config["no_exec"] != true,
         plan: false,
-        auto: auto_info(session),
         workspace: Default::default(),
         approved_workspaces: Vec::new(),
         ordinary_user_turns: 0,
@@ -1370,42 +1367,6 @@ pub(crate) fn btw_cancelled(session: &Session) -> Option<bool> {
         .map(|o| o.cancellation.load(Ordering::Acquire))
 }
 
-fn auto_info(session: &Session) -> AutoInfo {
-    let route = |model: &Value, effort: &Value| AutoRoute {
-        model: model.as_str().unwrap_or("").into(),
-        effort: match effort.as_str().unwrap_or("") {
-            "" => ReasoningEffort::ProviderDefault,
-            name => ReasoningEffort::Named(name.into()),
-        },
-    };
-    AutoInfo {
-        enabled: session.state["auto_enabled"].as_bool().unwrap_or(false),
-        fallback: session.state["auto_fallback_model"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(|_| {
-                route(
-                    &session.state["auto_fallback_model"],
-                    &session.state["auto_fallback_effort"],
-                )
-            }),
-        allowed_routes: session.state["auto_routes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|r| route(&r["model"], &r["reasoning_effort"]))
-            .collect(),
-        usage: Usage::from_value(
-            session
-                .state
-                .get("auto_usage")
-                .unwrap_or(&crate::types::usage_zero(true)),
-        ),
-        attempts: session.state["auto_attempts"].as_u64().unwrap_or(0),
-        data_sharing_notice: crate::auto::DATA_SHARING_NOTICE.into(),
-    }
-}
-
 fn update_metadata(session: &Session, snapshot: &mut SessionSnapshot) {
     let text = |value: &Value| value.as_str().unwrap_or("").to_owned();
     snapshot.model = text(&session.config["model"]);
@@ -1415,7 +1376,6 @@ fn update_metadata(session: &Session, snapshot: &mut SessionSnapshot) {
         session.config["fast"] == true && crate::catalog::supports_fast(&session.config);
     snapshot.auth_mode = text(&session.config["auth_mode"]);
     snapshot.plan = session.state["plan"].as_bool().unwrap_or(false);
-    snapshot.auto = auto_info(session);
     snapshot.workspace = text(&session.config["workspace"]).into();
     snapshot.approved_workspaces = session
         .tools
@@ -1560,7 +1520,6 @@ fn change_settings(session: &mut Session, change: SessionChange) -> Result<(), S
                 }
             };
             session.config["reasoning_effort"] = json!(name);
-            crate::auto::pin(session);
         }
         SessionChange::SetFast { enabled } => {
             if enabled && !crate::catalog::supports_fast(&session.config) {
@@ -1571,7 +1530,6 @@ fn change_settings(session: &mut Session, change: SessionChange) -> Result<(), S
             }
             session.config["fast"] = json!(enabled);
         }
-        SessionChange::SetAuto { enabled } => crate::auto::set_enabled(session, enabled)?,
     }
     Ok(())
 }
@@ -1645,11 +1603,6 @@ fn switch_model(
         if info.is_null() {
             return Err(format!("{model:?} is not an exact catalog model ID"));
         }
-        if info["provider"] == "gemini" && session.state["auto_enabled"] == true {
-            return Err(
-                "Auto is unavailable for Gemini; disable Auto before selecting Gemini".into(),
-            );
-        }
         crate::chat::model_switch::destination(&session.config, &info)
     })();
     let config = match destination {
@@ -1701,7 +1654,6 @@ fn switch_model(
             (config, state)
         };
         state["last_trace"] = json!(trace.path());
-        state["auto_enabled"] = json!(false);
         state["auto_compact_off"] = json!(false);
         let provider = crate::provider::Provider::new(&config)?;
         Ok::<_, String>((config, state, provider))

@@ -263,8 +263,9 @@ pub enum HistoryMode {
 }
 
 /// SessionChange selects one trusted-local idle setting change or context replacement.
+// Use the same wire variants for normal decoding after checking for the removed command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(remote = "Self", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionChange {
     /// Compact requests a text-only summary without starting a conversation Run.
     Compact {
@@ -278,7 +279,7 @@ pub enum SessionChange {
     },
     /// Reset replaces this opening with fresh context and accounting while preserving its live bindings.
     Reset,
-    /// SwitchModel selects an exact catalog ID at its default effort and pins Auto.
+    /// SwitchModel selects an exact catalog ID at its default effort.
     SwitchModel {
         /// model is the exact catalog ID, without picker positions or aliases.
         model: String,
@@ -290,7 +291,7 @@ pub enum SessionChange {
         /// enabled selects the effective planning restriction.
         enabled: bool,
     },
-    /// SetEffort selects reasoning effort and pins the current Auto route.
+    /// SetEffort selects reasoning effort on the current model.
     SetEffort {
         /// effort is an exact catalog label or the provider default.
         effort: ReasoningEffort,
@@ -300,11 +301,32 @@ pub enum SessionChange {
         /// enabled selects fast inference when the current model supports it.
         enabled: bool,
     },
-    /// SetAuto enables routing from the current pair or pins it without routing.
-    SetAuto {
-        /// enabled selects whether future model work may use Auto routing.
-        enabled: bool,
-    },
+}
+
+impl Serialize for SessionChange {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SessionChange {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        let retired = ["set_auto", "auto", "auto_enabled"];
+        let has_retired_field =
+            |value: &Value| retired.iter().any(|name| value.get(name).is_some());
+        if value.as_str().is_some_and(|name| retired.contains(&name))
+            || has_retired_field(&value)
+            || value
+                .as_object()
+                .is_some_and(|fields| fields.values().any(has_retired_field))
+        {
+            return Err(serde::de::Error::custom(
+                "Auto routing was removed; use switch_model and set_effort to select a model and reasoning effort directly",
+            ));
+        }
+        Self::deserialize(value).map_err(serde::de::Error::custom)
+    }
 }
 
 /// SessionLifecycle describes the owner's current availability.
@@ -423,8 +445,6 @@ pub struct RunResult {
     pub tool_calls: u64,
     /// usage counts root model consumption for this Run.
     pub usage: Usage,
-    /// router_usage records separate routing consumption when enabled.
-    pub router_usage: Option<Usage>,
     /// tree_cost includes root and delegated usage when enabled.
     pub tree_cost: Option<Usage>,
     /// effects contains bounded observed operations, including uncertainty.
@@ -466,7 +486,6 @@ impl RunResult {
             steps: value["steps"].as_u64().unwrap_or(0),
             tool_calls: value["tool_calls"].as_u64().unwrap_or(0),
             usage: Usage::from_value(&value["usage"]),
-            router_usage: value.get("router_usage").map(Usage::from_value),
             tree_cost: value.get("tree_cost").map(Usage::from_value),
             effects: value["effects"]
                 .as_array()
@@ -644,32 +663,6 @@ pub struct CommandInfo {
     pub reason: Option<String>,
 }
 
-/// AutoRoute identifies one published model and reasoning-effort pair.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AutoRoute {
-    /// model is the catalog model label.
-    pub model: String,
-    /// effort is the exact effort label or provider default.
-    pub effort: ReasoningEffort,
-}
-
-/// AutoInfo retains published routing settings and separate router accounting.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AutoInfo {
-    /// enabled permits routing during subsequent model work.
-    pub enabled: bool,
-    /// fallback is absent until a compatible fallback has been initialized.
-    pub fallback: Option<AutoRoute>,
-    /// allowed_routes retains or reconstructs dormant catalog routes while pinned; enable rechecks availability.
-    pub allowed_routes: Vec<AutoRoute>,
-    /// usage is accumulated router consumption, known zero before initialization.
-    pub usage: Usage,
-    /// attempts counts routing attempts independently of model requests.
-    pub attempts: u64,
-    /// data_sharing_notice describes the third-party routing disclosure.
-    pub data_sharing_notice: String,
-}
-
 /// SessionSnapshot contains explicit metadata and the complete admitted live inventory.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionSnapshot {
@@ -730,8 +723,6 @@ pub struct SessionSnapshot {
     pub exec: bool,
     /// plan is the last published effective planning restriction.
     pub plan: bool,
-    /// auto retains published routing settings without probing credentials or providers.
-    pub auto: AutoInfo,
     /// workspace is the last published active canonical directory.
     pub workspace: PathBuf,
     /// approved_workspaces lists the other roots this opening may use, sorted; grants end with the opening.

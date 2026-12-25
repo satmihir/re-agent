@@ -401,12 +401,6 @@ const FIELDS: &[&str] = &[
     "agent_roster",
     "agent_subtree",
     "report_friction",
-    "auto",
-    "auto_enabled",
-    "auto_fallback_model",
-    "auto_fallback_effort",
-    "auto_usage",
-    "auto_attempts",
     "auto_compact_off",
     "history",
     "pending_submission",
@@ -456,11 +450,11 @@ fn state(session: &crate::runtime::Session, phase: &str, in_flight: &str) -> Val
                 .cloned()
                 .unwrap_or_else(|| json!({"last_pass":0})),
             "seen" => json!({}),
-            "auto_usage" | "last_request" => usage(&Value::Null),
+            "last_request" => usage(&Value::Null),
             "usage" => usage(&json!({"known":true})),
             "tokens_per_byte" => json!(0),
             "compacted_plan" | "blocked" | "last_trace" => json!(""),
-            "max_steps" | "max_tool_calls" | "model_retry_window" | "auto_attempts" => json!(0),
+            "max_steps" | "max_tool_calls" | "model_retry_window" => json!(0),
             "fast"
             | "read_only"
             | "plan"
@@ -470,8 +464,6 @@ fn state(session: &crate::runtime::Session, phase: &str, in_flight: &str) -> Val
             | "agents"
             | "agent_questions"
             | "report_friction"
-            | "auto"
-            | "auto_enabled"
             | "auto_compact_off" => json!(false),
             _ => Value::Null,
         };
@@ -542,8 +534,6 @@ fn state(session: &crate::runtime::Session, phase: &str, in_flight: &str) -> Val
             "agent_questions",
             "agent_roster",
             "agent_subtree",
-            "auto_fallback_model",
-            "auto_fallback_effort",
             "pending_submission",
             "first_message",
             "last_status",
@@ -582,7 +572,7 @@ fn state(session: &crate::runtime::Session, phase: &str, in_flight: &str) -> Val
     if let Some(seen) = s.get("seen_calls") {
         cp["seen"] = sort_map(seen);
     }
-    for key in ["auto_usage", "usage", "last_request"] {
+    for key in ["usage", "last_request"] {
         cp[key] = usage(&cp[key]);
     }
     let gc = &mut cp["gc_state"];
@@ -1081,6 +1071,17 @@ fn restored(id: &str, cp: Value) -> Value {
     config.insert("workspace".into(), cp["launch"].clone());
     config.insert("checkpoint_enabled".into(), json!(true));
     let mut s = cp.clone();
+    // The saved model and effort are the last active pair, not the old router fallback.
+    for key in [
+        "auto",
+        "auto_enabled",
+        "auto_fallback_model",
+        "auto_fallback_effort",
+        "auto_usage",
+        "auto_attempts",
+    ] {
+        s.as_object_mut().unwrap().remove(key);
+    }
     let preview = listing::first_message(&cp, cp["history"].as_array().map_or(&[], Vec::as_slice));
     if !preview.is_empty() {
         s["first_message"] = json!(preview);

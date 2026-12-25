@@ -1,6 +1,6 @@
 use reagent::session_api::{
-    open_session, CommandState, PlanMode, RunRef, RunState, SessionApi, SessionLifecycle,
-    SessionOptions,
+    open_session, CommandState, PlanMode, RunRef, RunState, SessionApi, SessionChange,
+    SessionLifecycle, SessionOptions,
 };
 use serde_json::{json, Value};
 use std::{
@@ -72,6 +72,66 @@ fn completed(api: &SessionApi, run: &RunRef, text: &str) {
     let result = bounded(move || api.wait_run(&run)).unwrap().result.unwrap();
     assert_eq!(result.status, "completed", "{result:?}");
     assert_eq!(result.reply, text.as_bytes());
+}
+
+#[test]
+fn legacy_json_routing_commands_and_flags_are_rejected_without_changing_the_session() {
+    let (_root, api) = open(json!([reply("still usable")]));
+    let before = api.get_snapshot().unwrap();
+    let published = serde_json::to_value(&before).unwrap();
+    assert!(published.get("auto").is_none());
+    for wire in [
+        r#"{"set_auto":{"enabled":true}}"#,
+        r#"{"set_auto":{"enabled":false}}"#,
+        r#""set_auto""#,
+        r#"{"auto":true}"#,
+        r#"{"auto_enabled":true}"#,
+        r#"{"auto":true,"set_plan":{"enabled":true}}"#,
+        r#"{"set_plan":{"enabled":true,"auto":true}}"#,
+        r#"{"switch_model":{"model":"gpt-6.1-sol","history":"carry","auto_enabled":true}}"#,
+    ] {
+        let message = serde_json::from_str::<SessionChange>(wire)
+            .unwrap_err()
+            .to_string();
+        assert!(SessionChange::deserialize(serde_json::from_str::<Value>(wire).unwrap()).is_err());
+        assert!(
+            message.contains("Auto routing was removed"),
+            "{wire}: {message}"
+        );
+        assert!(
+            message.contains("switch_model") && message.contains("set_effort"),
+            "{message}"
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(api.get_snapshot().unwrap()).unwrap(),
+        published
+    );
+
+    let plan = json!({"set_plan": {"enabled": true}});
+    let change: SessionChange = serde_json::from_value(plan.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&change).unwrap(), plan);
+    api.change_session("plan", before.revision, change).unwrap();
+    assert_eq!(
+        api.wait_command("plan").unwrap().state,
+        CommandState::Applied
+    );
+    assert!(api.get_snapshot().unwrap().plan);
+    let run = api
+        .send_message("next", b"ordinary message", PlanMode::Keep)
+        .unwrap()
+        .run
+        .unwrap();
+    let result = api.wait_run(&run).unwrap().result.unwrap();
+    assert_eq!(
+        (result.status.as_str(), result.reply.as_slice()),
+        ("completed", b"still usable".as_slice())
+    );
+    assert!(serde_json::to_value(result)
+        .unwrap()
+        .get("router_usage")
+        .is_none());
+    api.close().unwrap();
 }
 
 #[test]

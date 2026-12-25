@@ -43,11 +43,6 @@ pub(crate) const COMMANDS: &[(&str, &str, &str)] = &[
         "toggle faster service at higher token rates; same model and effort",
     ),
     (
-        "/auto",
-        "[on|off]",
-        "optional TypeSafe routing; off pins the current route",
-    ),
-    (
         "/status",
         "",
         "model, mode, workspace, turns, and tokens so far",
@@ -126,7 +121,7 @@ fn presentation(snapshot: &SessionSnapshot, recap: bool) -> (Value, Value) {
         "auth_mode":snapshot.auth_mode,"proxied":snapshot.auth_mode == "proxy","workspace":snapshot.workspace,
         "read_only":snapshot.read_only,"plan":snapshot.plan,"fast":snapshot.fast,"session_id":snapshot.session.session_id,"checkpoint_enabled":snapshot.checkpoint_enabled,
         "context_window_tokens":snapshot.context_window_override,"max_steps":snapshot.max_steps,"max_tool_calls":snapshot.max_tool_calls,"recap":recap}),
-        json!({"plan":snapshot.plan,"blocked":snapshot.blocked,"auto_enabled":snapshot.auto.enabled,
+        json!({"plan":snapshot.plan,"blocked":snapshot.blocked,
         "last_request":snapshot.last_request,"usage":snapshot.usage}),
     )
 }
@@ -665,25 +660,6 @@ impl Chat {
         Ok(())
     }
 
-    fn auto_disclosure(&mut self) -> Result<(), ApiError> {
-        let auto = self.refresh()?.auto;
-        self.say(&auto.data_sharing_notice);
-        if let Some(fallback) = &auto.fallback {
-            self.say(&format!("auto fallback: {} / {}; {} allowed route(s); /auto off or manual model/effort selection pins the current route", fallback.model, effort_name(&fallback.effort), auto.allowed_routes.len()));
-        }
-        self.say("auto scope: joint model/effort at user-turn start; current-model effort only within a run; router failure keeps the current pair mid-run");
-        if std::env::var("TYPESAFE_API_KEY")
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
-        {
-            self.say(
-                "TYPESAFE_API_KEY is not set; Auto uses compatible fallback without routing calls",
-            );
-        }
-        Ok(())
-    }
-
     fn status(&mut self) -> Result<(), ApiError> {
         let snapshot = self.refresh()?;
         let (config, _) = presentation(&snapshot, self.recap);
@@ -746,28 +722,6 @@ impl Chat {
             limit(snapshot.max_steps),
             limit(snapshot.max_tool_calls)
         ));
-        if snapshot.auto.fallback.is_some() {
-            self.say(&format!(
-                "auto       {} · fallback {} / {} · {} router attempts",
-                snapshot.auto.enabled,
-                snapshot
-                    .auto
-                    .fallback
-                    .as_ref()
-                    .map_or("", |route| route.model.as_str()),
-                snapshot
-                    .auto
-                    .fallback
-                    .as_ref()
-                    .map_or("provider default", |route| effort_name(&route.effort)),
-                snapshot.auto.attempts
-            ));
-            if snapshot.auto.attempts > 0 {
-                self.say(&render::router_usage_line(
-                    &serde_json::to_value(&snapshot.auto.usage).unwrap(),
-                ));
-            }
-        }
         let last = context_measure::last_request(
             &serde_json::to_value(&snapshot.last_request).unwrap(),
             snapshot.context_window_tokens.unwrap_or(0) as i64,
@@ -798,6 +752,13 @@ impl Chat {
             .position(u8::is_ascii_whitespace)
             .unwrap_or(raw.len());
         let name = std::str::from_utf8(&raw[..end]).unwrap_or("");
+        if name == "/auto" {
+            if raw.contains(&b'\n') {
+                return Ok(Some(raw.to_vec()));
+            }
+            self.say("/auto was removed; use /model and /effort to choose explicitly");
+            return Ok(None);
+        }
         let no_arguments = name == "/exit"
             || COMMANDS
                 .iter()
@@ -864,35 +825,6 @@ impl Chat {
                     } else {
                         "fast mode off"
                     });
-                }
-            }
-            "/auto" => {
-                if self.refresh()?.provider == "scripted" {
-                    self.say("Auto is unavailable in a scripted chat");
-                    return Ok(None);
-                }
-                if arg.is_empty() {
-                    let snapshot = self.refresh()?;
-                    self.say(if snapshot.auto.enabled {
-                        "auto on; /auto off pins the current route"
-                    } else {
-                        "auto off; /auto on enables TypeSafe routing"
-                    });
-                } else if matches!(arg, "on" | "off") {
-                    if self
-                        .change(SessionChange::SetAuto {
-                            enabled: arg == "on",
-                        })?
-                        .is_some()
-                    {
-                        if arg == "on" {
-                            self.auto_disclosure()?;
-                        } else {
-                            self.say("auto off; current model and effort pinned");
-                        }
-                    }
-                } else {
-                    self.say("usage: /auto [on|off]");
                 }
             }
             "/status" => self.status()?,
@@ -1108,12 +1040,6 @@ pub(crate) fn run_with_mcp(mut cfg: Value, mcp: Option<crate::mcp::Discovery>) -
     }
     let (config, _) = presentation(&snapshot, recap);
     render::header(&config, true);
-    if snapshot.auto.enabled {
-        if let Err(error) = chat.auto_disclosure() {
-            chat.failure(&error);
-            return 2;
-        }
-    }
     if let Some(notice) = &snapshot.mcp_notice {
         chat.say(notice);
     }
@@ -1296,13 +1222,6 @@ mod tests {
         assert_eq!(suggestion("/staus"), "/status");
         assert_eq!(suggestion("/re"), "");
         assert!(help().contains("!COMMAND"));
-    }
-}
-
-fn effort_name(effort: &session_api::ReasoningEffort) -> &str {
-    match effort {
-        session_api::ReasoningEffort::Named(name) => name,
-        session_api::ReasoningEffort::ProviderDefault => "provider default",
     }
 }
 

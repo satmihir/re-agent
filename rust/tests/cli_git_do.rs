@@ -173,11 +173,4 @@ fn git_do_rejects_removed_mode_and_help_lists_only_supported_modes() {
         assert!(help.contains("recipe (model names it) or off (default recipe)"));
         assert!(!help.contains("jev"));
     }
-    let output = reagent(tempfile::tempdir().unwrap().path())
-        .arg("help")
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("router key for --auto\n"));
 }

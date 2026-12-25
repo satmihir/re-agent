@@ -4,7 +4,10 @@ use std::io::{self, Read, Write};
 
 mod startup;
 
-const TOP: &str = "re:agent: a small, readable agent harness\n\nusage:\n  reagent [chat flags]             start chat on a terminal\n  reagent --continue               resume this workspace's latest session\n  reagent --resume [ID]            choose a saved session, or resume by ID\n  reagent run  [flags] \"prompt\"    one task, then exit\n  reagent chat [flags]             a conversation, one turn per line\n  reagent serve [flags]            serve a Session's API on a Unix socket\n  reagent help [run|chat|serve|mcp|friction-export]  this text, or a command's flags\n  reagent mcp list                list locally configured MCP servers (no connection)\n  reagent mcp inspect NAME        connect and list a server's tools without invoking them\n  reagent friction-export [flags] export local friction reports to S3\n  reagent version                  the build's version\n  reagent login                    sign in with ChatGPT\n  reagent logout                   disconnect ChatGPT\n  reagent auth status              account, plan usage, expiry and models\n\nexamples:\n  reagent chat --workspace ./repo\n  reagent run --workspace ./repo \"Set the default timeout to 30s.\"\n  reagent run --workspace . --show-context \"Where is the budget?\" | jq .\n\nenvironment:\n  OPENAI_API_KEY, ANTHROPIC_API_KEY   credentials, read only for a live run\n  ANTHROPIC_AUTH_TOKEN                Anthropic credential sent as a bearer token,\n                                      for gateways; set it or ANTHROPIC_API_KEY, not both\n  GEMINI_API_KEY                     Gemini Interactions API credential\n  REAGENT_<VARIABLE>_COMMAND          shell command printing that credential instead, for\n                                      short-lived tokens; rerun once after a 401 (for example\n                                      REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND); not with the variable\n  REAGENT_KEY_COMMAND_TIMEOUT         credential command timeout in whole seconds, 1–3600 (default 30)\n  API_PROXY_URL, API_PROXY_PROVIDER   send that provider's requests to this full URL\n                                      instead, with no key; openai or anthropic\n  TYPESAFE_API_KEY                    router key for --auto\n  REAGENT_MODEL                       default model\n  REAGENT_OPENAI_AUTH                 auto, key or chatgpt (--openai-auth overrides)\n  REAGENT_OPENAI_BASE_URL             inference API base URL (default https://api.openai.com/v1)\n  REAGENT_OPENAI_AUTH_ISSUER          OAuth issuer (default https://auth.openai.com)\n  REAGENT_ANTHROPIC_BASE_URL          Messages API base URL (default https://api.anthropic.com/v1)\n  REAGENT_OPENAI_MODEL_PREFIX,        put before catalog model ids sent to that base URL,\n  REAGENT_ANTHROPIC_MODEL_PREFIX      for gateways that rename models (e.g. openai/)\n  REAGENT_GEMINI_BASE_URL            Interactions API base URL (default https://generativelanguage.googleapis.com/v1beta)\n  REAGENT_JEV_BASE_URL                Jev API base URL (default https://api.typesafe.ai/v1)\n  REAGENT_RESPONSE_HEADER_TIMEOUT     header timeout in whole seconds, 1–3600 (default 600)\n  REAGENT_RESPONSE_IDLE_TIMEOUT       body-idle timeout in whole seconds, 1–3600 (default 300)\n  REAGENT_WORKSPACE_GIT_TIMEOUT       workspace-snapshot Git probe timeout in whole seconds, 1–3600 (default 2)\n  REAGENT_CONTEXT_WINDOW_TOKENS       positive testing window cap; saved across resume\n  REAGENT_CONTEXT_GC_AGE_STEPS        GC experiment: 0 disables, integer > 3 enables\n  REAGENT_CONTEXT_GC_CONSOLIDATE      GC experiment: true, false, 1 or 0; default false\n                                      experiments are exclusive and require --context-gc\n                                      empty is unset; validated on resume, saved settings win\n  NO_COLOR                            turn off styling\n";
+const TOP: &str = "re:agent: a small, readable agent harness\n\nusage:\n  reagent [chat flags]             start chat on a terminal\n  reagent --continue               resume this workspace's latest session\n  reagent --resume [ID]            choose a saved session, or resume by ID\n  reagent run  [flags] \"prompt\"    one task, then exit\n  reagent chat [flags]             a conversation, one turn per line\n  reagent serve [flags]            serve a Session's API on a Unix socket\n  reagent help [run|chat|serve|mcp|friction-export]  this text, or a command's flags\n  reagent mcp list                list locally configured MCP servers (no connection)\n  reagent mcp inspect NAME        connect and list a server's tools without invoking them\n  reagent friction-export [flags] export local friction reports to S3\n  reagent version                  the build's version\n  reagent login                    sign in with ChatGPT\n  reagent logout                   disconnect ChatGPT\n  reagent auth status              account, plan usage, expiry and models\n\nexamples:\n  reagent chat --workspace ./repo\n  reagent run --workspace ./repo \"Set the default timeout to 30s.\"\n  reagent run --workspace . --show-context \"Where is the budget?\" | jq .\n\nenvironment:\n  OPENAI_API_KEY, ANTHROPIC_API_KEY   credentials, read only for a live run\n  ANTHROPIC_AUTH_TOKEN                Anthropic credential sent as a bearer token,\n                                      for gateways; set it or ANTHROPIC_API_KEY, not both\n  GEMINI_API_KEY                     Gemini Interactions API credential\n  REAGENT_<VARIABLE>_COMMAND          shell command printing that credential instead, for\n                                      short-lived tokens; rerun once after a 401 (for example\n                                      REAGENT_ANTHROPIC_AUTH_TOKEN_COMMAND); not with the variable\n  REAGENT_KEY_COMMAND_TIMEOUT         credential command timeout in whole seconds, 1–3600 (default 30)\n  API_PROXY_URL, API_PROXY_PROVIDER   send that provider's requests to this full URL\n                                      instead, with no key; openai or anthropic\n  REAGENT_MODEL                       default model\n  REAGENT_OPENAI_AUTH                 auto, key or chatgpt (--openai-auth overrides)\n  REAGENT_OPENAI_BASE_URL             inference API base URL (default https://api.openai.com/v1)\n  REAGENT_OPENAI_AUTH_ISSUER          OAuth issuer (default https://auth.openai.com)\n  REAGENT_ANTHROPIC_BASE_URL          Messages API base URL (default https://api.anthropic.com/v1)\n  REAGENT_OPENAI_MODEL_PREFIX,        put before catalog model ids sent to that base URL,\n  REAGENT_ANTHROPIC_MODEL_PREFIX      for gateways that rename models (e.g. openai/)\n  REAGENT_GEMINI_BASE_URL            Interactions API base URL (default https://generativelanguage.googleapis.com/v1beta)\n  REAGENT_RESPONSE_HEADER_TIMEOUT     header timeout in whole seconds, 1–3600 (default 600)\n  REAGENT_RESPONSE_IDLE_TIMEOUT       body-idle timeout in whole seconds, 1–3600 (default 300)\n  REAGENT_WORKSPACE_GIT_TIMEOUT       workspace-snapshot Git probe timeout in whole seconds, 1–3600 (default 2)\n  REAGENT_CONTEXT_WINDOW_TOKENS       positive testing window cap; saved across resume\n  REAGENT_CONTEXT_GC_AGE_STEPS        GC experiment: 0 disables, integer > 3 enables\n  REAGENT_CONTEXT_GC_CONSOLIDATE      GC experiment: true, false, 1 or 0; default false\n                                      experiments are exclusive and require --context-gc\n                                      empty is unset; validated on resume, saved settings win\n  NO_COLOR                            turn off styling\n";
+
+const AUTO_REMOVED: &str =
+    "--auto was removed; use --model and --reasoning-effort to choose explicitly";
 
 const MCP_HELP: &str = "usage:\n  reagent mcp list           list local configuration without connecting\n  reagent mcp inspect NAME   connect and list tools without invoking them\n";
 
@@ -22,7 +25,6 @@ fn flags() -> Vec<(&'static str, &'static str, &'static str, Value)> {
         ("read-only", "", "withhold write and exec tools; only allow reading", json!(false)),
         ("plan", "", "start in plan mode; model edits and commands are refused", json!(false)),
         ("web-search", "", "let the model search the web with the provider's hosted search; off by default", json!(false)),
-        ("auto", "", "opt in to TypeSafe routing (not Gemini); default fallback gpt-6.1-sol/medium", json!(false)),
         ("in-run-compact", "", "bounded compaction within a long run; default on, disable with --in-run-compact=false", json!(true)),
         ("context-gc", "", "lossless context GC with recall; default on except Gemini collection, disable with --context-gc=false", json!(true)),
         ("model-retry-window", "DURATION", "keep retrying transient model failures within this window (e.g. 12h); 0 disables", json!(0)),
@@ -54,13 +56,7 @@ fn help(command: &str) -> String {
     let mut groups = vec![
         (
             "Model",
-            vec![
-                "provider",
-                "model",
-                "reasoning-effort",
-                "openai-auth",
-                "auto",
-            ],
+            vec!["provider", "model", "reasoning-effort", "openai-auth"],
         ),
         (
             "Authority",
@@ -231,6 +227,9 @@ fn parse(args: &[String]) -> Result<(Value, BTreeSet<String>, Vec<String>, bool)
         if name == "h" || name == "help" {
             return Err("help".into());
         }
+        if name == "auto" {
+            return Err(AUTO_REMOVED.into());
+        }
         if name.is_empty() || name.starts_with('-') {
             return Err(format!(
                 "invalid flag name {}",
@@ -267,7 +266,8 @@ fn parse(args: &[String]) -> Result<(Value, BTreeSet<String>, Vec<String>, bool)
                     && (definitions
                         .iter()
                         .any(|f| f.0 == flag_name.split('=').next().unwrap())
-                        || matches!(flag_name, "h" | "help")))
+                        || matches!(flag_name, "h" | "help")
+                        || flag_name.split('=').next() == Some("auto")))
             {
                 return Err(format!("--{name} requires {expected}; use --{name}=VALUE for a value beginning with a flag"));
             }
@@ -429,6 +429,9 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
         "friction-export" => return crate::friction_export::command(&args[1..]),
         "run" | "chat" | "serve" => {}
         "login" | "logout" | "auth" => return crate::auth::command(&args),
+        _ if matches!(command.split('=').next(), Some("--auto" | "-auto")) => {
+            return usage("chat", AUTO_REMOVED);
+        }
         _ => {
             eprintln!("error: unknown command {command}");
             eprint!("{TOP}");
@@ -503,8 +506,6 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
         Some("--max-steps and --max-tool-calls must be nonnegative (0 means unlimited)")
     } else if scripted && (!text(&cfg, "model").is_empty() || !text(&cfg, "provider").is_empty()) {
         Some("--scripted replays recorded responses, so it takes no --model or --provider")
-    } else if yes(&cfg, "auto") && (scripted || preview) {
-        Some("--auto cannot be combined with --scripted or --show-context")
     } else if scripted && yes(&cfg, "agents") {
         Some("--agents cannot be combined with --scripted")
     } else if scripted && preview {
@@ -627,18 +628,6 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
             }
         }
     }
-    if yes(&cfg, "auto")
-        && text(&cfg, "provider").is_empty()
-        && text(&cfg, "model").is_empty()
-        && std::env::var("REAGENT_MODEL")
-            .unwrap_or_default()
-            .is_empty()
-    {
-        cfg["model"] = json!("gpt-6.1-sol");
-        if !used.contains("reasoning-effort") {
-            cfg["reasoning_effort"] = json!("medium")
-        }
-    }
     if !mcp_servers.is_empty()
         && (cfg["read_only"] == true || cfg["tool_free"] == true || cfg["provider"] == "scripted")
     {
@@ -677,23 +666,6 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
             }
         }
     }
-    if yes(&cfg, "auto") && !resume {
-        let info = crate::catalog::model_info(text(&cfg, "model"));
-        let effort = text(&cfg, "reasoning_effort");
-        let accepted = info["efforts"].as_array().is_some_and(|efforts| {
-            if efforts.is_empty() {
-                effort.is_empty()
-            } else {
-                efforts.iter().any(|e| e == effort)
-            }
-        });
-        if info["context_window"].as_u64().unwrap_or(0) == 0
-            || info["provider"] != cfg["provider"]
-            || !accepted
-        {
-            return usage(command, "Auto fallback needs a catalog model with a known window and supported explicit effort");
-        }
-    }
     // A served Session has no terminal; its host shows what it does. Its socket lives in its
     // checkpoint folder, and its host reads its progress from the checkpoint, so it always saves.
     cfg["_display"] = json!(command != "serve");
@@ -724,9 +696,6 @@ fn main_input(args: Vec<String>, raw_args: Option<Vec<Vec<u8>>>) -> i32 {
     let snapshot = api.get_snapshot().unwrap();
     cfg["session_id"] = json!(snapshot.session.session_id);
     crate::render::header(&cfg, false);
-    if snapshot.auto.enabled {
-        eprintln!("{}", snapshot.auto.data_sharing_notice);
-    }
     let started = std::time::Instant::now();
     let plan_mode = if crate::run_loop::plan_requested(&String::from_utf8_lossy(&prompt)) {
         crate::session_api::PlanMode::On

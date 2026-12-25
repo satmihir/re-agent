@@ -65,6 +65,7 @@ pub(crate) fn flag(v: &Value) -> bool {
 impl Session {
     /// New creates an empty conversation with its launch authority.
     pub fn new(mut config: Value) -> Result<Self, String> {
+        provider::reject_auto(&config)?;
         if config.get("workspace").is_none() {
             config["workspace"] = json!(".");
         }
@@ -86,7 +87,7 @@ impl Session {
         let plan = flag(&config["plan"]);
         let launch = config["workspace"].clone();
         let launch_instructions = config["project_instructions"].clone();
-        let mut session = Self {
+        Ok(Self {
             config,
             history: Vec::new(),
             tools,
@@ -97,11 +98,7 @@ impl Session {
             state: json!({"session_id":session_id,"launch":launch,"launch_instructions":launch_instructions,"seen_calls":{},"plan":plan,"gc_state":{"last_pass":0},
                 "gc_requests":0,"last_request":types::usage_zero(false),"tokens_per_byte":0.0,
                 "usage":types::usage_zero(true),"blocked":"","compacted_plan":""}),
-        };
-        if flag(&session.config["auto"]) {
-            crate::auto::initialize(&mut session)?;
-        }
-        Ok(session)
+        })
     }
 
     fn cancelled(&self) -> bool {
@@ -175,7 +172,6 @@ impl Session {
         self.state["compact_off"] = json!(false);
         self.state["compact_failures"] = json!(0);
         self.state["compact_retry_after"] = json!(0);
-        crate::auto::begin_run(self);
         crate::agents::begin_file_changes(self);
         self.open_trace(&run_id);
         self.state["agent_cost_start"] = crate::agents::snapshot(self).1["total_cost"].clone();
@@ -298,12 +294,9 @@ impl Session {
                 }
                 return self.finish("limit_exceeded", "no_followup_step", "");
             }
-            if crate::auto::route_next(self).is_err()
-                || crate::agents::cancelled(self)
-                || self.cancelled()
-            {
+            if crate::agents::cancelled(self) || self.cancelled() {
                 self.state["resumable"] = json!(true);
-                return self.finish("cancelled", "cancelled during routing", "");
+                return self.finish("cancelled", "cancelled before the next model request", "");
             }
             let gc_ran = crate::context_gc::collect(self);
             if let Some((status, reason)) = crate::compact::within_run(self, gc_ran) {
@@ -388,7 +381,6 @@ impl Session {
                 Ok(resp) => resp,
                 Err(error) => {
                     self.add_usage(&error.usage);
-                    crate::auto::record_usage(self, &error.usage);
                     self.state["last_request"] = error.usage.clone();
                     self.refresh_status();
                     self.trace.write(
@@ -403,7 +395,6 @@ impl Session {
             };
             self.state["last_request"] = resp["usage"].clone();
             self.refresh_status();
-            crate::auto::record_usage(self, &resp["usage"]);
             self.add_usage(&resp["usage"]);
             if flag(&resp["usage"]["known"])
                 && number(&resp["usage"]["input_tokens"]) > 0
@@ -1157,9 +1148,6 @@ impl Session {
         if !reply.is_empty() {
             result["reply"] = json!(reply);
         }
-        if !self.state["router_usage"].is_null() {
-            result["router_usage"] = self.state["router_usage"].clone();
-        }
         if number(&self.state["web_searches"]) > 0 {
             result["web_searches"] = self.state["web_searches"].clone();
         }
@@ -1281,7 +1269,6 @@ pub(crate) fn ordered_run_result(mut result: Value) -> Value {
         "steps",
         "tool_calls",
         "usage",
-        "router_usage",
         "tree_cost",
         "trace_path",
         "effects",
@@ -1299,7 +1286,7 @@ pub(crate) fn ordered_run_result(mut result: Value) -> Value {
         }
         let omit = match key {
             "reason" | "reply" | "trace_path" => string(&value).is_empty(),
-            "router_usage" | "tree_cost" => value.is_null(),
+            "tree_cost" => value.is_null(),
             "effects" => !value.as_array().is_some_and(|effects| !effects.is_empty()),
             "resumable" => !flag(&value),
             _ => false,
@@ -2812,9 +2799,6 @@ mod boundary_tests {
                 .join("events.jsonl");
             assert_eq!(result["trace_path"], path.to_string_lossy().as_ref());
             assert_eq!(session.state["last_trace"], result["trace_path"]);
-            if compact {
-                assert_eq!(session.state["routing_entries"], session.history.len());
-            }
             let trace = std::fs::read_to_string(&path).unwrap();
             assert!(!trace.is_empty());
             #[cfg(unix)]
@@ -3076,116 +3060,12 @@ mod boundary_tests {
         assert!(session.tools.workspace.seen.is_empty());
     }
     #[test]
-    fn auto_initializes_and_reset_keeps_settings_but_clears_accounting() {
-        let dir = tempfile::tempdir().unwrap();
-        let error = Session::new(
-            json!({"workspace":dir.path(),"provider":"openai","model":"unknown","auto":true}),
-        )
-        .err()
-        .unwrap();
-        assert_eq!(
-            error,
-            "Auto fallback needs a catalog model with a known window and supported explicit effort"
-        );
-        let mut session = Session::new(json!({"workspace":dir.path(),"provider":"openai","auth_mode":"chatgpt","model":"gpt-6.1-sol","reasoning_effort":"medium","auto":true})).unwrap();
-        assert_eq!(session.state["auto_enabled"], true);
-        assert_eq!(session.state["auto_fallback_model"], "gpt-6.1-sol");
-        assert!(session.state["auto_routes"].as_array().unwrap().len() > 1);
-        session.state["auto_usage"]["input_tokens"] = json!(12);
-        session.state["auto_attempts"] = json!(2);
-        session.state["routing_switches"] = json!(3);
-        session.state["routing_off"] = json!(true);
-        session.state["routing_post_switch"] = json!(true);
-        session.state["router_usage"] = types::usage_zero(true);
-        session.reset();
-        assert_eq!(session.state["auto_enabled"], true);
-        assert_eq!(session.state["auto_usage"]["input_tokens"], 0);
-        assert_eq!(session.state["auto_attempts"], 0);
-        assert_eq!(session.state["routing_switches"], 0);
-        assert_eq!(session.state["routing_entries"], 0);
-        assert_eq!(session.state["routing_off"], false);
-        assert_eq!(session.state["routing_post_switch"], false);
-        assert!(session.state["router_usage"].is_null());
+    fn session_rejects_removed_auto_config() {
+        let error = Session::new(json!({"auto":true})).err().unwrap();
+        assert!(error.contains("Auto model routing was removed"), "{error}");
     }
     #[test]
-    fn auto_routes_before_generation_and_starts_each_turn_with_fresh_boundaries() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut session = scripted(
-            &dir,
-            json!([
-                {"blocks":[{"kind":"tool_call","call":{"call_id":"read","name":"read_file","arguments":"{\"path\":\"missing\"}"}}],"native":{"provider":"openai.responses","items":[{"type":"function_call","call_id":"read","name":"read_file","arguments":"{\"path\":\"missing\"}"}]}},
-                {"blocks":[{"kind":"text","text":"done"}],"native":{"provider":"openai.responses","items":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}},
-                {"blocks":[{"kind":"text","text":"next turn"}]}
-            ]),
-            json!({}),
-        );
-        session.config["provider"] = json!("openai");
-        session.config["model"] = json!("gpt-6.1-sol");
-        session.config["reasoning_effort"] = json!("medium");
-        session.state["auto_enabled"] = json!(true);
-        session.state["auto_routes"] =
-            json!([{"id":"capable","model":"gpt-6.1-sol","reasoning_effort":"medium"}]);
-        session.state["auto_usage"] = json!({"known":true,"input_tokens":12,"cached_input_tokens":0,"output_tokens":0,"reasoning_tokens":0});
-        for turn in ["first", "second"] {
-            session.state["routing_off"] = json!(true);
-            session.state["routing_switches"] = json!(3);
-            session.state["router_usage"] = types::usage_zero(false);
-            let result = session.submit(turn);
-            assert_eq!(result["status"], "completed", "{result}");
-            assert!(result.get("router_usage").is_none());
-            assert_eq!(session.state["auto_usage"]["input_tokens"], 12);
-            let trace = std::fs::read_to_string(string(&result["trace_path"])).unwrap();
-            let events: Vec<Value> = trace
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            let route = events
-                .iter()
-                .position(|e| e["type"] == "auto.route")
-                .unwrap();
-            let request = events
-                .iter()
-                .position(|e| e["type"] == "model.requested")
-                .unwrap();
-            assert!(route < request);
-            assert_eq!(events[route]["step"], 1);
-            assert_eq!(events[route]["data"]["boundary_reason"], "user_turn");
-            if turn == "first" {
-                let route = events
-                    .iter()
-                    .find(|e| e["data"]["boundary_reason"] == "tool_failure")
-                    .unwrap();
-                assert_eq!(route["step"], 2);
-            }
-        }
-    }
-    #[test]
-    fn routing_boundary_errors_do_not_consume_a_generation_step() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut session = scripted(
-            &dir,
-            json!([{"blocks":[{"kind":"text","text":"must not generate"}]}]),
-            json!({}),
-        );
-        session.config["provider"] = json!("openai");
-        session.config["model"] = json!("gpt-6.1-sol");
-        session.config["reasoning_effort"] = json!("low");
-        session.config["scripted"] = json!(dir.path().join("removed-script.json"));
-        session.state["auto_enabled"] = json!(true);
-        session.state["auto_routes"] =
-            json!([{"id":"capable","model":"gpt-6.1-sol","reasoning_effort":"medium"}]);
-        let result = session.submit("task");
-        assert_eq!(result["status"], "cancelled", "{result}");
-        assert_eq!(result["reason"], "cancelled during routing");
-        assert_eq!(result["steps"], 0);
-        assert_eq!(result["tool_calls"], 0);
-        assert_eq!(result["resumable"], true);
-        assert_eq!(session.history.len(), 1);
-        let trace = std::fs::read_to_string(string(&result["trace_path"])).unwrap();
-        assert!(!trace.contains("\"type\":\"model.requested\""));
-    }
-    #[test]
-    fn trace_header_lists_all_sorted_grants_and_router_usage_is_separate() {
+    fn trace_header_lists_all_sorted_grants() {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("a");
         let z = dir.path().join("z");
@@ -3206,30 +3086,6 @@ mod boundary_tests {
         ];
         expected.sort();
         assert_eq!(header["data"]["approved_workspaces"], json!(expected));
-        assert!(result.get("router_usage").is_none());
-        let usage = session.state["run_usage"].clone();
-        session.state["router_usage"] = json!({"known":true,"input_tokens":7,"cached_input_tokens":0,"output_tokens":3,"reasoning_tokens":0});
-        session.open_trace("router-usage");
-        let result = session.finish("completed", "", "done");
-        assert_eq!(result["router_usage"]["input_tokens"], 7);
-        assert_eq!(result["usage"], usage);
-        assert_eq!(
-            result
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            [
-                "status",
-                "reply",
-                "steps",
-                "tool_calls",
-                "usage",
-                "router_usage",
-                "trace_path"
-            ]
-        );
     }
     #[test]
     fn byte_submissions_preserve_history_and_trace_prompt_spelling() {

@@ -1705,28 +1705,38 @@ fn pty_newline_free_shell_output_progresses_before_release_and_keeps_raw_history
 }
 
 #[test]
-fn pty_auto_startup_discloses_sharing_before_the_first_local_provider_request() {
+fn pty_rejects_retired_auto_and_uses_the_explicit_model_and_effort() {
     let directory = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut command = command(&directory, "chat");
     command
-        .arg("--auto")
+        .env("TYPESAFE_API_KEY", "ignored-legacy-key")
+        .env("REAGENT_JEV_BASE_URL", "not a URL")
         .env("OPENAI_API_KEY", "offline-key")
         .env(
             "REAGENT_OPENAI_BASE_URL",
             format!("http://{}", listener.local_addr().unwrap()),
         );
     let mut pty = Pty::start(&mut command);
-    pty.wait(b"auto on: https://api.typesafe.ai/v1/systemone;");
     pty.wait("❯ ".as_bytes());
+    pty.send(b"/auto on\r");
+    pty.wait(b"/auto was removed; use /model and /effort to choose explicitly");
+    pty.wait(b"\x1b[?2004h");
+    pty.send(b"/model gpt-6.1-sol\r");
+    pty.wait(b"switched to gpt-6.1-sol");
+    pty.wait(b"\x1b[?2004h");
+    pty.send(b"/effort medium\r");
+    pty.wait(b"reasoning effort is now medium");
+    pty.wait(b"\x1b[?2004h");
     assert!(
-        listener.accept().is_err(),
-        "startup disclosure precedes any inference"
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
     );
+
     pty.send(b"first explicit task\r");
     let (mut stream, body) = pty.request(&listener);
     assert!(body.to_string().contains("first explicit task"), "{body}");
+    assert!(!body.to_string().contains("/auto"), "{body}");
     assert_eq!(body["model"], "gpt-6.1-sol");
     assert_eq!(body["reasoning"]["effort"], "medium");
     respond(&mut stream, false);
@@ -1745,45 +1755,4 @@ fn cli_trace_records(directory: &std::path::Path) -> Vec<Value> {
                 .collect::<Vec<_>>()
         })
         .collect()
-}
-
-#[test]
-fn one_shot_auto_discloses_sharing_before_its_only_local_provider_request_completes() {
-    let directory = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let mut child = command(&directory, "run")
-        .args(["--auto", "--recap", "explicit one-shot task"])
-        .env("OPENAI_API_KEY", "offline-key")
-        .env(
-            "REAGENT_OPENAI_BASE_URL",
-            format!("http://{}", listener.local_addr().unwrap()),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let (mut stream, body) = request(&listener, &mut child);
-    assert!(
-        body.to_string().contains("explicit one-shot task"),
-        "{body}"
-    );
-    respond(&mut stream, false);
-    let output = child.wait_with_output().unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(output.status.success(), "{stderr}");
-    assert_eq!(output.stdout, b"second turn works\n");
-    assert!(
-        stderr.contains("content may contain secrets and is not secret-filtered"),
-        "{stderr}"
-    );
-    let disclosure = stderr
-        .find("auto on: https://api.typesafe.ai/v1/systemone;")
-        .unwrap();
-    assert!(disclosure < stderr.find("✓ completed").unwrap(), "{stderr}");
-    assert!(
-        listener.accept().is_err(),
-        "disclosure adds no inference or routing request"
-    );
 }

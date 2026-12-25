@@ -3,8 +3,7 @@
 The commands, flags and settings of the `reagent` binary. For how the code
 works, see [the overview](reagent-overview.md). Related pages:
 [signing in with ChatGPT](reagent-chatgpt-sign-in.md),
-[tools and trust](reagent-tools-and-trust.md),
-[Auto routing](reagent-auto-routing.md) and
+[tools and trust](reagent-tools-and-trust.md) and
 [friction reports](reagent-friction.md).
 
 ## Running it
@@ -112,7 +111,6 @@ re:agent does not retry or replay the call.
 | `/plan`, `/plan <text>` | Toggle plan mode, or start planning with a message. The model may read but cannot edit or run commands until you turn it off. |
 | `/model`, `/effort` | Pick a model or reasoning effort with the arrow keys; successful selection pins manual mode. |
 | `/fast [on\|off]` | Toggle faster service at higher token rates, on the models that support it. |
-| `/auto [on\|off]` | Report, enable or disable optional TypeSafe routing. |
 | `!command` | Run a shell command yourself; its output joins the conversation. |
 | `/context` | What the next request is made of, including project instructions and past workspace snapshots, byte by byte. |
 | `/compact [-v] [what to keep]` | Ask the current model for a handoff summary and replace the conversation with it. `-v` prints the summary; extra text gives the model a focus. Works in plan mode or when blocked, but not with `--scripted`. |
@@ -180,9 +178,8 @@ next message picks up where it stopped.
 |---|---|
 | `--workspace` | Initial directory the tools may see. Defaults to the current one. |
 | `--allow-workspace PATH` | Preapprove an exact absolute workspace or prospective destination; repeatable. Approved roots can be used per tool call through `workspace`. Grants are not saved, so pass the flag again with `--resume` or `--continue` to re-grant. |
-| `--model`, `--provider` | Model to use. Falls back to `REAGENT_MODEL`, then the provider's default (`gpt-6.2-sol` for OpenAI without `--auto`). |
+| `--model`, `--provider` | Model to use. Falls back to `REAGENT_MODEL`, then the provider's default (`gpt-6.2-sol` for OpenAI). |
 | `--reasoning-effort` | Effort from the model's own vocabulary; `auto` uses the catalog default (`high` for Sol 6.2). |
-| `--auto` | Opt in to Jev routing; off by default. With no explicit target, fallback is `gpt-6.1-sol` at medium effort. |
 | `--agents` | Concurrent agents are on by default for `run` and `chat`; disable with `--agents=false`. Scripted replay keeps them off and rejects explicit `--agents`. |
 | `--openai-auth auto\|key\|chatgpt` | Which OpenAI credential to use. Defaults to `REAGENT_OPENAI_AUTH`, then `auto`. |
 | `--continue`, `--resume [ID]` | Reopen this workspace's latest chat, or pick a saved one (or name it by ID). |
@@ -194,14 +191,19 @@ next message picks up where it stopped.
 | `--plan` | Start `run` or `chat` in plan mode; the model may only use read tools. |
 | `--no-project-instructions` | Do not load the workspace root's `AGENTS.md`. |
 | `--report-friction` | Opt in to trace-only harness reports on `run` or `chat`; off by default. |
-| `--git-do recipe\|off` | `git_do` carries out a routine git outcome with a fixed recipe and returns proof. Defaults to `recipe`: the model names the recipe, with no router key needed. `off` disables the tool. |
+| `--git-do recipe\|off` | `git_do` carries out a routine git outcome with a fixed recipe and returns proof. Defaults to `recipe`: the model names the recipe. `off` disables the tool. |
 | `--max-steps`, `--max-tool-calls` | Optional budgets per run or chat turn. Both default to `0` (unlimited); positive values set limits. |
 | `--in-run-compact` | Bounded summaries inside a long run are on by default for new `run` and `chat` sessions; disable with `--in-run-compact=false`. Resume preserves the saved setting. The 40% trigger uses a conservative 1.5× estimate, so it may fire at roughly 27% of measured usage. If skipped, ordinary requests proceed without a new limit. Unknown windows and an overflowing first request cannot be rescued. |
 | `--scripted FILE` | Replay recorded model responses instead of calling a provider. |
 
 The retired `--git-do jev` mode is rejected. Omit the flag or use
-`--git-do recipe` to keep `git_do` enabled. This does not change Jev model
-routing through `--auto`.
+`--git-do recipe` to keep `git_do` enabled.
+
+Auto model routing was removed. `--auto` and `/auto` are rejected; choose a
+model and effort with `--model` and `--reasoning-effort`, or `/model` and
+`/effort` in chat. Checkpoints from Auto sessions resume with the last saved
+model and effort, not the former router fallback. `TYPESAFE_API_KEY` and
+`REAGENT_JEV_BASE_URL` are no longer used.
 
 To route OpenAI requests through a proxy that speaks the Responses API, set
 `API_PROXY_URL` to its full endpoint and `API_PROXY_PROVIDER=openai`. For a
@@ -238,7 +240,6 @@ Trusted gateways and offline fake servers can override these base URLs:
 | --- | --- | --- |
 | `REAGENT_OPENAI_BASE_URL` | `https://api.openai.com/v1` | `/responses`, `/models` |
 | `REAGENT_ANTHROPIC_BASE_URL` | `https://api.anthropic.com/v1` | `/messages` |
-| `REAGENT_JEV_BASE_URL` | `https://api.typesafe.ai/v1` | `/systemone` |
 | `REAGENT_OPENAI_AUTH_ISSUER` | `https://auth.openai.com` | OAuth routes |
 
 Include the API prefix (normally `/v1`) in inference base URLs. Empty/unset
@@ -295,7 +296,7 @@ never get a prefix; Gemini has none. Empty values mean no prefix.
 named by `API_PROXY_PROVIDER` (`openai` or `anthropic`). It takes precedence
 over that provider's base URL, uses streaming, and receives no provider
 credential: the proxy supplies its own, so no key needs to be set, and one that
-is set (a dummy is fine) is not sent. Other providers, Jev and OAuth keep their
+is set (a dummy is fine) is not sent. Other providers and OAuth keep their
 own endpoints and credentials; ChatGPT auth cannot be combined with an OpenAI
 proxy. A proxied Anthropic run never asks `/models` for an unlisted model's
 output limit.

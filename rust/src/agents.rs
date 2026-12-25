@@ -518,7 +518,6 @@ fn child_config(s: &Session, a: &Value, authority: &str) -> Value {
     c["max_steps"] = json!(if kind == "teammate" { 0 } else { 64 });
     c["max_tool_calls"] = json!(if kind == "teammate" { 0 } else { 256 });
     c["in_run_compact"] = json!(false);
-    c["auto"] = json!(false);
     c["checkpoint_enabled"] = json!(false);
     c["agent_tree_id"] = json!(s.config["agent_tree_id"]
         .as_str()
@@ -3599,7 +3598,6 @@ mod tests {
                 if model.starts_with("gemini-") {
                     assert_eq!(config["provider"], "gemini");
                 }
-                assert_eq!(config["auto"], false);
                 assert_eq!(config["fast"], crate::catalog::supports_fast(&config));
                 assert_eq!(config["agent_snapshot_refs_only"], true);
                 assert_eq!(config["read_only"], authority == "read");

@@ -6,7 +6,8 @@ approval belong to [#139](https://github.com/satmihir/re-agent/issues/139).
 
 **Retired:** the `parity/` suite was deleted once Rust became the only
 implementation; the paths below exist only in git history. The checkpoint v2
-format specified here is still current.
+format specified here remains readable. Auto routing and Jev were later
+removed; Auto-era checkpoints resume with the last saved model and effort.
 
 **Final status:** all four executable areas use the Rust reference at
 `e6c9571396af1656c48a089e06b293165828e0c0` (#211/#212); Go is frozen.
