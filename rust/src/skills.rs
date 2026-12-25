@@ -29,6 +29,11 @@ pub fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// session_home excludes ambient user skills from in-memory Sessions.
+pub(crate) fn session_home(config: &Value) -> Option<PathBuf> {
+    (config["in_memory"] != true).then(home).flatten()
+}
+
 /// discover reads skills from ~/.agents, ~/.claude, then the workspace's .agents and .claude; the first of a name wins.
 pub fn discover(workspace: &Path, home: Option<&Path>) -> (Vec<Skill>, Vec<String>) {
     let mut roots: Vec<(PathBuf, bool)> = Vec::new();
@@ -218,7 +223,7 @@ pub fn prompt_section(config: &Value) -> Option<String> {
         return None;
     }
     let workspace = config["workspace"].as_str().filter(|w| !w.is_empty())?;
-    let (skills, _) = discover(Path::new(workspace), home().as_deref());
+    let (skills, _) = discover(Path::new(workspace), session_home(config).as_deref());
     index(&skills)
 }
 

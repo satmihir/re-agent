@@ -33,8 +33,11 @@ pub struct SessionOptions {
     pub agents: bool,
     /// agent_questions lets child agents pause for an answer from their parent; ignored without agents.
     pub agent_questions: bool,
-    /// checkpoint enables persistence for live providers.
+    /// checkpoint enables saved-session checkpoints for live providers, not tracing.
     pub checkpoint: bool,
+    /// in_memory disables local session persistence, including checkpoints and model-call traces.
+    /// The live Session retains history but cannot be resumed from disk. Overrides `checkpoint`.
+    pub in_memory: bool,
     /// max_steps limits requests per Run, with zero meaning unlimited.
     pub max_steps: u64,
     /// max_tool_calls limits accepted calls per Run, with zero meaning unlimited.
@@ -72,6 +75,7 @@ impl Default for SessionOptions {
             agents: true,
             agent_questions: false,
             checkpoint: true,
+            in_memory: false,
             max_steps: 0,
             max_tool_calls: 0,
             origin: None,

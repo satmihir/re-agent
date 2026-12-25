@@ -25,9 +25,9 @@ fn compact(
     automatic: bool,
 ) -> Completion {
     let operation = crate::types::new_id();
-    let path = crate::trace::operation_path(&session.config, &operation).unwrap_or_default();
+    let path = crate::trace::operation_path(&session.config, &operation);
     let mut trace = crate::trace::Trace::new(
-        Some(&path),
+        path.as_deref(),
         session.state["session_id"].as_str().unwrap_or(""),
         &operation,
     );

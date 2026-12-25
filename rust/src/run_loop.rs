@@ -923,9 +923,12 @@ impl Session {
     }
 
     pub(crate) fn open_trace(&mut self, run_id: &str) {
-        let path = crate::trace::operation_path(&self.config, run_id).unwrap_or_default();
-        self.trace
-            .open(string(&self.state["session_id"]), run_id, &path);
+        if let Some(path) = crate::trace::operation_path(&self.config, run_id) {
+            self.trace
+                .open(string(&self.state["session_id"]), run_id, &path);
+        } else {
+            self.trace = crate::trace::Trace::disabled();
+        }
     }
 
     fn refresh_status(&self) {

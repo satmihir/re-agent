@@ -130,6 +130,8 @@ Tool argument type errors name the field and expected JSON type without decoder-
 
 ## Traces
 
+Embedded callers can opt in to [in-memory Sessions](reagent-session-api.md#in-memory-sessions-for-embedded-callers) to keep live history and streaming without writing checkpoints, model-call traces, or preview caches. Ordinary Sessions retain the persistence behavior below.
+
 One JSONL file per root Run, compaction attempt and configured catalog model-switch attempt, and one lifetime trace per agent with its thread and parent IDs, mode 0600, with request and response bodies (credential redaction and UTF-8 replacement where necessary). Invalid UTF-8 runs in embedded native JSON are replaced only in the emitted trace; retained history, continuation requests and checkpoint bytes are unchanged. Parent traces record spawn, send and delivered results, not child histories. Owner operation IDs are not conversation Runs and use trace Step 0; summary traces include actual HTTP attempts and cost, while model-switch traces retain measured size, latency and handoff digest rather than handoff content. `/trace` follows the latest attempted operation, including diagnostic staging refusals that do not change settings/history. Writing is best effort: a failure warns and work goes on; files may be partial after I/O failure or crash. Event fields and `jq` recipes are in `docs/reagent-trace-format.md`.
 
 `bench/friction.py` derives root and child-agent friction reports and review replies from these traces, including every turn in agent lifetime traces. Text and JSON output attribute child records with agent and parent IDs; call outcomes and related IDs are resolved within each run and its initial history, without re-emitting historical reports.

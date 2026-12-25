@@ -116,6 +116,7 @@ pub(super) fn prepare(
         "prompt",
         "context_window_tokens",
         "trace_dir",
+        "in_memory",
     ]
     .into_iter()
     .filter_map(|key| session.config.get(key).map(|value| (key, value)))
