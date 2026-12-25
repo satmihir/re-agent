@@ -24,7 +24,8 @@ pub fn tool_references(result: &Value) -> Vec<Value> {
     let Ok(mut data) = crate::raw::parse(&outcome["data"]) else {
         return Vec::new();
     };
-    match s(result, "name") {
+    let name = s(result, "name");
+    match name {
         "view_image" | "generate_image" | "mcp_call" => {}
         "recall" if successful(&data) => {
             while successful(&data) {
@@ -38,6 +39,18 @@ pub fn tool_references(result: &Value) -> Vec<Value> {
             }
         }
         _ => return Vec::new(),
+    }
+    if let (true, Some(previews)) = (
+        matches!(name, "mcp_call" | "recall"),
+        data["previews"].as_array(),
+    ) {
+        // The legacy singleton alias must not produce a second image block.
+        return previews
+            .iter()
+            .take(MAX_PREVIEWS)
+            .filter(|preview| preview.is_object())
+            .cloned()
+            .collect();
     }
     data.get("preview")
         .filter(|preview| preview.is_object())

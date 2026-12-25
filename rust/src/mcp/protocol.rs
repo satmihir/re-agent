@@ -15,7 +15,7 @@ pub(super) const VERSION: &str = "2025-11-25";
 const SESSION_HEADER: &str = "mcp-session-id";
 const MAX_DISCOVERY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CALL_BYTES: usize = 1024 * 1024;
-// Leave room for an 8 MiB base64-encoded image plus the JSON-RPC envelope.
+// Leave room for the 8 MiB decoded image budget in base64 plus the JSON-RPC envelope.
 const MAX_IMAGE_CALL_BYTES: usize = 12 * 1024 * 1024;
 const MAX_EVENTS: usize = 1024;
 const MAX_DEPTH: usize = 64;
