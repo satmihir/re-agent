@@ -747,6 +747,9 @@ fn spawn_admission(t: &Tree, parent: &str, name: &str) -> Result<usize, String> 
 }
 
 fn agent_trace_path(s: &Session) -> Result<String, String> {
+    if s.config["in_memory"] == true {
+        return Ok(String::new());
+    }
     let allocation = format!("agent-{}", crate::types::new_id());
     match s.config["trace_dir"].as_str().filter(|dir| !dir.is_empty()) {
         Some(dir) => Ok(std::path::Path::new(dir)

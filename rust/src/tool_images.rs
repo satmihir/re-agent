@@ -25,6 +25,12 @@ pub fn execute(
     name: &str,
     args: &Value,
 ) -> Result<Value, Value> {
+    if config["in_memory"] == true {
+        return Err(fail(
+            "tool_unavailable",
+            "Image tools require a disk preview cache",
+        ));
+    }
     // A chat names no file: re:agent does, in the one folder the Session was given.
     let chat = crate::tools::chat_images(config) && name == "generate_image";
     let fields = match name {

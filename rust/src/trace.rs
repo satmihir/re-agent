@@ -176,6 +176,9 @@ fn timestamp() -> String {
 
 /// operation_path applies the same explicit-file, trace-directory and cache policy to Runs and owner operations.
 pub(crate) fn operation_path(config: &Value, id: &str) -> Option<String> {
+    if config["in_memory"] == true {
+        return None;
+    }
     if let Some(path) = config["trace_file"].as_str().filter(|s| !s.is_empty()) {
         return Some(path.into());
     }

@@ -282,6 +282,12 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
             ));
         }
     }
+    if options.in_memory && (options.image_generation || options.mcp_image_results) {
+        return Err(error(
+            "invalid_argument",
+            "image_generation and mcp_image_results require a disk preview cache and are unavailable in an in-memory Session",
+        ));
+    }
     if options.image_generation {
         if !options.workspace.is_dir() {
             return Err(error(
@@ -332,7 +338,9 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
         "workspace": workspace, "model":options.model.unwrap_or_default(),
         "reasoning_effort":options.reasoning_effort.unwrap_or_else(|| "auto".into()),
         "scripted":scripted.unwrap_or(""), "read_only":options.read_only, "plan":options.plan,
-        "agents":options.agents && scripted.is_none(), "checkpoint_enabled":options.checkpoint && scripted.is_none(),
+        "agents":options.agents && scripted.is_none(),
+        "checkpoint_enabled":options.checkpoint && !options.in_memory && scripted.is_none(),
+        "in_memory":options.in_memory,
         "agent_questions":options.agent_questions,
         "max_steps":i64::try_from(options.max_steps).map_err(|_| error("invalid_argument", "max_steps is too large"))?,
         "max_tool_calls":i64::try_from(options.max_tool_calls).map_err(|_| error("invalid_argument", "max_tool_calls is too large"))?,
@@ -450,6 +458,12 @@ pub(crate) fn open_resolved(
     mcp: Option<crate::mcp::Discovery>,
 ) -> Result<SessionApi, ApiError> {
     let saved = config.as_object_mut().and_then(|c| c.remove("restore"));
+    if config["in_memory"] == true && (saved.is_some() || config.get("session_id").is_some()) {
+        return Err(error(
+            "invalid_argument",
+            "an in-memory Session must open with a fresh identity and no restored state",
+        ));
+    }
     let consent_capable = config
         .as_object_mut()
         .and_then(|c| c.remove("_mcp_consent"))
@@ -1660,9 +1674,9 @@ fn switch_model(
         }
     };
     let operation = crate::types::new_id();
-    let path = crate::trace::operation_path(&session.config, &operation).unwrap_or_default();
+    let path = crate::trace::operation_path(&session.config, &operation);
     let mut trace = crate::trace::Trace::new(
-        Some(&path),
+        path.as_deref(),
         session.state["session_id"].as_str().unwrap_or(""),
         &operation,
     );
@@ -2063,6 +2077,90 @@ fn own(mut owner: Owner, mut shared: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_memory_suppresses_explicit_diagnostics_for_runs_btw_compaction_and_reset() {
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("script.json");
+        let trace_file = root.path().join("explicit/events.jsonl");
+        let trace_dir = root.path().join("traces");
+        std::fs::write(
+            &script,
+            br#"[{"blocks":[{"kind":"text","text":"first reply"}]},
+                 {"blocks":[{"kind":"text","text":"summary"}]},
+                 {"blocks":[{"kind":"text","text":"after reset"}]}]"#,
+        )
+        .unwrap();
+        let api = open_resolved(
+            json!({"workspace":root.path(),"provider":"scripted","scripted":script,
+                   "tool_free":true,"in_memory":true,"trace_file":trace_file,"trace_dir":trace_dir}),
+            None,
+            None,
+        )
+        .unwrap();
+        let submit = |api: &SessionApi| {
+            api.send_message("message", b"private turn", PlanMode::Keep)
+                .unwrap()
+                .run
+                .unwrap()
+        };
+        let run = api.wait_run(&submit(&api)).unwrap();
+        assert!(run.trace_path.is_none());
+        assert_eq!(run.result.unwrap().reply, b"first reply");
+        let btw = api.ask("btw", b"private question").unwrap().run.unwrap();
+        assert_eq!(
+            api.wait_run(&btw).unwrap().result.unwrap().reply,
+            b"summary"
+        );
+        let change = |id, change| {
+            api.change_session(id, api.get_snapshot().unwrap().revision, change)
+                .unwrap();
+            api.wait_command(id).unwrap()
+        };
+        let compact = change("compact", SessionChange::Compact { focus: vec![] });
+        let Some(ControlResult::Compact(compact)) = compact.result else {
+            panic!("missing compaction result: {compact:?}");
+        };
+        assert_eq!(compact.status, "completed");
+        assert!(!compact.durable);
+        assert!(api.get_snapshot().unwrap().last_trace.is_none());
+        assert_eq!(
+            change("reset", SessionChange::Reset).state,
+            CommandState::Applied
+        );
+        let next = api.get_replacement().unwrap();
+        let run = next.wait_run(&submit(&next)).unwrap();
+        assert!(run.trace_path.is_none());
+        assert_eq!(run.result.unwrap().reply, b"after reset");
+        next.close().unwrap();
+        assert!(!trace_file.parent().unwrap().exists());
+        assert!(!trace_dir.exists());
+    }
+
+    #[test]
+    fn in_memory_launch_rejects_restored_state_and_requested_disk_image_caches() {
+        for config in [
+            json!({"in_memory":true,"restore":{}}),
+            json!({"in_memory":true,"session_id":"0123456789abcdef"}),
+        ] {
+            assert_eq!(
+                open_resolved(config, None, None).err().unwrap().code,
+                "invalid_argument"
+            );
+        }
+        for (image_generation, mcp_image_results) in [(true, false), (false, true)] {
+            let error = open_session(SessionOptions {
+                in_memory: true,
+                image_generation,
+                mcp_image_results,
+                ..Default::default()
+            })
+            .err()
+            .unwrap();
+            assert_eq!(error.code, "invalid_argument");
+            assert!(error.message.contains("disk preview cache"));
+        }
+    }
 
     #[test]
     fn idle_completion_admits_one_attributed_followup_without_submitting_job_output() {

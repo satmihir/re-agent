@@ -5,6 +5,53 @@ target interface below.
 This defines an in-process boundary for the CLI and a possible later gRPC adapter;
 it does not make `runtime::Session` itself a supported public API.
 
+## In-memory Sessions for embedded callers
+
+```rust
+use reagent::session_api::{open_session, SessionOptions};
+
+let session = open_session(SessionOptions {
+    in_memory: true,
+    tool_free: true, // optional; recommended for chat with no workspace access
+    ..SessionOptions::default()
+})?;
+```
+
+Use the same live handle for all turns, including messages submitted with a voice note.
+`send_message`, `send_message_with_note`, `read_preview`, and `wait_run` work as usual.
+The Session retains conversation context and request-ID deduplication in memory. `close`
+waits for shutdown when work is idle; dropping the last owner requests cancellation and
+cleanup. A closed handle can still return retained observations in memory; release it and
+any caller-held copies when done. After close, drop, or restart there is no saved Session
+to resume, list, or read. Start a new in-memory conversation with `open_session`, not
+`resume_session`.
+
+`in_memory` defaults to `false`. When `true`, it overrides `checkpoint` and prevents
+checkpoint and JSONL trace creation, including request/response bodies, failed or retried
+attempts, BTW Runs, agents, compaction, and model switches. It also overrides explicit
+trace destinations. Run and Session trace paths are absent and controls are not durable.
+`checkpoint: false` alone does **not** turn off traces. Reset and model changes keep the
+in-memory policy. This is an embedded launch option, not a CLI or socket launch flag.
+
+An in-memory Session starts fresh without saved context or automatic home-directory
+skills. There is no separate re:agent conversation-memory store. Tool-enabled Sessions
+can still read the selected workspace and its `AGENTS.md` and skills. Built-in image
+viewing and generation are unavailable because they use a private on-disk preview cache;
+explicit `image_generation` or `mcp_image_results` opt-ins are rejected at launch.
+
+This is a **local session-content** policy, not a provider privacy or sandbox guarantee:
+
+- Inference still sends conversation context to the selected provider or proxy, whose
+  retention and caching policies apply. Normal credential/configuration access continues;
+  ChatGPT authorization can refresh and rewrite credentials, not conversation content.
+- The caller controls what it does with messages, observations, and replies, including
+  application logs, analytics, voice capture/transcription, and any exported content.
+- Enabled tools, user shell commands, host callbacks, MCP servers, and hosted tools can
+  create files or external effects. Ending a Session does not undo those effects. Use
+  `tool_free: true` and leave hosted tools off for chat without tools.
+- This is not secure memory erasure or a defense against OS swap, crash dumps, or a
+  process-level debugger.
+
 ## Implemented first milestone
 
 `rust/src/session_api.rs` and its owned records implement `open_session`,

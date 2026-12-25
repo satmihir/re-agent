@@ -672,9 +672,8 @@ pub fn save(
     phase: &str,
     in_flight: &str,
 ) -> Result<(), String> {
-    if !session.config["checkpoint_enabled"]
-        .as_bool()
-        .unwrap_or(false)
+    if session.config["in_memory"] == true
+        || session.config["checkpoint_enabled"] != true
         || session.config["scripted"]
             .as_str()
             .is_some_and(|x| !x.is_empty())

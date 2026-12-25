@@ -200,6 +200,7 @@ struct SpecConfig {
     read_only: bool,
     exec: bool,
     background_exec: bool,
+    view_images: bool,
     generate_images: bool,
     skills: bool,
 }
@@ -209,13 +210,18 @@ static SPECS: LazyLock<Mutex<HashMap<SpecConfig, Arc<Value>>>> =
 
 /// Reports whether a Session with tools offers paid image generation by default or by host opt-in.
 pub(crate) fn generates_images(config: &Value) -> bool {
-    crate::catalog::defaults_to_image_generation(config) || config["image_generation"] == true
+    config["in_memory"] != true
+        && (crate::catalog::defaults_to_image_generation(config)
+            || config["image_generation"] == true)
 }
 
 /// Chat_images reports whether a tool-free Session may create images: its one tool.
 /// An isolated question asked beside such a Session never may.
 pub(crate) fn chat_images(config: &Value) -> bool {
-    config["tool_free"] == true && config["image_generation"] == true && config["btw"] != true
+    config["in_memory"] != true
+        && config["tool_free"] == true
+        && config["image_generation"] == true
+        && config["btw"] != true
 }
 
 /// Chat_image_spec declares image generation as a conversation sees it: a prompt in, an image
@@ -296,7 +302,7 @@ pub(crate) fn invoke_mcp(
         call_id,
         observer,
         &crate::cancellation::token(config),
-        crate::provider::delivers_image_pixels(config),
+        config["in_memory"] != true && crate::provider::delivers_image_pixels(config),
         trace,
     )
 }
@@ -360,6 +366,7 @@ fn cached_specs(config: &Value) -> Arc<Value> {
         read_only: enabled("read_only"),
         exec: config["no_exec"] != true,
         background_exec: background_exec(config),
+        view_images: config["in_memory"] != true,
         generate_images: generates_images(config),
         skills: lists_skills(config),
     };
@@ -399,7 +406,9 @@ fn build_specs(config: &Value) -> Value {
         exec["description"] = json!(format!("{} Set background:true to get a job ID instead of waiting; inspect or cancel with exec_job.", exec["description"].as_str().unwrap()));
         specs.push(json!({"name":"exec_job","description":"List this Session's background commands, inspect bounded output and status by ID, or request cancellation. Reading status does not consume completion notifications. Cancellation cannot undo effects.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/exec_job.json")).unwrap(),"effect":"read"}));
     }
-    specs.push(json!({"name":"view_image","description":"View a local PNG, JPEG, or still WebP image. Returns an immutable, bounded pixel preview and original file metadata, or an error if the adapter cannot deliver pixels. Reports resizing. Paths stay inside the workspace. Viewing does not grant text-edit authorization.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/view_image.json")).unwrap(),"effect":"read"}));
+    if config["in_memory"] != true {
+        specs.push(json!({"name":"view_image","description":"View a local PNG, JPEG, or still WebP image. Returns an immutable, bounded pixel preview and original file metadata, or an error if the adapter cannot deliver pixels. Reports resizing. Paths stay inside the workspace. Viewing does not grant text-edit authorization.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/view_image.json")).unwrap(),"effect":"read"}));
+    }
     if generates_images(config) {
         specs.push(json!({"name":"generate_image","description":"Generate one PNG, or edit/compose from explicit local reference images. Saves a new output_path in an existing directory and returns a preview that adapters with pixel delivery forward to the model. Uses OPENAI_API_KEY with separate API billing, never ChatGPT plan credentials or the Responses proxy. If missing, politely ask the user to configure the launch environment and restart/resume; never request secrets in chat. Never automatically repeat a generation after uncertain effects or a failed save. Unavailable in read-only or plan mode.","input_schema":serde_json::from_str::<Value>(include_str!("schemas/generate_image.json")).unwrap(),"effect":"write"}));
     }
@@ -858,7 +867,7 @@ pub fn execute_in_region(
         }
         "report_friction" => Ok(report_friction(state, &args).unwrap_or_else(|bad| bad)),
         "load_skill" => {
-            let home = crate::skills::home();
+            let home = crate::skills::session_home(config);
             Ok(crate::skills::load(
                 &state.workspace.root,
                 home.as_deref(),
