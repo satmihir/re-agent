@@ -59,11 +59,13 @@ API conversation user Entries can carry `attribution`: `request_id`, `target` (`
 
 For `exec`, `tool.finished.data.outcome.data` is one command's result when no `then` was given: `argv[]`, `resolved_executable`, `cwd`, `exit_code`, `signal`, `stdout`, `stderr`, `stdout_bytes_seen`, `stderr_bytes_seen`, `stdout_truncated`, `stderr_truncated`, `output_may_be_incomplete`, `encoding_replaced`, `duration_ms`, `timeout_ms`, `termination_reason`, and with overlapping tree execs `concurrent_exec?[]` (`agent_id`, `argv[]`, `cwd`, `truncated?`). The notice is advisory, not a scheduling block, and includes the root as `agent_id: root`; same or overlapping canonical workspace roots count, including a root switched into a child's working directory. Large command previews are bounded using bulk argv reduction. With `then`, the same location contains `steps[]` of these command results in execution order, and `not_run?[][]` for later commands skipped after a failure. Inspect `outcome.effect` for applied/unknown effects, not just the exit code.
 
-For `git_do`, `tool.finished.data.outcome.data` has `recipe`, `chosen_by`, `confidence?`, `status` (`done`, `declined`, `failed`, `unverified`, `timeout`), `reason?`, `output?`, `steps[]` (`argv[]`, `exit_code`, `output?`), `checks?[]` (`check`, `ok`, `evidence`), `jev_calls?`, `jev_tokens?`, `jev_ms?`, and `decision` (`offered[]`, `probabilities?` (nested maps), `chosen_by?`, `threshold?`, `named_recipe?`, `named_agreed?`, `jev_outcome?`, `declined_by?`, `snapshot` (`branch`, `default_branch`, `upstream?`, `ahead_of_upstream`, `behind_default`, `ahead_of_default`, `changed[]`, `changed_count?`, `recent_commits[]`, `pull_request?`, `pull_request_comments?`, `finished_pull_request?`, `finished_pull_request_state?`)). `outcome.code` is the tool envelope status (`ok`, `declined`, `step_failed`, `unverified`, `timeout`), not the git_do result's `status`. Older traces before #105 have no `decision`; early runs also lack `workspace` on run/tool records. Treat missing fields as missing, not as evidence they were empty.
+For current `git_do` recipe results, `tool.finished.data.outcome.data` has `recipe`, `chosen_by: "model"`, `status` (`done`, `declined`, `failed`, `unverified`, `timeout`), `reason?`, `output?`, `steps` (null or an array of `argv[]`, `exit_code`, `output?`), `checks?[]` (`check`, `ok`, `evidence`), and `decision` (`offered[]`, `chosen_by: "model"`, `declined_by?`, `snapshot`). The snapshot has `branch`, `default_branch`, `upstream?`, `ahead_of_upstream`, `behind_default`, `ahead_of_default`, `changed`, `changed_count?`, `recent_commits`, `pull_request?`, `pull_request_comments?`, `finished_pull_request?`, and `finished_pull_request_state?`. `changed` and `recent_commits` are arrays or null. `outcome.code` is the tool envelope status, not the recipe result's `status`; a call refused before a recipe result is available may have only the envelope.
+
+Historical `git_do` traces may use `intent` in the arguments. Results from the retired Jev mode may also include `confidence`, `jev_calls`, `jev_tokens`, `jev_ms`, and a `decision` with `probabilities`, `threshold`, `named_recipe`, `named_agreed`, or `jev_outcome`. Older traces before #105 have no `decision`; early runs also lack `workspace` on run/tool records. Treat missing fields as missing, not as evidence they were empty.
 
 ## Recipes
 
-Set `run=~/Library/Caches/reagent/runs/<run_id>/events.jsonl` (or a trace path from `run.finished.data.trace_path`). These commands display only selected fields; inspect output before sharing, since even an intent can contain private content.
+Set `run=~/Library/Caches/reagent/runs/<run_id>/events.jsonl` (or a trace path from `run.finished.data.trace_path`). These commands display only selected fields; inspect output before sharing, since even a historical intent can contain private content.
 
 List every `git_do` call and its status in one trace, including unfinished or refused calls (repeat over `*/events.jsonl` for multiple runs):
 
@@ -83,7 +85,7 @@ Sum per-run model usage from `run.finished` (do **not** sum `model.accepted` as 
 jq -r 'select(.type=="run.finished") | [.run_id, .data.usage.known, .data.usage.input_tokens, .data.usage.output_tokens, (.data.usage.input_tokens + .data.usage.output_tokens)] | @tsv' "$run"
 ```
 
-Python worked example (includes unfinished calls and handles missing historical `decision`):
+Python worked example (reads current and historical calls, including unfinished calls and records without `decision`):
 
 ```sh
 python3 bench/git/harvest_git_do.py "$run"

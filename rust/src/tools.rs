@@ -191,7 +191,7 @@ const SELECTABLE: [&str; 10] = [
 #[derive(Hash, PartialEq, Eq)]
 struct SpecConfig {
     report_friction: bool,
-    git_do: &'static str,
+    git_do: bool,
     context_gc: bool,
     scripted: bool,
     agent: bool,
@@ -351,11 +351,7 @@ fn cached_specs(config: &Value) -> Arc<Value> {
     let enabled = |key: &str| config[key].as_bool().unwrap_or(false);
     let key = SpecConfig {
         report_friction: enabled("report_friction"),
-        git_do: match config["git_do"].as_str() {
-            Some("recipe") => "recipe",
-            Some("jev") => "jev",
-            _ => "",
-        },
+        git_do: config["git_do"] == "recipe",
         context_gc: enabled("context_gc"),
         scripted: config["scripted"].as_str().is_some_and(|s| !s.is_empty()),
         agent: enabled("agent"),
@@ -413,16 +409,9 @@ fn build_specs(config: &Value) -> Value {
     if !config["report_friction"].as_bool().unwrap_or(false) {
         specs.retain(|s| s["name"] != "report_friction");
     }
-    if matches!(config["git_do"].as_str(), Some("recipe" | "jev")) {
-        static RECIPE: LazyLock<Value> =
-            LazyLock::new(|| crate::tool_git::git_do_spec(&json!({"git_do":"recipe"})));
-        static JEV: LazyLock<Value> =
-            LazyLock::new(|| crate::tool_git::git_do_spec(&json!({"git_do":"jev"})));
-        specs.push(if config["git_do"] == "jev" {
-            JEV.clone()
-        } else {
-            RECIPE.clone()
-        });
+    if config["git_do"] == "recipe" {
+        static GIT_DO: LazyLock<Value> = LazyLock::new(crate::tool_git::git_do_spec);
+        specs.push(GIT_DO.clone());
     }
     if config["context_gc"].as_bool().unwrap_or(false) {
         static RECALL: LazyLock<Value> = LazyLock::new(
@@ -833,20 +822,23 @@ pub fn execute_in_region(
             None => crate::tool_git::inspect_raw(&mut state.workspace, config, arguments),
         };
     }
-    // Both git_do modes decode the same Go struct; only Jev advertises intent.
-    let schema = if name == "git_do" {
-        static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
-            serde_json::from_str(include_str!("schemas/git_do_jev.json")).unwrap()
+    let schema: &Value = if name == "git_do" {
+        // Keep decoding legacy intent as a typed string without advertising it.
+        static DECODE: LazyLock<Value> = LazyLock::new(|| {
+            let mut schema: Value =
+                serde_json::from_str(include_str!("schemas/git_do_recipe.json")).unwrap();
+            schema["properties"]["intent"] = json!({"type":"string"});
+            schema
         });
-        SCHEMA.clone()
+        &DECODE
     } else {
-        spec.unwrap()["input_schema"].clone()
+        &spec.unwrap()["input_schema"]
     };
     let repaired = (name == "exec")
         .then(|| crate::tool_exec::repair_argv(arguments))
         .flatten();
     let arguments = repaired.as_deref().unwrap_or(arguments);
-    let args = match decode_arguments(arguments, &schema) {
+    let args = match decode_arguments(arguments, schema) {
         Ok(args) => args,
         Err(bad) => return Ok(bad),
     };
@@ -1397,10 +1389,14 @@ mod tests {
             );
             assert_eq!(*cached_specs(&config), build_specs(&config));
         }
-        for mode in ["recipe", "jev"] {
-            let config = json!({"git_do":mode});
-            assert_eq!(*cached_specs(&config), build_specs(&config));
-            assert_ne!(specs(&config), specs(&json!({})));
+        let config = json!({"git_do":"recipe"});
+        assert_eq!(*cached_specs(&config), build_specs(&config));
+        assert_ne!(specs(&config), specs(&json!({})));
+        for mode in ["", "off", "jev"] {
+            assert!(Arc::ptr_eq(
+                &cached_specs(&json!({})),
+                &cached_specs(&json!({"git_do":mode}))
+            ));
         }
     }
 
@@ -1518,7 +1514,7 @@ mod tests {
             for plan in [false, true] {
                 for context_gc in [false, true] {
                     for friction in [false, true] {
-                        let parent = json!({"agents":true,"agent_questions":true,"read_only":read_only,"plan":plan,"context_gc":context_gc,"report_friction":friction,"scripted":"responses.json","git_do":"jev"});
+                        let parent = json!({"agents":true,"agent_questions":true,"read_only":read_only,"plan":plan,"context_gc":context_gc,"report_friction":friction,"scripted":"responses.json","git_do":"recipe"});
                         let mut child = parent.clone();
                         child["agent"] = json!(true);
                         child["agents"] = json!(false);
@@ -1623,62 +1619,44 @@ mod tests {
     }
 
     #[test]
-    fn git_do_decodes_intent_before_mode_validation_without_changing_its_spec() {
+    fn git_do_decodes_legacy_intent_before_recipe_validation() {
         let dir = tempfile::tempdir().unwrap();
-        for mode in ["recipe", "jev"] {
-            let config = json!({"workspace":dir.path(),"git_do":mode});
-            let mut state = ToolState::new(&config).unwrap();
-            let declarations = specs(&config);
-            let spec = declarations
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|spec| spec["name"] == "git_do")
-                .unwrap();
-            assert_eq!(
-                spec["input_schema"]["properties"].get("intent").is_some(),
-                mode == "jev"
-            );
-            assert!(crate::schemas::raw_schema("git_do", &spec["input_schema"]).is_some());
-            for (arguments, message) in [
-                (
-                    r#"{"recipe":"status","intent":7}"#,
-                    "field \"intent\" must be a string",
-                ),
-                (
-                    r#"{"recipe":7,"intent":"status"}"#,
-                    "field \"recipe\" must be a string",
-                ),
-                (
-                    r#"{"recipe":"status","intent":"status","unexpected":true}"#,
-                    "unknown field \"unexpected\"",
-                ),
-            ] {
-                let result = execute(&mut state, &config, "git_do", arguments).unwrap();
-                assert_eq!(result["code"], "invalid_arguments", "{mode}: {arguments}");
-                assert_eq!(result["message"], message, "{mode}: {arguments}");
-            }
-            if mode == "recipe" {
-                for intent in [json!("status"), json!(" "), json!(""), Value::Null] {
-                    let arguments =
-                        json!({"recipe":"status","intent":intent,"paths":[]}).to_string();
-                    let result = execute(&mut state, &config, "git_do", &arguments).unwrap();
-                    assert_eq!(result["code"], "invalid_arguments");
-                    assert_eq!(
-                        result["message"],
-                        if intent.as_str().is_some_and(|s| !s.is_empty()) {
-                            "recipe must be one of the listed outcomes"
-                        } else {
-                            "paths must name at least one file or directory"
-                        }
-                    );
-                }
-            }
+        let config = json!({"workspace":dir.path(),"git_do":"recipe"});
+        let mut state = ToolState::new(&config).unwrap();
+        for (arguments, message) in [
+            (
+                r#"{"recipe":"status","Intent":7,"intent":""}"#,
+                "field \"intent\" must be a string",
+            ),
+            (
+                r#"{"recipe":7,"intent":"status"}"#,
+                "field \"recipe\" must be a string",
+            ),
+            (
+                r#"{"recipe":"status","intent":"status","unexpected":true}"#,
+                "unknown field \"unexpected\"",
+            ),
+            (
+                r#"{"recipe":"status","intent":"status","INTENT":null}"#,
+                "recipe must be one of the listed outcomes",
+            ),
+            (
+                r#"{"recipe":"status","intent":" "}"#,
+                "recipe must be one of the listed outcomes",
+            ),
+            (
+                r#"{"recipe":"unknown","intent":""}"#,
+                "recipe must be one of the listed outcomes",
+            ),
+        ] {
+            let result = execute(&mut state, &config, "git_do", arguments).unwrap();
+            assert_eq!(result["code"], "invalid_arguments", "{arguments}");
+            assert_eq!(result["message"], message, "{arguments}");
         }
     }
 
     #[test]
-    fn git_do_recipe_status_still_executes_after_common_decoding() {
+    fn git_do_status_accepts_absent_null_and_empty_legacy_intent() {
         let dir = tempfile::tempdir().unwrap();
         assert!(std::process::Command::new("git")
             .args(["init", "--quiet", "-b", "main"])
@@ -1711,6 +1689,7 @@ mod tests {
             r#"{"recipe":"status"}"#,
             r#"{"recipe":"status","intent":null}"#,
             r#"{"recipe":"status","intent":""}"#,
+            r#"{"Recipe":"status","intent":"ignored","INTENT":""}"#,
         ] {
             let result = execute(&mut state, &config, "git_do", arguments).unwrap();
             assert_eq!(result["ok"], true, "{result}");
@@ -2778,7 +2757,7 @@ mod tests {
         for config in [
             json!({}),
             json!({"context_gc":true,"scripted":"responses.json","git_do":"recipe"}),
-            json!({"context_gc":true,"git_do":"jev","read_only":true}),
+            json!({"context_gc":true,"git_do":"recipe","read_only":true}),
         ] {
             let specs = specs(&config);
             let tools = specs.as_array().unwrap();
@@ -2787,7 +2766,7 @@ mod tests {
             assert_eq!(find("echo").is_some(), config["scripted"].is_string());
             assert_eq!(
                 find("git_do").is_some(),
-                config["git_do"].is_string() && config["read_only"] != true
+                config["git_do"] == "recipe" && config["read_only"] != true
             );
             for spec in tools {
                 assert!(

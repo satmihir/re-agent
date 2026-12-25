@@ -760,7 +760,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--agent", choices=("reagent", "codex", "claude"), default="reagent")
-    parser.add_argument("--reagent-args", default="", help="extra re:agent run flags, such as \"--git-do jev\"")
+    parser.add_argument("--reagent-args", default="", help="extra re:agent run flags, such as --git-do=off")
     args = parser.parse_args()
     unknown = [t for t in args.tasks if t not in TASKS]
     if unknown:
