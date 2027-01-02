@@ -42,6 +42,8 @@ pub struct SavedEntryPage {
     pub start: u64,
     /// total counts the Entries in the retained history.
     pub total: u64,
+    /// history_revision binds a fork boundary to this exact retained history.
+    pub history_revision: String,
 }
 
 /// Saved_sessions lists every Session in the local store, newest first, without opening any.
@@ -72,6 +74,15 @@ pub fn saved_sessions() -> Result<Vec<SavedSession>, ApiError> {
             }
         })
         .collect())
+}
+
+/// Identifies a saved transcript without exposing it or using the file's clock resolution.
+pub(super) fn history_revision(session_id: &str, history: &Value) -> String {
+    fingerprint(&(session_id, history))
+        .1
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Read_saved_entries returns up to `limit` visible Entries of a saved Session that end just
@@ -130,5 +141,6 @@ pub fn read_saved_entries(
         start: (end - entries.len()) as u64,
         entries,
         total: total as u64,
+        history_revision: history_revision(session_id, &saved["history"]),
     })
 }

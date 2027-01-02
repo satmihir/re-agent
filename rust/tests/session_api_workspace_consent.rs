@@ -1125,6 +1125,183 @@ fn live(root: &Path) -> SessionApi {
 }
 
 #[test]
+fn forking_never_transfers_pending_workspace_approval_or_a_later_grant() {
+    let Some(fixture) = isolated(
+        "forking_never_transfers_pending_workspace_approval_or_a_later_grant",
+        |root| {
+            vec![
+                provider_text("settled reply"),
+                provider_call(
+                    "grant",
+                    "request_workspace_access",
+                    &root.join("destination"),
+                ),
+                provider_text("source after approval"),
+                provider_call(
+                    "source-switch",
+                    "switch_workspace",
+                    &root.join("destination"),
+                ),
+                provider_text("source switched"),
+                provider_call("fork-switch", "switch_workspace", &root.join("destination")),
+                provider_text("fork finished"),
+            ]
+        },
+    ) else {
+        return;
+    };
+    let workspace = fixture.join("workspace");
+    std::fs::create_dir(fixture.join("destination")).unwrap();
+    let source = live(&workspace);
+    let owner = source.register_workspace_consent(30_000).unwrap();
+    let first = send(&source, "first", PlanMode::Keep);
+    assert_eq!(
+        finished(&source, &first).result.unwrap().reply,
+        b"settled reply"
+    );
+    let target = send(&source, "ask for access", PlanMode::Keep);
+    let request = pending(&owner);
+    let id = &request.approval.run.session.session_id;
+    let options = SessionOptions {
+        model: Some("gpt-6.1-sol".into()),
+        agents: false,
+        in_memory: true,
+        ..Default::default()
+    };
+    let handle = source.clone();
+    let settings = options.clone();
+    assert_eq!(
+        bounded(move || handle.fork(None, settings))
+            .err()
+            .unwrap()
+            .code,
+        "busy"
+    );
+    assert_eq!(
+        fork_saved_session(id, None, options.clone())
+            .err()
+            .unwrap()
+            .code,
+        "unsafe_context"
+    );
+    let saved = read_saved_entries(id, None, 20).unwrap();
+    assert_eq!(
+        fork_saved_session(
+            id,
+            Some(SavedForkBoundary {
+                history_revision: saved.history_revision.clone(),
+                position: saved.total,
+            }),
+            options.clone()
+        )
+        .err()
+        .unwrap()
+        .code,
+        "unsafe_context"
+    );
+    let fork = fork_saved_session(
+        id,
+        Some(SavedForkBoundary {
+            history_revision: saved.history_revision,
+            position: 2,
+        }),
+        options.clone(),
+    )
+    .unwrap();
+    assert_eq!(fork.get_snapshot().unwrap().context.entry_count, 2);
+    assert!(fork
+        .get_snapshot()
+        .unwrap()
+        .pending_workspace_approval
+        .is_none());
+    let fork_owner = fork.register_workspace_consent(5000).unwrap();
+    assert_eq!(
+        fork_owner
+            .resolve_workspace_access("allow", &request.approval, WorkspaceDecision::Allow)
+            .unwrap_err()
+            .code,
+        "conflict"
+    );
+    assert_eq!(
+        owner
+            .get_pending_workspace_access()
+            .unwrap()
+            .unwrap()
+            .approval,
+        request.approval
+    );
+    owner
+        .resolve_workspace_access("allow", &request.approval, WorkspaceDecision::Allow)
+        .unwrap();
+    assert_eq!(
+        finished(&source, &target).result.unwrap().reply,
+        b"source after approval"
+    );
+    assert_eq!(source.get_snapshot().unwrap().approved_workspaces.len(), 1);
+    let original_boundary = source.read_entries(None, 2).unwrap().next_cursor;
+    assert_eq!(
+        finished(&source, &send(&source, "switch", PlanMode::Keep))
+            .result
+            .unwrap()
+            .reply,
+        b"source switched"
+    );
+    let latest = fork_saved_session(id, None, options.clone()).unwrap();
+    let early = source
+        .fork(Some(original_boundary.clone()), options.clone())
+        .unwrap();
+    assert_eq!(early.get_snapshot().unwrap().context.entry_count, 2);
+    for api in [&early, &latest] {
+        assert_eq!(
+            api.get_snapshot().unwrap().workspace,
+            fixture.join("destination")
+        );
+        assert!(api.get_snapshot().unwrap().approved_workspaces.is_empty());
+    }
+    assert_eq!(
+        early
+            .fork(Some(original_boundary), options.clone())
+            .err()
+            .unwrap()
+            .code,
+        "conflict"
+    );
+    early.close().unwrap();
+    assert!(latest
+        .get_snapshot()
+        .unwrap()
+        .approved_workspaces
+        .is_empty());
+    assert_eq!(
+        latest.get_snapshot().unwrap().context.entry_count,
+        source.get_snapshot().unwrap().context.entry_count
+    );
+    drop(fork_owner);
+    assert_eq!(
+        finished(&fork, &send(&fork, "followup", PlanMode::Keep))
+            .result
+            .unwrap()
+            .reply,
+        b"fork finished"
+    );
+    assert_eq!(
+        outcome(&fork, "fork-switch").code.bytes,
+        b"permission_required"
+    );
+    assert_eq!(fork.get_snapshot().unwrap().workspace, workspace);
+    let active = fixture.join("destination");
+    std::fs::rename(&active, fixture.join("old-destination")).unwrap();
+    std::fs::create_dir(&active).unwrap();
+    assert_eq!(
+        source.fork(None, options).err().unwrap().code,
+        "unavailable"
+    );
+    latest.close().unwrap();
+    fork.close().unwrap();
+    source.close().unwrap();
+}
+
+#[test]
 fn resume_reconstructs_neither_human_registration_nor_an_unselected_workspace_grant() {
     let Some(fixture) = isolated(
         "resume_reconstructs_neither_human_registration_nor_an_unselected_workspace_grant",

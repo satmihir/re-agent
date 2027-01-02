@@ -1,5 +1,6 @@
 use reagent::session_api::{
-    open_session, resume_session, CommandState, MessageOptions, PlanMode, RunInfo, SessionApi,
+    fork_saved_session, open_session, read_saved_entries, resume_session, CommandState,
+    EntryContent, HostTool, MessageOptions, PlanMode, RunInfo, SavedForkBoundary, SessionApi,
     SessionChange, SessionOptions,
 };
 use serde_json::{json, Value};
@@ -308,6 +309,222 @@ fn gemini_multiple_tools_replay_native_steps_and_resume_without_reexecution() {
 }
 
 #[test]
+fn saved_fork_resumes_the_exact_visible_prefix_with_fresh_instructions_and_tool_schemas() {
+    let Some(root) = isolated(
+        "saved_fork_resumes_the_exact_visible_prefix_with_fresh_instructions_and_tool_schemas",
+        vec![
+            response(
+                vec![
+                    json!({"type":"thought", "signature":"source-only-thought-signature"}),
+                    call(
+                        "apply-once",
+                        "exec",
+                        json!({"command":"printf x >> executions", "cwd":"."}),
+                    ),
+                    call("observe-once", "read_file", json!({"path":"evidence.txt"})),
+                ],
+                true,
+            ),
+            text("Reply after the selected boundary."),
+            text("Later source reply."),
+            text("Fork reply."),
+        ],
+    ) else {
+        return;
+    };
+    let settings = |name: &str, rules: &str| SessionOptions {
+        workspace: root.clone(),
+        model: Some("gemini-4-hydrogen".into()),
+        agents: false,
+        instructions: Some(rules.into()),
+        host_tools: vec![HostTool {
+            name: name.into(),
+            description: format!("Schema for {name}."),
+            input_schema: json!({"type":"object","properties":{name:{"type":"string"}}}),
+            read_only: true,
+        }],
+        ..Default::default()
+    };
+    std::fs::write(root.join("AGENTS.md"), "Source-only project instructions.").unwrap();
+    std::fs::write(root.join("evidence.txt"), "Observed file payload.").unwrap();
+    let source = open_session(settings("source_lookup", "Source-only host instructions.")).unwrap();
+    let first = format!(
+        "First user message: {} tail beyond observation limits.",
+        "data ".repeat(1000)
+    );
+    let accepted = source
+        .send_message("same-id", first.as_bytes(), PlanMode::Keep)
+        .unwrap()
+        .run
+        .unwrap();
+    assert_eq!(
+        source.wait_run(&accepted).unwrap().result.unwrap().status,
+        "completed"
+    );
+    let page = source.read_entries(None, 20).unwrap();
+    assert_eq!(page.entries.len(), 5);
+    assert!(
+        matches!(&page.entries[0].content, EntryContent::User { text, .. } if text.omitted_bytes > 0)
+    );
+    assert_eq!(
+        run(&source, "Later source message.").result.unwrap().reply,
+        b"Later source reply."
+    );
+    let before = source.get_snapshot().unwrap();
+    let source_id = &before.session.session_id;
+    let ordinary = source
+        .fork(
+            Some(reagent::session_api::EntryCursor {
+                position: 1,
+                ..page.next_cursor.clone()
+            }),
+            settings("fork_lookup", "Unused fork instructions."),
+        )
+        .unwrap();
+    assert_eq!(ordinary.get_snapshot().unwrap().context.entry_count, 1);
+    ordinary.close().unwrap();
+    for position in [2, 3] {
+        let cursor = reagent::session_api::EntryCursor {
+            position,
+            ..page.next_cursor.clone()
+        };
+        assert_eq!(
+            source
+                .fork(
+                    Some(cursor),
+                    settings("fork_lookup", "Unused fork instructions.")
+                )
+                .err()
+                .unwrap()
+                .code,
+            "unsafe_context"
+        );
+    }
+    let checkpoint = reagent::checkpoint::directory(source_id)
+        .unwrap()
+        .join("checkpoint.json");
+    let source_bytes = std::fs::read(&checkpoint).unwrap();
+    let saved = read_saved_entries(source_id, None, 20).unwrap();
+    assert_eq!(saved.total, 7);
+    std::fs::write(
+        root.join("AGENTS.md"),
+        "Current project instructions for the fork.",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("evidence.txt"),
+        "Current file contents; do not roll back.",
+    )
+    .unwrap();
+    let fork = fork_saved_session(
+        source_id,
+        Some(SavedForkBoundary {
+            history_revision: saved.history_revision,
+            position: 4,
+        }),
+        SessionOptions {
+            workspace: root.join("not-the-source"),
+            exec: false,
+            plan: true,
+            origin: Some("covalent".into()),
+            ..settings("fork_lookup", "Fresh fork host instructions.")
+        },
+    )
+    .unwrap();
+    let inherited = fork.get_snapshot().unwrap();
+    assert_eq!(inherited.context.entry_count, 4);
+    assert_ne!(inherited.session.session_id, *source_id);
+    assert_eq!(inherited.workspace, root);
+    assert_eq!(inherited.usage.input_tokens, 0);
+    assert!(inherited.plan);
+    assert!(!before.plan);
+    assert_eq!(fork.get_command("same-id").err().unwrap().code, "not_found");
+    fork.close().unwrap();
+    let fork = resume_session(&inherited.session.session_id).unwrap();
+    assert_ne!(
+        fork.get_snapshot().unwrap().session.instance_id,
+        inherited.session.instance_id
+    );
+    let followup = fork
+        .send_message("same-id", b"Only the fork continues.", PlanMode::Keep)
+        .unwrap()
+        .run
+        .unwrap();
+    assert_eq!(
+        fork.wait_run(&followup).unwrap().result.unwrap().reply,
+        b"Fork reply."
+    );
+    let wire = request(&root, 3);
+    let rendered = wire.to_string();
+    let input = wire["input"].as_array().unwrap();
+    let historical = input
+        .iter()
+        .flat_map(|step| step["content"].as_array().into_iter().flatten())
+        .find_map(|part| {
+            part["text"]
+                .as_str()
+                .filter(|text| text.starts_with("Historical conversation supplied by re:agent"))
+        })
+        .unwrap();
+    let records: Vec<Value> = serde_json::from_str(historical.lines().last().unwrap()).unwrap();
+    assert_eq!(records.len(), 4);
+    assert_eq!(records[0]["user"]["text"], first);
+    for (index, id) in [(2, "apply-once"), (3, "observe-once")] {
+        assert_eq!(
+            records[1]["assistant"]["blocks"][index - 2]["call"]["call_id"],
+            id
+        );
+        assert_eq!(records[index]["tool"]["call_id"], id);
+    }
+    for expected in [
+        "Fresh fork host instructions.",
+        "Current project instructions for the fork.",
+        "Observed file payload.",
+        "Only the fork continues.",
+    ] {
+        assert!(rendered.contains(expected), "missing {expected}");
+    }
+    for excluded in [
+        "Source-only host instructions.",
+        "Source-only project instructions.",
+        "source-only-thought-signature",
+        "Reply after the selected boundary.",
+        "Later source message.",
+        "Later source reply.",
+        "source_lookup",
+    ] {
+        assert!(!rendered.contains(excluded), "unexpected {excluded}");
+    }
+    let tools = wire["tools"].as_array().unwrap();
+    let lookup = tools
+        .iter()
+        .find(|tool| tool["name"] == "fork_lookup")
+        .unwrap();
+    assert_eq!(
+        lookup["parameters"]["properties"]["fork_lookup"]["type"],
+        "string"
+    );
+    assert!(!tools.iter().any(|tool| tool["name"] == "exec"));
+    assert!(wire["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|step| !matches!(
+            step["type"].as_str(),
+            Some("function_call" | "function_result" | "thought")
+        )));
+    assert_eq!(std::fs::read(root.join("executions")).unwrap(), b"x");
+    assert_eq!(
+        std::fs::read(root.join("evidence.txt")).unwrap(),
+        b"Current file contents; do not roll back."
+    );
+    assert_eq!(std::fs::read(checkpoint).unwrap(), source_bytes);
+    assert_eq!(source.get_snapshot().unwrap().revision, before.revision);
+    fork.close().unwrap();
+    source.close().unwrap();
+}
+
+#[test]
 fn gemini_truncated_stream_never_executes_a_completed_function_step() {
     let Some(root) = isolated(
         "gemini_truncated_stream_never_executes_a_completed_function_step",
@@ -357,6 +574,8 @@ fn gemini_compaction_replaces_native_history_before_the_next_request() {
         b"obsolete original answer"
     );
     let before = api.get_snapshot().unwrap();
+    let live_boundary = api.read_entries(None, 20).unwrap().next_cursor;
+    let saved_before = read_saved_entries(&before.session.session_id, None, 20).unwrap();
     api.change_session(
         "compact",
         before.revision,
@@ -370,8 +589,50 @@ fn gemini_compaction_replaces_native_history_before_the_next_request() {
     assert!(request(&root, 1)
         .to_string()
         .contains("Write a handoff summary"));
+    let fork_options = SessionOptions {
+        model: Some("gemini-4-hydrogen".into()),
+        in_memory: true,
+        ..Default::default()
+    };
+    let mut live_boundary = live_boundary;
+    live_boundary.position = 1; // Still in range, but points to a different Entry after compaction.
     assert_eq!(
-        run(&api, "Next message.").result.unwrap().reply,
+        api.fork(Some(live_boundary), fork_options.clone())
+            .err()
+            .unwrap()
+            .code,
+        "cursor_expired"
+    );
+    assert_eq!(
+        fork_saved_session(
+            &before.session.session_id,
+            Some(SavedForkBoundary {
+                history_revision: saved_before.history_revision,
+                position: 1,
+            }),
+            fork_options.clone()
+        )
+        .err()
+        .unwrap()
+        .code,
+        "cursor_expired"
+    );
+    let fork = api.fork(None, fork_options).unwrap();
+    let prefix = fork.read_entries(None, 20).unwrap();
+    assert!(
+        matches!(prefix.entries.as_slice(), [entry] if matches!(&entry.content,
+        EntryContent::Summary { text } if text.bytes == b"Retained Gemini handoff."))
+    );
+    let fork_id = fork.get_snapshot().unwrap().session.session_id;
+    assert_eq!(
+        fork_saved_session(&fork_id, None, SessionOptions::default())
+            .err()
+            .unwrap()
+            .code,
+        "not_found"
+    );
+    assert_eq!(
+        run(&fork, "Next message.").result.unwrap().reply,
         b"Continued after compaction."
     );
     let next = request(&root, 2).to_string();
@@ -379,6 +640,8 @@ fn gemini_compaction_replaces_native_history_before_the_next_request() {
     assert!(next.contains("Next message."));
     assert!(!next.contains("obsolete original answer"));
     assert!(!next.contains("obsolete-signature"));
+    assert_eq!(api.read_entries(None, 20).unwrap().entries.len(), 1);
+    fork.close().unwrap();
     api.close().unwrap();
 }
 

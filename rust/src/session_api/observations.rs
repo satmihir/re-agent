@@ -605,7 +605,8 @@ fn limit(limit: usize) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn position(
+/// Checks a cursor against the exact opening, generation, and published length.
+pub(super) fn position(
     session: &SessionRef,
     cursor_session: &SessionRef,
     generation: u64,

@@ -5,6 +5,8 @@ mod btw_capture;
 mod consent;
 mod consent_types;
 mod controls;
+mod fork;
+pub use fork::{fork_saved_session, SavedForkBoundary};
 mod host_tools;
 mod mcp_consent;
 pub use mcp_consent::McpConsentApi;
@@ -164,6 +166,7 @@ struct State {
     snapshot: SessionSnapshot,
     observations: observations::Cache,
     source: Option<btw_capture::Source>,
+    fork_capture: Option<fork::Capture>,
     events: VecDeque<ObservationEvent>,
     events_exhausted: bool,
     consent_owner: Option<consent::Binding>,
@@ -247,6 +250,13 @@ pub struct SessionApi {
 
 /// Open_session validates launch settings and starts one owner without starting model work.
 pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
+    open_options(options, None)
+}
+
+fn open_options(
+    options: SessionOptions,
+    seed: Option<fork::History>,
+) -> Result<SessionApi, ApiError> {
     let workspace = options
         .workspace
         .to_str()
@@ -383,7 +393,7 @@ pub fn open_session(options: SessionOptions) -> Result<SessionApi, ApiError> {
     if mcp.is_some() {
         config["_mcp_consent"] = json!(true);
     }
-    open_resolved(config, None, mcp)
+    start_resolved(config, None, mcp, seed)
 }
 
 /// Resume_session opens saved context under a new instance without restarting work or selecting MCP servers.
@@ -453,9 +463,18 @@ pub fn resume_session_with_host_mcp(
 
 /// Open_resolved retains the CLI's already validated launch choices without exposing JSON configuration publicly.
 pub(crate) fn open_resolved(
+    config: Value,
+    region: Option<crate::terminal::RegionHandle>,
+    mcp: Option<crate::mcp::Discovery>,
+) -> Result<SessionApi, ApiError> {
+    start_resolved(config, region, mcp, None)
+}
+
+fn start_resolved(
     mut config: Value,
     region: Option<crate::terminal::RegionHandle>,
     mcp: Option<crate::mcp::Discovery>,
+    seed: Option<fork::History>,
 ) -> Result<SessionApi, ApiError> {
     let saved = config.as_object_mut().and_then(|c| c.remove("restore"));
     if config["in_memory"] == true && (saved.is_some() || config.get("session_id").is_some()) {
@@ -506,6 +525,9 @@ pub(crate) fn open_resolved(
             .join("\n");
         (!notice.is_empty()).then_some(notice)
     } else {
+        if let Some(seed) = seed {
+            seed.install(&mut owner.session)?;
+        }
         crate::checkpoint::save(&mut owner.session, "idle", "")
             .map_err(|e| error("persistence_failure", e))?;
         None
@@ -580,6 +602,7 @@ fn new_shared(session: &Session, notice: Option<String>) -> Arc<Shared> {
             snapshot,
             observations: observations::Cache::new(&identity),
             source: None,
+            fork_capture: None,
             events: VecDeque::new(),
             events_exhausted: false,
             consent_owner: None,
@@ -1894,7 +1917,10 @@ fn own(mut owner: Owner, mut shared: Arc<Shared>) {
             if state.pending.is_empty() && owner.session.config["background_exec"] == true {
                 state.idle_jobs = Some(std::mem::take(&mut owner.session.tools.jobs));
             }
-            while state.pending.is_empty() && !state.closing {
+            while state.pending.is_empty()
+                && !matches!(state.fork_capture, Some(fork::Capture::Requested(_)))
+                && !state.closing
+            {
                 state = shared.changed.wait(state).unwrap();
             }
             if let Some(jobs) = state.idle_jobs.take() {
@@ -1904,6 +1930,13 @@ fn own(mut owner: Owner, mut shared: Arc<Shared>) {
                 state.reject_pending("Session owner stopped before this command started");
                 state.control = None;
                 break;
+            }
+            if let Some(fork::Capture::Requested(end)) = state.fork_capture {
+                drop(state);
+                let seed = fork::Seed::capture(&owner.session, end);
+                shared.state.lock().unwrap().fork_capture = Some(fork::Capture::Ready(seed));
+                shared.changed.notify_all();
+                continue;
             }
             let index = state.pending.pop_front().unwrap();
             let command = &mut state.commands[index];

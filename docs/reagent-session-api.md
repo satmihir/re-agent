@@ -194,6 +194,56 @@ paragraphs describe them.
   (`permission_denied` elsewhere), and the connection closing drops the guard, which is the
   ordinary owner-loss path. No owner is registered by `serve` itself.
 
+## Fork a Session for Covalent
+
+Use `SessionApi::fork(boundary: Option<EntryCursor>, options: SessionOptions)` for a
+live opening (including in-memory Sessions), or
+`fork_saved_session(session_id, boundary: Option<SavedForkBoundary>, options)` for a
+checkpoint. Both are trusted-local Rust APIs and return a **new** `SessionApi` without
+sending a message or starting model or tool work. A host can expose a checkpointed
+fork using the existing `session_socket::serve(new_api, idle)`. Forking is not a
+request on the source socket.
+
+- `None` selects the latest retained Entries, including any retained compaction
+  summary. To include a chosen message, use its zero-based `EntryView.index + 1`
+  as the exclusive `position`. For a live selection, clone `EntryPage.next_cursor`
+  from the page containing that Entry and set its position. For a saved selection,
+  build `SavedForkBoundary { history_revision: page.history_revision, position }`
+  from `read_saved_entries`; keep it with that page and Session ID, not just the index.
+- Live capture requires no active or queued Runs or controls (`busy` otherwise).
+  A saved fork reads one atomic checkpoint without leasing or recovering the source;
+  it also works while the source is open. Saved `None` requires a settled checkpoint,
+  but an explicit safe saved prefix can precede in-flight work. No unsaved content
+  can be recovered via the saved API.
+- A user or assistant message can be the last Entry, as can a summary, a shell
+  observation, or the final result of a tool batch. A cut inside a batch, an unmatched
+  result, or unresolved uncertainty in the selected prefix returns `unsafe_context`
+  rather than moving the cut or making up outcomes. An old live cursor expires on
+  history rewrite; a saved revision expires when its retained transcript changes
+  (including append). On `cursor_expired`, reload the transcript and reselect; never
+  fall back to latest if the user chose an Entry. Compaction discards the original
+  Entries, and forks neither read traces nor reconstruct discarded history.
+- The fork gets the source's **current active root** (the recorded active root for a
+  saved Session), even when the selected Entry predates a workspace switch.
+  `SessionOptions.workspace` is ignored. There is no checkout, file copy, or rollback;
+  work in the shared root is visible to both Sessions. A tool-enabled fork refuses a
+  root that resolves to a different path or no longer matches the live source's
+  opened directory. Checkpoints only record paths. A tool-free source without an
+  absolute root cannot supply a workspace for a tool-enabled fork.
+- All other settings are fresh `SessionOptions`: for example model/effort, plan,
+  instructions, host tool schemas, grants, and persistence. Open reads current project
+  instructions and skills as usual. The prefix is copied from retained Entries, not
+  the bounded UI pages or the source's current request projection. It is carried as
+  historical evidence, with paired call/results but without signed provider state
+  or reasoning. A tool or file observation in that history gives no live authority.
+  The fork does not inherit receipts, Runs, agents, jobs, usage, file authorization,
+  callbacks, pending approvals, or extra workspace grants. Register new host-tool
+  handlers and consent owners on the returned handle before sending a new message.
+- Use the returned `SessionRef` for Covalent's new conversation. Under normal
+  checkpoint settings it can be closed and resumed via `resume_session(new_id)` even
+  before its first new message. As with a fresh open, in-memory and scripted forks
+  have no checkpoint. The destination provider's normal request limits still apply.
+
 ## Implemented isolated BTW questions
 
 `ask(request_id, question: &[u8])` reserves a `RunKind::Btw` Run with its own

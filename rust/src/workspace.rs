@@ -234,6 +234,11 @@ impl Workspace {
         Err(fail("unknown_digest", &format!("this is not a digest read_file returned for this file; its current digest is {current}")))
     }
 
+    /// opened_identity returns the filesystem identity if the Session opened this root for tools.
+    pub(crate) fn opened_identity(&self) -> Option<(u64, u64)> {
+        (self.identity != (0, 0)).then_some(self.identity)
+    }
+
     /// check_destination binds an opened Workspace to a point-in-time validated directory proof.
     pub(crate) fn check_destination(&self, root: &Path, identity: (u64, u64)) -> Result<(), Value> {
         if self.root != root || self.identity != identity {
